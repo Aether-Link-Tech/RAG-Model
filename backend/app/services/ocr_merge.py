@@ -23,6 +23,7 @@ class Segment:
     image_id: Optional[str] = None
     bbox: Optional[list] = None
     confidence: Optional[float] = None
+    section: Optional[str] = None  # FR-022 / AL-217: heading path (DOCX)
 
 
 def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
@@ -30,23 +31,32 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
     for page in layout.get("pages", []):
         number = page.get("page")
         buffer: list[str] = []
+        section: Optional[str] = None
+        has_body = False  # headings alone stay with the text that follows them
 
         def flush() -> None:
+            nonlocal has_body
             if buffer:
-                segments.append(Segment("text", "\n".join(buffer), number))
+                segments.append(Segment("text", "\n".join(buffer), number, section=section))
                 buffer.clear()
+            has_body = False
 
         for block in page.get("blocks", []):
             if block.get("type") == "text":
                 if block.get("text"):
+                    if block.get("section") != section:
+                        if has_body:
+                            flush()
+                        section = block.get("section")
                     buffer.append(block["text"])
+                    has_body = has_body or not block.get("heading")
                 continue
             result = ocr.get(block.get("image"))
             if result is None or result.status != "done" or not result.text:
                 continue  # skipped images leave no gap in the text (FR-063)
             flush()
             segments.append(Segment("ocr", result.text, number, str(result.image_id), block.get("bbox"),
-                                    result.confidence))
+                                    result.confidence, section))
         flush()
     return segments
 
@@ -62,6 +72,8 @@ def chunks_from_segments(segments: list[Segment]) -> list[tuple[str, dict[str, A
         meta: dict[str, Any] = {"source_type": segment.source_type}
         if segment.page is not None:
             meta["page"] = int(segment.page)
+        if segment.section:
+            meta["section"] = segment.section
         if segment.source_type == "ocr":
             meta["image_id"] = segment.image_id
             if segment.bbox is not None:

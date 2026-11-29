@@ -81,21 +81,37 @@ async def _extract_document_content(
         cancel_event=cancel_event,
     )
     segments = None
-    if settings.OCR_ENABLED and _may_contain_images(document):
-        await clear_document_images(db, document)
-        layout = await asyncio.to_thread(
-            extract_layout,
-            safe_file_path,
-            document.mime_type,
-            document.filename,
-            owner_id=document.user_id,
-            visibility=doc_visibility,
-            cancel_event=cancel_event,
-        )
-        if layout.get("images"):
+    if _may_contain_images(document):  # PDF and DOCX: the formats with a layout
+        if settings.OCR_ENABLED:
+            await clear_document_images(db, document)
+        try:
+            layout = await asyncio.to_thread(
+                extract_layout,
+                safe_file_path,
+                document.mime_type,
+                document.filename,
+                owner_id=document.user_id,
+                visibility=doc_visibility,
+                cancel_event=cancel_event,
+            )
+        except DocumentParserError:
+            if settings.OCR_ENABLED:
+                raise
+            # Page and section are extras: index the sandbox-extracted text without them.
+            logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)
+            return text, None
+        ocr_results = {}
+        if settings.OCR_ENABLED and layout.get("images"):
             ocr_results = await process_document_images(db, document, layout)
-            segments = merge_layout(layout, ocr_results)
+        segments = merge_layout(layout, ocr_results) or None
     return text, segments
+
+
+def _document_text(text: str, segments: list | None) -> str:
+    """Text for duplicate detection; the layout text is used only when it adds OCR text."""
+    if segments and any(segment.source_type == "ocr" for segment in segments):
+        return merged_text(segments)
+    return text
 
 
 async def check_document_for_near_duplicate(
@@ -105,7 +121,7 @@ async def check_document_for_near_duplicate(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
-        content = merged_text(segments) if segments else text
+        content = _document_text(text, segments)
         await near_duplicate.check_text_for_near_duplicate(db, document, content)
     finally:
         if _may_contain_images(document):
@@ -130,7 +146,7 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
-        full_text = merged_text(segments) if segments else text
+        full_text = _document_text(text, segments)
 
         # FR-081: compare with the caller's own and public documents. Documents without any
         # text (e.g. a scan whose images could not be read) are not fingerprinted, otherwise

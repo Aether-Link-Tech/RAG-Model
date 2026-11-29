@@ -15,7 +15,7 @@ export default function InputField({ label, icon: Icon, type = 'text', ...rest }
     <label className="field">
       <span>{label}</span>
       <div className="field__control">
-        {Icon && <Icon size={18} />}
+        {Icon && <Icon size={17} aria-hidden="true" />}
         <input type={isPassword && showPassword ? 'text' : type} {...rest} />
         {isPassword && (
           <button

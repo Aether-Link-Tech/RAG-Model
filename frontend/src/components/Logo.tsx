@@ -2,9 +2,10 @@ import logo from '../assets/images/aether-link-logo.jpg';
 
 interface LogoProps {
   showText?: boolean;
+  showSubtitle?: boolean;
 }
 
-export default function Logo({ showText = true }: LogoProps) {
+export default function Logo({ showText = true, showSubtitle = true }: LogoProps) {
   return (
     <div className="brand">
       <span className="brand__mark">
@@ -13,7 +14,7 @@ export default function Logo({ showText = true }: LogoProps) {
       {showText && (
         <span>
           <strong>Aether Link</strong>
-          <small>Enterprise RAG</small>
+          {showSubtitle && <small>Document Workspace</small>}
         </span>
       )}
     </div>

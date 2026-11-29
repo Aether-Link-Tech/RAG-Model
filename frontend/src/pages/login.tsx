@@ -70,15 +70,14 @@ export default function LoginPage() {
 
   return (
     <>
-      <div className="auth-card__top">
-        <span className="auth-card__icon">
-          <LogIn size={24} />
+      <div className="auth-form-panel__head">
+        <span className="auth-form-panel__icon" aria-hidden="true">
+          <LogIn size={20} />
         </span>
-        <span className="status-dot">Secure connection</span>
       </div>
 
       <h2>Welcome back</h2>
-      <p className="auth-card__subtitle">Sign in to access your document workspace.</p>
+      <p className="auth-card__subtitle">Sign in to access your documents and ask questions.</p>
 
       <form onSubmit={handleSubmit} noValidate>
         <InputField

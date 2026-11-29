@@ -1,7 +1,7 @@
 // Side panel for one document: details (FR-009), download (owner only), rename/replace (FR-010),
 // delete with confirmation (FR-011), publish a private document to everyone (FR-082),
 // and for admins the landing-page showcase switch.
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, FilePen, Globe, MessageSquareText, RefreshCcw, Trash2, TriangleAlert, X } from 'lucide-react';
 import Button from './Button';
@@ -11,6 +11,7 @@ import RejectionDialog from './RejectionDialog';
 import { StatusBadge, VisibilityBadge } from './Badges';
 import { useToast } from './Toast';
 import { precheck } from './UploadPanel';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   deleteDocument,
   downloadDocument,
@@ -50,6 +51,7 @@ export default function DocumentDrawer({
 }: Props) {
   const toast = useToast();
   const replaceInput = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<null | 'download' | 'rename' | 'replace' | 'delete' | 'move' | 'publish' | 'showcase'>(null);
@@ -65,12 +67,8 @@ export default function DocumentDrawer({
     setName(doc?.filename ?? '');
   }, [doc?.id]);
 
-  useEffect(() => {
-    if (!doc) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !confirmDelete && !confirmPublish && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [doc, confirmDelete, confirmPublish, onClose]);
+  const trapActive = Boolean(doc) && !confirmDelete && !confirmPublish && !rejection;
+  useFocusTrap(drawerRef, trapActive, onClose, true);
 
   if (!doc) return null;
   const current = doc;
@@ -195,7 +193,14 @@ export default function DocumentDrawer({
   return createPortal(
     <>
       <div className="drawer-backdrop" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-label={`Document ${current.filename}`}>
+      <aside
+        ref={drawerRef}
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Document ${current.filename}`}
+        tabIndex={-1}
+      >
         <div className="drawer__head">
           <FileIcon filename={current.filename} size="lg" />
           <div className="drawer__title">

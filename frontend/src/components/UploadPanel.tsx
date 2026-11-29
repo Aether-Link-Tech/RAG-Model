@@ -99,7 +99,13 @@ export default function UploadPanel({ onUploaded }: Props) {
           onClick={() => inputRef.current?.click()}
           role="button"
           tabIndex={0}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && inputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              inputRef.current?.click();
+            }
+          }}
+          aria-label="Choose or drop a PDF, DOCX, or TXT file"
           data-testid="dropzone"
         >
           <span className="dropzone__icon">

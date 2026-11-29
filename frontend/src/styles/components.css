@@ -448,3 +448,17 @@
   color: var(--danger, #dc2626);
   font-size: 0.875rem;
 }
+
+/* AL-274 action buttons in the user health table */
+.health-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+th.is-actions,
+td.is-actions {
+  text-align: right;
+  white-space: nowrap;
+}

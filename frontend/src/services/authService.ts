@@ -1,6 +1,6 @@
 import api from './api';
 import { USE_MOCK } from './config';
-import { mockAdminEmail, mockTakenEmails, mockUser, mockUserHealth, wait } from './mockData';
+import { mockTakenEmails, mockUser, wait } from './mockData';
 import { session } from './session';
 import type { TokenResponse, User } from '../types';
 
@@ -42,10 +42,7 @@ export async function login(email: string, password: string, captcha?: string): 
   if (USE_MOCK) {
     await wait(700);
     if (password.length < 8) throw axiosLikeError(401, 'Invalid email or password.');
-    // The demo admin uses the same id as its row on the User health page, so it can't wipe itself.
-    const admin = email.trim().toLowerCase() === mockAdminEmail ? mockUserHealth[0] : null;
-    const user = admin ? { ...mockUser, id: admin.id, email, role: 'admin' } : { ...mockUser, email };
-    session.start('mock-token', user, 3600, 'mock-refresh');
+    session.start('mock-token', { ...mockUser, email }, 3600, 'mock-refresh');
     return session.user!;
   }
 

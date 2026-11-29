@@ -121,13 +121,8 @@ Built against the endpoints described in AL-262 and AL-268; they work end to end
 | `src/components/ConfirmActionDialog.tsx` | Reusable confirmation dialog on top of `Modal`. With `confirmText`, the confirm button stays disabled until that text is typed (case-insensitive). Busy state blocks closing. |
 | `src/services/adminService.ts` | `wipeUser(id, email)` → `POST /admin/users/{id}/wipe` with `{ confirm: email }`, returns a `WipeSummary`. `unquarantineUser(id)` → `POST /admin/users/{id}/unquarantine`. |
 | `src/types/index.ts` | `AdminUserAction`, `WipeSummary` (`documents_deleted`, `files_deleted`, `chunks_deleted`, `vectors_deleted`, `conversations_deleted`; `null` when the backend leaves a count out). |
-| `src/services/mockData.ts`, `src/services/authService.ts` | Demo mode: three users (one quarantined) and an admin account. |
 
-**Try it without the backend:** put `VITE_USE_MOCK=true` in `frontend/.env`, run `npm run dev`, sign in as
-`admin@aetherlink.tech` with any password of 8+ characters, open `/admin/users`.
-
-**Tests:** `src/services/adminService.test.ts` and `src/pages/user-health.test.tsx`. Run them with demo mode off
-(`VITE_USE_MOCK=false npx vitest run`), otherwise the services return demo data and tests fail.
+**Tests:** `src/services/adminService.test.ts` and `src/pages/user-health.test.tsx` (`npm test`).
 
 **Backend contract (please keep in sync with AL-262 / AL-268):**
 - `POST /api/v1/admin/users/{id}/wipe` — admin only, body `{ "confirm": "<user email>" }`, returns the counts above.

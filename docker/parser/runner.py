@@ -125,6 +125,18 @@ def _image_size(data: bytes):
         return None, None
 
 
+MAX_SECTION_CHARS = 300
+
+
+def _heading_level(paragraph) -> int | None:
+    """0 for the Title style, 1-9 for "Heading N", None for body text."""
+    name = (getattr(paragraph.style, "name", None) or "").strip().lower()
+    if name == "title":
+        return 0
+    prefix, _, number = name.partition(" ")
+    return int(number) if prefix == "heading" and number.isdigit() else None
+
+
 def layout_docx(path: Path) -> dict:
     import docx  # type: ignore
     from docx.oxml.ns import qn  # type: ignore
@@ -132,10 +144,18 @@ def layout_docx(path: Path) -> dict:
     document = docx.Document(str(path))
     collector = _ImageCollector()
     blocks = []
+    headings: list[tuple[int, str]] = []  # (level, title) path down to the current section
     for paragraph in document.paragraphs:  # body order; DOCX has no fixed pages or coordinates
         text = paragraph.text.strip()
         if text:
-            blocks.append({"type": "text", "bbox": None, "text": text})
+            block = {"type": "text", "bbox": None, "text": text}
+            level = _heading_level(paragraph)
+            if level is not None:
+                headings = [h for h in headings if h[0] < level] + [(level, text)]
+                block["heading"] = True
+            if headings:
+                block["section"] = " > ".join(title for _, title in headings)[-MAX_SECTION_CHARS:]
+            blocks.append(block)
         for blip in paragraph._p.iter(qn("a:blip")):
             part = document.part.related_parts.get(blip.get(qn("r:embed")))
             if part is None:

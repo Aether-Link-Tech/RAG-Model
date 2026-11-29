@@ -6,8 +6,8 @@ every listed test with `isolation` and `tc_iso("<ID>")`, so the whole suite runs
     python -m pytest tests -m isolation
 
 test_isolation_catalog.py fails if a case has no tests or a listed test no longer exists.
-Add the tests for new layers here (e.g. keyword/hybrid search in FR-023/024, citations
-table in Sprint 3).
+Add the tests for new layers here (e.g. hybrid search once FR-024 is implemented,
+citations table in Sprint 3).
 """
 
 CATALOG: dict[str, dict] = {
@@ -66,6 +66,8 @@ CATALOG: dict[str, dict] = {
             "test_private_kb_isolation.py::test_tc_iso_05_mis_stamped_collection_is_rejected",
             "test_private_kb_isolation.py::test_tc_iso_06_private_filter_requires_owner_and_private_visibility",
             "test_private_kb_isolation.py::test_tc_iso_07_owner_cannot_delete_other_users_chunks",
+            "test_pipeline_task.py::test_worker_indexes_owners_document_into_private_collection_only",
+            "test_pipeline_task.py::test_worker_blocks_foreign_user_from_indexing_victims_document",
         ],
     },
     "TC-ISO-08": {
@@ -75,6 +77,8 @@ CATALOG: dict[str, dict] = {
             "test_private_kb_api.py::test_tc_iso_api_03_retrieval_response_hides_owner_ids",
             "test_private_kb_isolation.py::test_tc_iso_01_private_doc_searchable_only_by_owner",
             "test_private_kb_isolation.py::test_tc_iso_04_public_docs_visible_to_all_private_excluded",
+            "test_keyword_search.py::test_other_users_private_chunks_never_returned",
+            "test_chat_qa.py::test_other_users_private_text_never_reaches_prompt_or_answer",
         ],
     },
     "TC-ISO-09": {

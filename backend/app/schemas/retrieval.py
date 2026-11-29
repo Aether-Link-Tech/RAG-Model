@@ -1,11 +1,34 @@
+import uuid
+from datetime import date
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.app.core.config import settings
 
 # Hard ceiling for the schema; RETRIEVAL_MAX_TOP_K can only lower it.
 _TOP_K_CEILING = 50
+
+
+class RetrievalFilters(BaseModel):
+    """FR-025 / AL-227: narrow the search. All given filters must match."""
+
+    model_config = ConfigDict(extra="forbid")  # a misspelt filter must not be ignored
+
+    document_ids: Optional[list[uuid.UUID]] = Field(default=None, min_length=1, max_length=100)
+    collection_id: Optional[uuid.UUID] = None
+    uploaded_from: Optional[date] = None  # inclusive, UTC
+    uploaded_to: Optional[date] = None  # inclusive, UTC
+    file_types: Optional[list[Literal["pdf", "docx", "txt"]]] = Field(default=None, min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def _dates_in_order(self) -> "RetrievalFilters":
+        if self.uploaded_from and self.uploaded_to and self.uploaded_from > self.uploaded_to:
+            raise ValueError("uploaded_from must not be after uploaded_to.")
+        return self
+
+    def is_empty(self) -> bool:
+        return all(value is None for value in self.model_dump().values())
 
 
 class RetrievalQuery(BaseModel):
@@ -17,6 +40,7 @@ class RetrievalQuery(BaseModel):
     include_private: bool = True
     # FR-024 / AL-224: "semantic" keeps the previous behaviour.
     mode: Literal["semantic", "keyword", "hybrid"] = "semantic"
+    filters: Optional[RetrievalFilters] = None
 
     @field_validator("query")
     @classmethod

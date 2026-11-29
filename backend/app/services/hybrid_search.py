@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Collection, Optional, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,7 @@ async def hybrid_search(
     top_k: int,
     include_public: bool = True,
     include_private: bool = True,
+    document_ids: Optional[Collection[str]] = None,
 ) -> list[HybridHit]:
     if top_k < 1:
         raise ValueError("top_k must be at least 1")
@@ -43,11 +44,11 @@ async def hybrid_search(
     candidates = max(top_k * settings.HYBRID_CANDIDATE_MULTIPLIER, 20)
     semantic = await query_authorized_chunks(
         db=db, user_id=user_id, query_embedding=query_embedding, n_results=candidates,
-        include_public=include_public, include_private=include_private,
+        include_public=include_public, include_private=include_private, document_ids=document_ids,
     )
     _, keyword = await keyword_search(
         db=db, user_id=user_id, query=query, top_k=candidates,
-        include_public=include_public, include_private=include_private,
+        include_public=include_public, include_private=include_private, document_ids=document_ids,
     )
 
     semantic_ranks = {chunk.chroma_id: rank for rank, chunk in enumerate(semantic, start=1)}

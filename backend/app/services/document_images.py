@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import errno
 import logging
 import os
 import time
@@ -33,6 +32,7 @@ from backend.app.services.storage_paths import (
     _assert_contained,
     _check_no_symlinks,
     document_storage_dir,
+    safe_remove_dir,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,22 +71,6 @@ def image_folder(
     return folder
 
 
-def _safe_rmtree_fd(dir_fd: int) -> None:
-    """Recursively clear a directory via an already-opened ``O_NOFOLLOW`` descriptor."""
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    with os.scandir(dir_fd) as entries:
-        for entry in entries:
-            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
-                os.unlink(entry.name, dir_fd=dir_fd)
-            else:
-                sub_fd = os.open(entry.name, dir_flags, dir_fd=dir_fd)
-                try:
-                    _safe_rmtree_fd(sub_fd)
-                finally:
-                    os.close(sub_fd)
-                os.rmdir(entry.name, dir_fd=dir_fd)
-
-
 def remove_image_files(
     user_id: uuid.UUID,
     document_id: uuid.UUID,
@@ -94,28 +78,7 @@ def remove_image_files(
     visibility: StorageVisibility = "private",
 ) -> None:
     folder = image_folder(user_id, document_id, visibility=visibility)
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        dir_fd = os.open(folder, dir_flags)
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-            raise UnsafeStoragePathError("Image folder must not be a symlink.") from exc
-        raise
-
-    try:
-        _safe_rmtree_fd(dir_fd)
-    finally:
-        os.close(dir_fd)
-
-    parent_fd = os.open(folder.parent, dir_flags)
-    try:
-        os.rmdir(folder.name, dir_fd=parent_fd)
-    except FileNotFoundError:
-        pass
-    finally:
-        os.close(parent_fd)
+    safe_remove_dir(folder, symlink_error_msg="Image folder must not be a symlink.")
 
 
 async def clear_document_images(db: AsyncSession, document: Document) -> None:

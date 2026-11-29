@@ -20,7 +20,7 @@ import time
 import uuid
 from collections import Counter, OrderedDict
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Collection, Optional, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -177,6 +177,7 @@ async def keyword_search(
     top_k: int = 5,
     include_public: bool = True,
     include_private: bool = True,
+    document_ids: Optional[Collection[str]] = None,
 ) -> tuple[list[str], list[KeywordHit]]:
     """Return (query terms, top_k authorized hits ranked by BM25 score)."""
     if top_k < 1:
@@ -188,6 +189,8 @@ async def keyword_search(
     owner = uuid.UUID(str(user_id))
     index = await asyncio.to_thread(_get_index, owner, include_public, include_private)
     ranked = index.search(terms)
+    if document_ids is not None:  # FR-025: only ever removes candidates
+        ranked = [item for item in ranked if str(index.chunks[item[0]].metadata.get("document_id")) in document_ids]
 
     hits: list[KeywordHit] = []
     batch_size = max(top_k * 2, 20)

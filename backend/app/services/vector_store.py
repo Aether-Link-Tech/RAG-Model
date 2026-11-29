@@ -12,7 +12,7 @@ import logging
 import threading
 import uuid
 from dataclasses import dataclass
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Collection, Literal, Optional, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -173,6 +173,7 @@ def query_for_user(
     n_results: int = 10,
     include_public: bool = True,
     include_private: bool = True,
+    document_ids: Optional[Collection[str]] = None,
 ) -> list[RetrievedChunk]:
     """Return the top chunks the owner is allowed to see.
 
@@ -187,6 +188,15 @@ def query_for_user(
     owner = _owner_hex(user_id)
     hits: list[RetrievedChunk] = []
 
+    if document_ids is not None and not document_ids:
+        return []  # a filter matched nothing
+
+    def narrowed(where: dict[str, Any]) -> dict[str, Any]:
+        # FR-025: ANDed with the access filter, so it can only remove results.
+        if document_ids is None:
+            return where
+        return {"$and": [where, {"document_id": {"$in": sorted(document_ids)}}]}
+
     if include_public:
         hits.extend(
             _query_collection(
@@ -194,7 +204,7 @@ def query_for_user(
                 query_embedding=query_embedding,
                 n_results=n_results,
                 visibility="public",
-                where={"visibility": {"$eq": "public"}},
+                where=narrowed({"visibility": {"$eq": "public"}}),
             )
         )
 
@@ -207,7 +217,7 @@ def query_for_user(
                     query_embedding=query_embedding,
                     n_results=n_results,
                     visibility="private",
-                    where=private_owner_filter(user_id),
+                    where=narrowed(private_owner_filter(user_id)),
                 )
             )
 
@@ -386,6 +396,7 @@ async def query_authorized_chunks(
     n_results: int = 10,
     include_public: bool = True,
     include_private: bool = True,
+    document_ids: Optional[Collection[str]] = None,
 ) -> list[RetrievedChunk]:
     """Retrieve and authorize top-k chunks for an authenticated user (AL-128).
 
@@ -401,6 +412,7 @@ async def query_authorized_chunks(
         n_results=fetch_count,
         include_public=include_public,
         include_private=include_private,
+        document_ids=document_ids,
     )
 
     authorized = await authorize_retrieved_chunks(

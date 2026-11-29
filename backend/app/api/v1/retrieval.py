@@ -14,6 +14,7 @@ from backend.app.services.answer_confidence import similarity
 from backend.app.services.embedding import EmbeddingError, embed_query
 from backend.app.services.hybrid_search import HybridHit, hybrid_search
 from backend.app.services.keyword_search import keyword_search
+from backend.app.services.retrieval_filters import CollectionNotFoundError, resolve_document_ids
 from backend.app.services.vector_store import (
     DatabaseAuthorizationError,
     VectorStoreError,
@@ -67,7 +68,12 @@ def _location_fields(metadata: dict) -> dict:
 
 async def _search(db, user_id, payload: RetrievalQuery) -> list[HybridHit]:
     """Run the requested search mode. Every mode returns only authorized chunks (AL-128)."""
+    document_ids = await resolve_document_ids(db, user_id, payload.filters)
+    if document_ids is not None and not document_ids:
+        return []  # no readable document matches the filters
     sources = {"include_public": payload.include_public, "include_private": payload.include_private}
+    if document_ids is not None:
+        sources["document_ids"] = document_ids
     if payload.mode == "keyword":  # needs no embedding model
         _, found = await keyword_search(
             db=db, user_id=user_id, query=payload.query, top_k=payload.top_k, **sources
@@ -101,6 +107,8 @@ async def retrieve_for_current_user(
     started = time.perf_counter()
     try:
         ranked = await _search(db, current_user.id, payload)
+    except CollectionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from exc
     except EmbeddingError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

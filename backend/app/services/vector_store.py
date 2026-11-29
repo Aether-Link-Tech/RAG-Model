@@ -562,6 +562,7 @@ def rename_document_chunks(
     where = {
         "$and": [
             _owner_filter(user_id),
+            {"visibility": {"$eq": visibility}},
             {"document_id": {"$eq": str(document_id)}},
         ]
     }

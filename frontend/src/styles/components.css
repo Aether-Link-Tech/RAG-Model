@@ -462,3 +462,20 @@ td.is-actions {
   text-align: right;
   white-space: nowrap;
 }
+
+/* AL-274 result summary shown after a wipe or un-quarantine */
+.health-notice--success {
+  align-items: flex-start;
+  border-color: var(--success-border, rgba(22, 163, 74, 0.35));
+  background: var(--success-bg, rgba(22, 163, 74, 0.08));
+}
+
+.health-notice--success > div {
+  flex: 1;
+}
+
+.wipe-summary {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.875rem;
+}

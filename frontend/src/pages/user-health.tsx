@@ -9,6 +9,7 @@ import {
   ChevronRight,
   FileStack,
   HardDrive,
+  CircleCheck,
   Info,
   TriangleAlert,
   RefreshCw,
@@ -18,15 +19,36 @@ import {
   ShieldOff,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import ConfirmActionDialog from '../components/ConfirmActionDialog';
 import { useSession } from '../hooks/useSession';
 import { fetchUserHealth, unquarantineUser, wipeUser } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
 import { formatDate, formatMegabytes, relativeTime } from '../utils/format';
-import type { AdminUserAction, UserHealth, UserHealthReport } from '../types';
+import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 const PAGE_SIZE = 25;
+
+// One readable line per count the backend returned, e.g. "12 documents".
+const WIPE_LINES: { key: keyof Omit<WipeSummary, 'user_id'>; one: string; many: string }[] = [
+  { key: 'documents_deleted', one: 'document', many: 'documents' },
+  { key: 'files_deleted', one: 'file', many: 'files' },
+  { key: 'chunks_deleted', one: 'chunk', many: 'chunks' },
+  { key: 'vectors_deleted', one: 'vector', many: 'vectors' },
+  { key: 'conversations_deleted', one: 'conversation', many: 'conversations' },
+];
+
+function describeWipe(summary: WipeSummary): string[] {
+  return WIPE_LINES.flatMap(({ key, one, many }) => {
+    const count = summary[key];
+    return count === null ? [] : [`${count.toLocaleString()} ${count === 1 ? one : many}`];
+  });
+}
+
+type ActionResult =
+  | { action: 'wipe'; email: string; summary: WipeSummary }
+  | { action: 'unquarantine'; email: string };
 
 type SortKey = 'user' | 'status' | 'documents' | 'storage' | 'activity';
 type SortDir = 'asc' | 'desc';
@@ -95,6 +117,7 @@ export default function UserHealthPage() {
   const [pending, setPending] = useState<{ action: AdminUserAction; user: UserHealth } | null>(null);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [result, setResult] = useState<ActionResult | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -152,10 +175,13 @@ export default function UserHealthPage() {
     setActing(true);
     setActionError('');
     try {
+      const { email } = pending.user;
       if (pending.action === 'wipe') {
-        await wipeUser(pending.user.id, pending.user.email);
+        const summary = await wipeUser(pending.user.id, email);
+        setResult({ action: 'wipe', email, summary });
       } else {
         await unquarantineUser(pending.user.id);
+        setResult({ action: 'unquarantine', email });
       }
       setPending(null);
       await load();
@@ -259,6 +285,33 @@ export default function UserHealthPage() {
               Showing accounts only. Status, documents, storage and activity appear once the health endpoint
               (<code>GET /admin/users/health</code>, AL-272) is available.
             </span>
+          </div>
+        )}
+
+        {result && (
+          <div className="health-notice health-notice--success" role="status" data-testid="action-result">
+            <CircleCheck size={16} />
+            <div>
+              {result.action === 'wipe' ? (
+                <>
+                  <strong>Wiped all data for {result.email}.</strong>
+                  {describeWipe(result.summary).length > 0 ? (
+                    <ul className="wipe-summary">
+                      {describeWipe(result.summary).map((line) => (
+                        <li key={line}>Removed {line}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span> The server did not report counts.</span>
+                  )}
+                </>
+              ) : (
+                <strong>Quarantine lifted for {result.email}. They can sign in again.</strong>
+              )}
+            </div>
+            <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setResult(null)}>
+              <X size={16} />
+            </button>
           </div>
         )}
 

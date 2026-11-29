@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -11,6 +11,8 @@ vi.mock('../services/adminService', () => ({
   fetchUserHealth: vi.fn(),
   fetchAuditLog: vi.fn(),
   setShowcase: vi.fn(),
+  wipeUser: vi.fn(),
+  unquarantineUser: vi.fn(),
 }));
 vi.mock('../services/documentService', () => ({
   listDocuments: vi.fn(async () => []),
@@ -136,5 +138,96 @@ describe('user health page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Service unavailable');
     await userEvent.click(screen.getByRole('button', { name: /refresh/i }));
     expect(await screen.findAllByTestId('health-row')).toHaveLength(3);
+  });
+});
+
+describe('admin actions (AL-274)', () => {
+  const rowFor = async (email: string) =>
+    (await screen.findAllByTestId('health-row')).find((r) => within(r).queryByText(email))!;
+
+  beforeEach(() => {
+    vi.mocked(admin.wipeUser).mockReset();
+    vi.mocked(admin.unquarantineUser).mockReset();
+  });
+
+  it('only enables wipe after the user\'s email is typed, then shows the summary', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.wipeUser).mockResolvedValue({
+      user_id: '1', documents_deleted: 5, files_deleted: 5, chunks_deleted: 140, vectors_deleted: 140, conversations_deleted: 1,
+    });
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    const dialog = screen.getByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: /wipe permanently/i });
+    expect(confirm).toBeDisabled();
+
+    await user.type(within(dialog).getByLabelText(/confirmation text/i), 'bob@example.com');
+    expect(confirm).toBeDisabled();
+
+    await user.clear(within(dialog).getByLabelText(/confirmation text/i));
+    await user.type(within(dialog).getByLabelText(/confirmation text/i), 'Alice@Example.com');
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+
+    expect(admin.wipeUser).toHaveBeenCalledWith('1', 'alice@example.com');
+    const result = await screen.findByTestId('action-result');
+    expect(result).toHaveTextContent('Wiped all data for alice@example.com');
+    expect(result).toHaveTextContent('Removed 5 documents');
+    expect(result).toHaveTextContent('Removed 1 conversation');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(admin.fetchUserHealth).toHaveBeenCalledTimes(2));
+  });
+
+  it('does nothing when the admin cancels', async () => {
+    const user = userEvent.setup();
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel$/i }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(admin.wipeUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open and shows the server error when the wipe fails', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.wipeUser).mockRejectedValue(new Error('Wipe is already running for this user.'));
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/confirmation text/i), 'alice@example.com');
+    await user.click(within(dialog).getByRole('button', { name: /wipe permanently/i }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Wipe is already running for this user.');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('action-result')).not.toBeInTheDocument();
+  });
+
+  it('offers un-quarantine only for quarantined users and confirms before lifting it', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.unquarantineUser).mockResolvedValue();
+    renderAt('/admin/users');
+
+    expect(within(await rowFor('alice@example.com')).queryByRole('button', { name: /un-quarantine/i })).not.toBeInTheDocument();
+    await user.click(within(await rowFor('bob@example.com')).getByRole('button', { name: /un-quarantine/i }));
+    expect(admin.unquarantineUser).not.toHaveBeenCalled();
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^un-quarantine$/i }));
+
+    expect(admin.unquarantineUser).toHaveBeenCalledWith('2');
+    expect(await screen.findByTestId('action-result')).toHaveTextContent('Quarantine lifted for bob@example.com');
+  });
+
+  it('never offers to wipe the signed-in admin', async () => {
+    vi.mocked(admin.fetchUserHealth).mockResolvedValue({
+      users: [...USERS, row({ id: adminUser.id, email: 'admin@example.com', role: 'admin' })],
+      metricsAvailable: true,
+    });
+    renderAt('/admin/users');
+
+    expect(within(await rowFor('admin@example.com')).queryByRole('button', { name: /wipe data/i })).not.toBeInTheDocument();
+    expect(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i })).toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 // /admin/audit — security audit log viewer for admins (FR-069 / AL-168)
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { fetchAuditLog, type AuditQuery } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
 import { formatDate, relativeTime } from '../utils/format';
@@ -61,22 +61,19 @@ export default function AuditLogPage() {
 
   return (
     <div className="page audit-page">
-      <section className="page-hero fade-up">
+      <section className="page-hero">
         <div>
-          <span className="eyebrow">
-            <ShieldAlert size={14} /> Security
-          </span>
           <h1>Audit log</h1>
           <p className="muted">
-            Rejected uploads, blocked downloads and denied actions. Entries are kept for 90 days.
+            Rejected uploads, blocked downloads, and denied actions. Entries are kept for 90 days.
           </p>
         </div>
         <button type="button" className="button button--ghost" onClick={() => void load()} disabled={loading}>
-          <RefreshCw size={16} className={loading ? 'spin' : ''} /> Refresh
+          <RefreshCw size={15} className={loading ? 'spin' : ''} aria-hidden="true" /> Refresh
         </button>
       </section>
 
-      <section className="panel audit-panel card-in" aria-label="Audit log">
+      <section className="panel audit-panel" aria-label="Audit log">
         <div className="audit-filters">
           <label className="search">
             <Search size={16} />

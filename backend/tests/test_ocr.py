@@ -11,18 +11,24 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import fitz
 import pytest
+from docx import Document as WordDocument
 from sqlalchemy import select, text
 
 from backend.app.api.v1 import documents as documents_api
 from backend.app.api.v1.retrieval import _source_fields
 from backend.app.core.config import settings
 from backend.app.db.rls import configure_rls_context
+from backend.app.models.document import Document
+from backend.app.models.document_chunk import DocumentChunk
 from backend.app.models.document_image import DocumentImage
+from backend.app.services.chunk_context import build_chunk_metadata
 from backend.app.services import document_ingest, ocr
 from backend.app.services.document_images import ImageOCR, image_folder
 from backend.app.services.document_parser import extract_layout
@@ -118,12 +124,122 @@ def test_pdf_images_with_pages_and_bboxes(monkeypatch):
     assert order == [(1, "text"), (1, "image"), (1, "text"), (1, "image"), (2, "text"), (2, "image")]
 
 
+def test_structure_layout_omits_images_but_keeps_pdf_text(monkeypatch):
+    monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", False)
+    layout = extract_layout(
+        str(EXTRACTION / "images_3_on_2_pages.pdf"),
+        PDF_MIME,
+        "images_3_on_2_pages.pdf",
+        include_images=False,
+    )
+
+    assert layout["images"] == []
+    assert all(block["type"] == "text" for page in layout["pages"] for block in page["blocks"])
+    assert any(block["text"] for page in layout["pages"] for block in page["blocks"])
+
+
 def test_docx_images_in_paragraph_order(monkeypatch):
     monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", False)
     layout = _layout("images_2.docx", DOCX_MIME)
     assert len(layout["images"]) == 2
     kinds = [b["type"] for b in layout["pages"][0]["blocks"]]
     assert kinds == ["text", "image", "text", "image", "text"]
+
+
+def test_docx_heading_hierarchy_propagates_through_chunks(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", False)
+    document = WordDocument()
+    document.add_heading("Chapter 1", level=1)
+    document.add_paragraph("Introduction text.")
+    document.add_heading("Scope", level=2)
+    document.add_paragraph("Scope text.")
+    document.add_heading("Details", level=3)
+    document.add_paragraph("Detailed text.")
+    path = tmp_path / "headings.docx"
+    document.save(path)
+
+    layout = extract_layout(str(path), DOCX_MIME, path.name, include_images=False)
+    blocks = layout["pages"][0]["blocks"]
+    assert blocks[1]["section"] == "Chapter 1"
+    assert blocks[3]["section"] == "Scope"
+    assert blocks[3]["parent_heading"] == "Chapter 1"
+    assert blocks[5]["section"] == "Details"
+    assert blocks[5]["parent_heading"] == "Chapter 1 > Scope"
+
+    chunks = chunks_from_segments(merge_layout(layout, {}))
+    metadata = [
+        build_chunk_metadata(
+            {**extra, "position": index},
+            document_id="doc-1",
+            document_name=path.name,
+            parent_heading=extra.get("parent_heading"),
+        )
+        for index, (_, extra) in enumerate(chunks)
+    ]
+    assert {item["context_summary"] for item in metadata} >= {
+        "Chapter 1",
+        "Chapter 1 > Scope",
+        "Chapter 1 > Scope > Details",
+    }
+
+
+def test_pdf_outline_headings_propagate_through_chunks(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", False)
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((60, 80), "Chapter title")
+    page.insert_text((60, 110), "Chapter body")
+    page.insert_text((60, 180), "Scope title")
+    page.insert_text((60, 210), "Scope body")
+    page.insert_text((60, 300), "Details title")
+    document.set_toc([
+        [1, "Chapter 1", 1, 60],
+        [2, "Scope", 1, 150],
+        [2, "Details", 1, 270],
+    ])
+    path = tmp_path / "outline.pdf"
+    document.save(path)
+    document.close()
+
+    layout = extract_layout(str(path), PDF_MIME, path.name, include_images=False)
+    blocks = layout["pages"][0]["blocks"]
+    assert [(block["section"], block.get("parent_heading")) for block in blocks] == [
+        ("Chapter 1", None),
+        ("Chapter 1", None),
+        ("Scope", "Chapter 1"),
+        ("Scope", "Chapter 1"),
+        ("Details", "Chapter 1"),
+    ]
+
+    chunks = chunks_from_segments(merge_layout(layout, {}))
+    metadata = [
+        build_chunk_metadata(
+            {**extra, "position": index},
+            document_id="doc-2",
+            document_name=path.name,
+            parent_heading=extra.get("parent_heading"),
+        )
+        for index, (_, extra) in enumerate(chunks)
+    ]
+    assert "Chapter 1 > Scope" in {item["context_summary"] for item in metadata}
+
+
+def test_untagged_pdf_and_plain_text_keep_empty_heading_context(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", False)
+    pdf = fitz.open()
+    pdf.new_page().insert_text((60, 80), "Unstructured text")
+    pdf_path = tmp_path / "untagged.pdf"
+    pdf.save(pdf_path)
+    pdf.close()
+    text_path = tmp_path / "plain.txt"
+    text_path.write_text("Plain text without structural headings.", encoding="utf-8")
+
+    pdf_layout = extract_layout(str(pdf_path), PDF_MIME, pdf_path.name, include_images=False)
+    text_layout = extract_layout(str(text_path), "text/plain", text_path.name, include_images=False)
+    for layout in (pdf_layout, text_layout):
+        segments = merge_layout(layout, {})
+        assert segments
+        assert all(segment.section is None and segment.parent_heading is None for segment in segments)
 
 
 @pytest.mark.parametrize("name,mime", [("no_images.pdf", PDF_MIME), ("no_images.docx", DOCX_MIME)])
@@ -174,6 +290,38 @@ def test_chunks_are_marked_with_source_type_and_ocr_metadata():
     assert t_meta == {"source_type": "text", "page": 3}
     assert o_meta["source_type"] == "ocr" and o_meta["page"] == 3 and o_meta["ocr_confidence"] == 0.9
     assert json.loads(o_meta["bbox"]) == [10.0, 20.0, 30.0, 40.0] and o_meta["image_id"]
+
+
+def test_merge_preserves_parser_supplied_section_and_parent_heading():
+    layout = {
+        "pages": [
+            {
+                "page": 2,
+                "blocks": [
+                    {
+                        "type": "text",
+                        "text": "Section text",
+                        "section": "Results",
+                        "parent_heading": "Chapter 1",
+                    },
+                    {
+                        "type": "image",
+                        "image": 0,
+                        "section": "Results",
+                        "parent_heading": "Chapter 1",
+                    },
+                ],
+            }
+        ]
+    }
+
+    segments = merge_layout(layout, {0: _ocr(0, 2, "Chart text")})
+    chunks = chunks_from_segments(segments)
+
+    assert [(meta["section"], meta["parent_heading"]) for _, meta in chunks] == [
+        ("Results", "Chapter 1"),
+        ("Results", "Chapter 1"),
+    ]
 
 
 def test_retrieval_source_fields():
@@ -253,7 +401,20 @@ async def _images_for(user, doc_id):
         return rows.scalars().all()
 
 
-async def test_upload_ocrs_images_and_indexes_ocr_chunks(async_client, test_user, ocr_pipeline):
+async def _chunks_for(user, doc_id):
+    async with TestingSessionLocal() as db:
+        await configure_rls_context(db, user.id, "user")
+        rows = await db.execute(
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == uuid.UUID(doc_id))
+            .order_by(DocumentChunk.chunk_index)
+        )
+        return rows.scalars().all()
+
+
+async def test_upload_ocrs_images_and_indexes_ocr_chunks(
+    async_client, test_user, ocr_pipeline, monkeypatch
+):
     data = (EXTRACTION / "images_3_on_2_pages.pdf").read_bytes()
     res = await upload(async_client, test_user, "report.pdf", data, PDF_MIME)
     assert res.status_code == 201 and res.json()["status"] == "indexed", res.text
@@ -271,12 +432,49 @@ async def test_upload_ocrs_images_and_indexes_ocr_chunks(async_client, test_user
     ocr_chunks = [(d, m) for d, m in zip(stored["documents"], stored["metadatas"]) if m["source_type"] == "ocr"]
     assert len(ocr_chunks) == 3 and [m["page"] for _, m in ocr_chunks] == [1, 1, 2]
     assert ocr_chunks[0][0] == fake_text(folder.joinpath("0.png").read_bytes())
+    database_chunks = await _chunks_for(test_user, doc_id)
+    assert len(database_chunks) == len(stored["ids"])
+    chroma_metadata = dict(zip(stored["ids"], stored["metadatas"]))
+    for row in database_chunks:
+        metadata = chroma_metadata[row.chroma_id]
+        assert row.document_id == uuid.UUID(metadata["document_id"])
+        assert row.chunk_index == metadata["position"]
+        assert row.page == metadata["page"]
+        assert row.section is None and metadata["section"] == ""
+        assert row.context_summary == metadata["context_summary"] == (
+            f"report.pdf — page {row.page}"
+        )
+    ocr_rows = [row for row in database_chunks if row.image_id is not None]
+    assert len(ocr_rows) == 3 and all(row.source_type == "ocr" for row in ocr_rows)
 
     # Search results say where the text came from
     hits = (await async_client.post("/api/v1/retrieval/query", headers=bearer(test_user),
                                     json={"query": ocr_chunks[0][0], "n_results": 10})).json()["results"]
     ocr_hits = [h for h in hits if h["source_type"] == "ocr"]
     assert ocr_hits and ocr_hits[0]["page"] in (1, 2) and len(ocr_hits[0]["bbox"]) == 4
+
+    # Re-index as ordinary text and verify PostgreSQL replacement and stale Chroma cleanup.
+    monkeypatch.setattr(settings, "OCR_ENABLED", False)
+    monkeypatch.setattr(document_ingest, "extract_text", lambda *args, **kwargs: "replacement content")
+    async with TestingSessionLocal() as db:
+        await configure_rls_context(db, test_user.id, "user")
+        document = await db.get(Document, uuid.UUID(doc_id))
+        await document_ingest.index_document(db, document)
+        replacement_rows = await db.execute(
+            select(DocumentChunk).where(DocumentChunk.document_id == uuid.UUID(doc_id))
+        )
+        replacement_chunks = replacement_rows.scalars().all()
+    assert len(replacement_chunks) == 1
+    assert replacement_chunks[0].content == "replacement content"
+    assert replacement_chunks[0].chunk_index == 0
+    assert replacement_chunks[0].page == 0
+    assert replacement_chunks[0].section is None
+    assert replacement_chunks[0].context_summary == "report.pdf — page 0"
+    stored_after_reindex = get_private_collection(test_user.id).get(
+        where={"document_id": doc_id}, include=["metadatas", "documents"]
+    )
+    assert stored_after_reindex["ids"] == [f"{doc_id}:0"]
+    assert stored_after_reindex["documents"] == ["replacement content"]
 
     # Deleting the document removes images (files and rows)
     assert (await async_client.delete(f"/api/v1/documents/{doc_id}", headers=bearer(test_user))).status_code == 204
@@ -391,6 +589,48 @@ async def test_ocr_disabled_keeps_the_old_behaviour(async_client, test_user, ocr
     res = await upload(async_client, test_user, "report.pdf", (EXTRACTION / "images_3_on_2_pages.pdf").read_bytes(), PDF_MIME)
     assert res.json()["status"] == "indexed" and ocr_pipeline.calls == 0
     assert await _images_for(test_user, res.json()["id"]) == []
+
+
+@pytest.mark.parametrize("filename,mime", [("report.pdf", PDF_MIME), ("report.docx", DOCX_MIME)])
+async def test_structure_is_extracted_when_ocr_is_disabled(monkeypatch, filename, mime):
+    monkeypatch.setattr(settings, "OCR_ENABLED", False)
+    monkeypatch.setattr(
+        document_ingest,
+        "resolve_document_file_path",
+        lambda *args, **kwargs: Path("safe-document"),
+    )
+    monkeypatch.setattr(document_ingest, "extract_text", lambda *args, **kwargs: "plain text")
+    layout = {
+        "pages": [{
+            "page": 1,
+            "blocks": [{
+                "type": "text",
+                "text": "Section text",
+                "section": "Section",
+                "parent_heading": "Chapter",
+            }],
+        }],
+        "images": [],
+    }
+
+    def extract_structure(*args, include_images, **kwargs):
+        assert include_images is False
+        return layout
+
+    monkeypatch.setattr(document_ingest, "extract_layout", extract_structure)
+    document = SimpleNamespace(
+        user_id=uuid.uuid4(),
+        file_path=filename,
+        filename=filename,
+        mime_type=mime,
+        visibility="private",
+    )
+
+    _, segments = await document_ingest._extract_document_content(
+        object(), document, threading.Event()
+    )
+    assert segments and segments[0].section == "Section"
+    assert segments[0].parent_heading == "Chapter"
 
 
 # --- In-process client ---------------------------------------------------------------

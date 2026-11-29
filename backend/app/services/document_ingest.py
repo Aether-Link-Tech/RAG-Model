@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -8,11 +9,14 @@ import threading
 import uuid
 from pathlib import Path
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.models.document import Document
+from backend.app.models.document_chunk import DocumentChunk
+from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
 from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
@@ -23,7 +27,11 @@ from backend.app.services.document_parser import (
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
-from backend.app.services.document_images import clear_document_images, process_document_images
+from backend.app.services.document_images import (
+    ImageOCR,
+    clear_document_images,
+    process_document_images,
+)
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
 from backend.app.services.vector_store import (
     Visibility,
@@ -81,8 +89,9 @@ async def _extract_document_content(
         cancel_event=cancel_event,
     )
     segments = None
-    if settings.OCR_ENABLED and _may_contain_images(document):
-        await clear_document_images(db, document)
+    if _may_contain_images(document):
+        if settings.OCR_ENABLED:
+            await clear_document_images(db, document)
         layout = await asyncio.to_thread(
             extract_layout,
             safe_file_path,
@@ -91,10 +100,12 @@ async def _extract_document_content(
             owner_id=document.user_id,
             visibility=doc_visibility,
             cancel_event=cancel_event,
+            include_images=settings.OCR_ENABLED,
         )
-        if layout.get("images"):
+        ocr_results: dict[int, ImageOCR] = {}
+        if settings.OCR_ENABLED and layout.get("images"):
             ocr_results = await process_document_images(db, document, layout)
-            segments = merge_layout(layout, ocr_results)
+        segments = merge_layout(layout, ocr_results)
     return text, segments
 
 
@@ -142,25 +153,43 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         if segments:
             chunk_items = chunks_from_segments(segments)
         else:
-            chunk_items = [(piece, {"source_type": "text"}) for piece in split_text(text)]
+            chunk_items = [
+                (piece, {"source_type": "text", "page": 0, "section": ""})
+                for piece in split_text(text)
+            ]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]
-
-        embeddings = await embed_texts(chunks)
         visibility: Visibility = "public" if document.visibility == "public" else "private"
         ids = [f"{document.id}:{index}" for index in range(len(chunks))]
-        metadatas = [
-            {
-                **extra,
-                "document_id": str(document.id),
-                "chunk_id": ids[index],
-                "filename": document.filename,
-                "chunk_index": index,
-                "embedding_model": settings.EMBEDDING_MODEL_VERSION,
-            }
+        chunk_metadata = [
+            build_chunk_metadata(
+                {**extra, "position": index},
+                document_id=str(document.id),
+                document_name=document.filename,
+                parent_heading=extra.get("parent_heading"),
+            )
             for index, (_, extra) in enumerate(chunk_items)
         ]
+        embedding_texts = [
+            build_embedding_text(chunk, document.filename, metadata["section"])
+            for chunk, metadata in zip(chunks, chunk_metadata)
+        ]
+        embeddings = await embed_texts(embedding_texts)
+        # Chroma rejects NULL metadata values; PostgreSQL keeps the nullable section below.
+        metadatas = []
+        for index, ((_, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            metadatas.append(
+                {
+                    **extra,
+                    **metadata,
+                    "section": metadata["section"] or "",
+                    "chunk_id": ids[index],
+                    "filename": document.filename,
+                    "chunk_index": index,
+                    "embedding_model": settings.EMBEDDING_MODEL_VERSION,
+                }
+            )
         upsert_chunks(
             user_id=document.user_id,
             ids=ids,
@@ -175,6 +204,38 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             chunk_ids=ids,
             visibility=visibility,
         )
+        database_chunks = []
+        for index, ((chunk, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            bbox = extra.get("bbox")
+            if isinstance(bbox, str):
+                bbox = json.loads(bbox)
+            image_id = extra.get("image_id")
+            database_chunks.append(
+                DocumentChunk(
+                    document_id=document.id,
+                    user_id=document.user_id,
+                    visibility=visibility,
+                    chunk_index=index,
+                    page=metadata["page"],
+                    section=metadata["section"],
+                    context_summary=metadata["context_summary"],
+                    content=chunk,
+                    embedding_model=settings.EMBEDDING_MODEL_VERSION,
+                    chroma_id=ids[index],
+                    source_type=extra.get("source_type", "text"),
+                    image_id=uuid.UUID(str(image_id)) if image_id else None,
+                    bbox=bbox,
+                    ocr_confidence=extra.get("ocr_confidence"),
+                )
+            )
+        await db.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.document_id == document.id,
+                DocumentChunk.user_id == document.user_id,
+                DocumentChunk.visibility == visibility,
+            )
+        )
+        db.add_all(database_chunks)
         if fingerprint is not None:
             await near_duplicate.store_fingerprint(db, document, fingerprint)
         document.status = "indexed"

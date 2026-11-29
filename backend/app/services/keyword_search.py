@@ -45,6 +45,7 @@ class KeywordHit:
     chunk: RetrievedChunk
     score: float
     matched_terms: tuple[str, ...]
+    relevance: float = 0.0  # FR-027: 0 to 1, see Bm25Index.reference_score
 
 
 class Bm25Index:
@@ -71,6 +72,14 @@ class Bm25Index:
     def idf(self, term: str) -> float:
         containing = len(self._postings.get(term, ()))
         return math.log(1.0 + (len(self.chunks) - containing + 0.5) / (containing + 0.5))
+
+    def reference_score(self, terms: Sequence[str]) -> float:
+        """Score of an average-length chunk containing every term once (FR-027).
+
+        Dividing by it (capped at 1) gives a relevance that reads as "how much of the
+        query, weighted by term rarity, this chunk covers".
+        """
+        return sum(self.idf(term) for term in dict.fromkeys(terms))
 
     def search(self, terms: Sequence[str]) -> list[tuple[int, float, tuple[str, ...]]]:
         scores: dict[int, float] = {}
@@ -189,6 +198,7 @@ async def keyword_search(
     owner = uuid.UUID(str(user_id))
     index = await asyncio.to_thread(_get_index, owner, include_public, include_private)
     ranked = index.search(terms)
+    reference = index.reference_score(terms) or 1.0
     if document_ids is not None:  # FR-025: only ever removes candidates
         ranked = [item for item in ranked if str(index.chunks[item[0]].metadata.get("document_id")) in document_ids]
 
@@ -203,7 +213,7 @@ async def keyword_search(
         for position, score, matched in batch:
             chunk = index.chunks[position]
             if chunk.chroma_id in allowed_ids:
-                hits.append(KeywordHit(chunk, score, matched))
+                hits.append(KeywordHit(chunk, score, matched, min(1.0, score / reference)))
         if len(hits) >= top_k:
             break
     return terms, hits[:top_k]

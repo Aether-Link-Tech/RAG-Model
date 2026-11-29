@@ -3,16 +3,20 @@ import { AxiosError } from 'axios';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
 }));
 
 import api from './api';
-import { fetchUserHealth, toUserHealth } from './adminService';
+import { fetchUserHealth, toUserHealth, toWipeSummary, unquarantineUser, wipeUser } from './adminService';
 
 const get = vi.mocked(api.get);
+const post = vi.mocked(api.post);
 const httpError = (status: number) => Object.assign(new AxiosError('Request failed'), { response: { status } });
 
-beforeEach(() => get.mockReset());
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+});
 
 describe('toUserHealth', () => {
   it('maps the health endpoint row', () => {
@@ -72,5 +76,42 @@ describe('fetchUserHealth', () => {
     get.mockRejectedValueOnce(httpError(403));
     await expect(fetchUserHealth()).rejects.toBeInstanceOf(AxiosError);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('toWipeSummary', () => {
+  it('maps the wipe response and falls back to the requested user id', () => {
+    expect(toWipeSummary('u1', { documents_deleted: 4, chunks: 120, vectors_deleted: 120, files: 4 })).toEqual({
+      user_id: 'u1',
+      documents_deleted: 4,
+      chunks_deleted: 120,
+      vectors_deleted: 120,
+      files_deleted: 4,
+      conversations_deleted: null,
+    });
+  });
+});
+
+describe('wipeUser', () => {
+  it('posts the typed email as confirmation and returns the summary', async () => {
+    post.mockResolvedValueOnce({ data: { user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 } });
+
+    const summary = await wipeUser('u1', '  a@example.com ');
+
+    expect(post).toHaveBeenCalledWith('/admin/users/u1/wipe', { confirm: 'a@example.com' });
+    expect(summary).toEqual(expect.objectContaining({ user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 }));
+  });
+
+  it('passes server errors through so the page can show them', async () => {
+    post.mockRejectedValueOnce(httpError(403));
+    await expect(wipeUser('u1', 'a@example.com')).rejects.toBeInstanceOf(AxiosError);
+  });
+});
+
+describe('unquarantineUser', () => {
+  it('posts to the un-quarantine endpoint', async () => {
+    post.mockResolvedValueOnce({ data: {} });
+    await unquarantineUser('u1');
+    expect(post).toHaveBeenCalledWith('/admin/users/u1/unquarantine');
   });
 });

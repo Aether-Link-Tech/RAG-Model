@@ -223,3 +223,44 @@ async def test_ingested_chunk_id_metadata_matches_chroma_id(chroma_client, monke
     assert stored["metadatas"][0]["chunk_id"] == stored["ids"][0]
     assert stored["metadatas"][0]["document_id"] == str(document_id)
     assert stored["metadatas"][0]["chunk_index"] == 0
+
+
+def test_rename_document_chunks_scopes_by_owner_visibility_and_document(chroma_client):
+    from backend.app.services.vector_store import rename_document_chunks
+
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    doc_id, other_doc_id = uuid.uuid4(), uuid.uuid4()
+
+    priv_id = _insert(user_a, doc_id, 0, "private text", visibility="private")
+    pub_id = _insert(user_a, doc_id, 0, "public text", visibility="public")
+    other_pub_id = _insert(user_b, other_doc_id, 0, "other public text", visibility="public")
+
+    # Seed a mis-tagged chunk (same owner + doc_id, wrong visibility) directly in the
+    # private collection to prove the `where` clause itself enforces `visibility`.
+    mis_tagged_id = f"{doc_id}:99"
+    get_private_collection(user_a).upsert(
+        ids=[mis_tagged_id],
+        embeddings=[fake_embed("mis-tagged")],
+        documents=["mis-tagged"],
+        metadatas=[{
+            "user_id": user_a.hex,
+            "visibility": "public",
+            "document_id": str(doc_id),
+            "filename": "original.txt",
+        }],
+    )
+
+    rename_document_chunks(
+        user_id=user_a,
+        document_id=doc_id,
+        filename="renamed.txt",
+        visibility="private",
+    )
+
+    priv_col = get_private_collection(user_a)
+    assert priv_col.get(ids=[priv_id], include=["metadatas"])["metadatas"][0]["filename"] == "renamed.txt"
+    assert priv_col.get(ids=[mis_tagged_id], include=["metadatas"])["metadatas"][0]["filename"] == "original.txt"
+
+    pub_stored = get_public_collection().get(ids=[pub_id, other_pub_id], include=["metadatas"])
+    for meta in pub_stored["metadatas"]:
+        assert meta.get("filename") != "renamed.txt"

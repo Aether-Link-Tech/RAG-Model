@@ -1,5 +1,7 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
 import api, { hasStatus } from './api';
+import { USE_MOCK } from './config';
+import { mockUserHealth, wait } from './mockData';
 import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 export interface AuditQuery {
@@ -76,6 +78,10 @@ function fromAccount(user: User): UserHealth {
 
 /** Loads every user's health row (all pages); filtering and sorting happen in the page. */
 export async function fetchUserHealth(): Promise<UserHealthReport> {
+  if (USE_MOCK) {
+    await wait(400);
+    return { users: mockUserHealth.map((user) => ({ ...user })), metricsAvailable: true };
+  }
   try {
     const users: UserHealth[] = [];
     for (let page = 0; page < HEALTH_MAX_PAGES; page++) {
@@ -114,6 +120,20 @@ export function toWipeSummary(userId: string, raw: RawHealth): WipeSummary {
  * so the admin's typed email is sent along and checked server-side as well.
  */
 export async function wipeUser(userId: string, confirmEmail: string): Promise<WipeSummary> {
+  if (USE_MOCK) {
+    await wait(900);
+    const row = mockUserHealth.find((user) => user.id === userId);
+    const documents = row?.document_count ?? 0;
+    if (row) Object.assign(row, { document_count: 0, storage_bytes: 0 });
+    return {
+      user_id: userId,
+      documents_deleted: documents,
+      files_deleted: documents,
+      chunks_deleted: documents * 28,
+      vectors_deleted: documents * 28,
+      conversations_deleted: Math.min(documents, 3),
+    };
+  }
   const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, {
     confirm: confirmEmail.trim(),
   });
@@ -122,5 +142,11 @@ export async function wipeUser(userId: string, confirmEmail: string): Promise<Wi
 
 /** Lifts a quarantine after an admin has reviewed the account. */
 export async function unquarantineUser(userId: string): Promise<void> {
+  if (USE_MOCK) {
+    await wait(600);
+    const row = mockUserHealth.find((user) => user.id === userId);
+    if (row) Object.assign(row, { status: 'active', quarantined: false });
+    return;
+  }
   await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
 }

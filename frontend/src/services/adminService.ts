@@ -109,10 +109,7 @@ export function toWipeSummary(userId: string, raw: RawHealth): WipeSummary {
   };
 }
 
-/**
- * Deletes all of one user's data. The backend requires a confirmation field,
- * so the admin's typed email is sent along and checked server-side as well.
- */
+/** Deletes all of one user's data; the typed email is sent as the required confirmation. */
 export async function wipeUser(userId: string, confirmEmail: string): Promise<WipeSummary> {
   const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, {
     confirm: confirmEmail.trim(),

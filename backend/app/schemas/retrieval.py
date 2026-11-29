@@ -41,6 +41,8 @@ class RetrievalQuery(BaseModel):
     # FR-024 / AL-224: "semantic" keeps the previous behaviour.
     mode: Literal["semantic", "keyword", "hybrid"] = "semantic"
     filters: Optional[RetrievalFilters] = None
+    # FR-027 / AL-233: overrides the configured thresholds for this request; 0 turns them off.
+    min_relevance: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
     @field_validator("query")
     @classmethod
@@ -71,6 +73,8 @@ class RetrievedChunkResponse(BaseModel):
     # Results are sorted by score, best first. Its scale depends on the mode: semantic =
     # cosine similarity in [0, 1]; keyword = BM25 (unbounded); hybrid = rank fusion.
     score: float
+    # FR-027 / AL-233: normalised to 0-1 in every mode; what the threshold is applied to.
+    relevance: float
     rank: int
     # FR-024: position of the chunk in each underlying search, and the BM25 terms it matched.
     semantic_rank: Optional[int] = None
@@ -99,4 +103,6 @@ class RetrievalResponse(BaseModel):
     private_collection_hit: bool
     # FR-022 / AL-218: server-side search time (embedding + vector search + authorization).
     took_ms: float
+    # FR-027 / AL-234: true when nothing relevant enough was found.
+    no_relevant_results: bool = False
     message: Optional[str] = None

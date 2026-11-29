@@ -5,6 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException, status
 
 from backend.app.api.deps import CurrentUser, DbSession
+from backend.app.core.config import settings
 from backend.app.schemas.retrieval import (
     RetrievalQuery,
     RetrievalResponse,
@@ -12,7 +13,7 @@ from backend.app.schemas.retrieval import (
 )
 from backend.app.services.answer_confidence import similarity
 from backend.app.services.embedding import EmbeddingError, embed_query
-from backend.app.services.hybrid_search import HybridHit, hybrid_search
+from backend.app.services.hybrid_search import HybridHit, Thresholds, hybrid_search
 from backend.app.services.keyword_search import keyword_search
 from backend.app.services.retrieval_filters import CollectionNotFoundError, resolve_document_ids
 from backend.app.services.vector_store import (
@@ -66,6 +67,12 @@ def _location_fields(metadata: dict) -> dict:
     }
 
 
+def _thresholds(payload: RetrievalQuery) -> Thresholds:
+    if payload.min_relevance is not None:
+        return Thresholds(payload.min_relevance, payload.min_relevance)
+    return Thresholds(settings.RETRIEVAL_MIN_SIMILARITY, settings.RETRIEVAL_MIN_KEYWORD_RELEVANCE)
+
+
 async def _search(db, user_id, payload: RetrievalQuery) -> list[HybridHit]:
     """Run the requested search mode. Every mode returns only authorized chunks (AL-128)."""
     document_ids = await resolve_document_ids(db, user_id, payload.filters)
@@ -74,27 +81,29 @@ async def _search(db, user_id, payload: RetrievalQuery) -> list[HybridHit]:
     sources = {"include_public": payload.include_public, "include_private": payload.include_private}
     if document_ids is not None:
         sources["document_ids"] = document_ids
+    limits = _thresholds(payload)
     if payload.mode == "keyword":  # needs no embedding model
         _, found = await keyword_search(
             db=db, user_id=user_id, query=payload.query, top_k=payload.top_k, **sources
         )
         return [
-            HybridHit(hit.chunk, hit.score, None, None, rank, hit.matched_terms)
-            for rank, hit in enumerate(found, start=1)
+            HybridHit(hit.chunk, hit.score, None, None, rank, hit.matched_terms, hit.relevance)
+            for rank, hit in enumerate((h for h in found if h.relevance >= limits.keyword), start=1)
         ]
 
     query_embedding = await embed_query(payload.query)
     if payload.mode == "hybrid":
         return await hybrid_search(
             db=db, user_id=user_id, query=payload.query, query_embedding=query_embedding,
-            top_k=payload.top_k, **sources
+            top_k=payload.top_k, thresholds=limits, **sources
         )
     hits = await query_authorized_chunks(
         db=db, user_id=user_id, query_embedding=query_embedding, n_results=payload.top_k, **sources
     )
+    close = [hit for hit in sorted(hits, key=lambda hit: hit.distance) if similarity(hit.distance) >= limits.similarity]
     return [
-        HybridHit(chunk, similarity(chunk.distance), chunk.distance, rank, None, ())
-        for rank, chunk in enumerate(sorted(hits, key=lambda hit: hit.distance), start=1)
+        HybridHit(chunk, similarity(chunk.distance), chunk.distance, rank, None, (), similarity(chunk.distance))
+        for rank, chunk in enumerate(close, start=1)
     ]
 
 
@@ -136,7 +145,8 @@ async def retrieve_for_current_user(
         mode=payload.mode,
         took_ms=took_ms,
         private_collection_hit=any(hit.chunk.visibility == "private" for hit in ranked),
-        message=None if ranked else "No matching passages found.",
+        no_relevant_results=not ranked,
+        message=None if ranked else "No relevant passages were found for this query.",
         results=[
             RetrievedChunkResponse(
                 chroma_id=hit.chunk.chroma_id,
@@ -144,6 +154,7 @@ async def retrieve_for_current_user(
                 distance=hit.distance,
                 # Rank fusion scores are small (about 0.03), so keep more decimals.
                 score=round(hit.score, 6),
+                relevance=round(hit.relevance, 4),
                 rank=rank,
                 semantic_rank=hit.semantic_rank,
                 keyword_rank=hit.keyword_rank,

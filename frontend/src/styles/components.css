@@ -438,7 +438,9 @@
   }
 }
 
-/* AL-274 confirmation dialog for admin actions */
+/* ---------- AL-274 admin actions on the user health page ---------- */
+
+/* Confirmation dialog */
 .confirm-field {
   margin-top: 1rem;
 }
@@ -449,38 +451,21 @@
   font-size: 0.875rem;
 }
 
-/* AL-274 action buttons in the user health table */
-.health-actions {
-  display: flex;
-  gap: 0.5rem;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-
+/* Actions column */
 th.is-actions,
 td.is-actions {
   text-align: right;
   white-space: nowrap;
 }
 
-/* AL-274 result summary shown after a wipe or un-quarantine */
-.health-notice--success {
-  align-items: flex-start;
-  border-color: var(--success-border, rgba(22, 163, 74, 0.35));
-  background: var(--success-bg, rgba(22, 163, 74, 0.08));
+.health-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
-.health-notice--success > div {
-  flex: 1;
-}
-
-.wipe-summary {
-  margin: 0.35rem 0 0;
-  padding-left: 1.1rem;
-  font-size: 0.875rem;
-}
-
-/* Notices above the user health table: icon, text and close button on one line */
+/* Notices above the table */
 .health-notice {
   display: flex;
   align-items: center;
@@ -496,15 +481,27 @@ td.is-actions {
   flex-shrink: 0;
 }
 
+.health-notice--success {
+  align-items: flex-start;
+  border-color: var(--success-border, rgba(22, 163, 74, 0.35));
+  background: var(--success-bg, rgba(22, 163, 74, 0.08));
+}
+
 .health-notice--success > svg {
   margin-top: 0.15rem;
   color: var(--success, #16a34a);
+}
+
+.health-notice--success > div {
+  flex: 1;
 }
 
 .health-notice--success .icon-button {
   margin-left: auto;
 }
 
-.health-notice.health-notice--success {
-  align-items: flex-start;
+.wipe-summary {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.875rem;
 }

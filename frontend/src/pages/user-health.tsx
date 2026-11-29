@@ -112,7 +112,7 @@ export default function UserHealthPage() {
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'status', dir: 'asc' });
   const [page, setPage] = useState(0);
 
-  // AL-274: the admin action waiting for confirmation, and its progress.
+  // AL-274: action waiting for confirmation.
   const { user: me } = useSession();
   const [pending, setPending] = useState<{ action: AdminUserAction; user: UserHealth } | null>(null);
   const [acting, setActing] = useState(false);

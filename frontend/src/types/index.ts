@@ -81,5 +81,19 @@ export interface UserHealthReport {
   metricsAvailable: boolean;
 }
 
+// AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
+export type AdminUserAction = 'wipe' | 'unquarantine';
+
+// Result of POST /api/v1/admin/users/{id}/wipe (AL-262): how much of the user's data was removed.
+// Counts are null when the backend leaves them out.
+export interface WipeSummary {
+  user_id: string;
+  documents_deleted: number | null;
+  chunks_deleted: number | null;
+  vectors_deleted: number | null;
+  files_deleted: number | null;
+  conversations_deleted: number | null;
+}
+
 export * from './document';
 export * from './chat';

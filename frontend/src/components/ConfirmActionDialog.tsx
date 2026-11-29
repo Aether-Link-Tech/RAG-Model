@@ -1,7 +1,7 @@
 // Confirmation dialog for risky admin actions (AL-274).
 // With `confirmText`, the confirm button stays disabled until that exact text is typed,
 // so a destructive action can't be triggered by a stray click.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Modal from './Modal';
 import Button from './Button';
 
@@ -42,6 +42,16 @@ export default function ConfirmActionDialog({
     if (open) setTyped('');
   }, [open]);
 
+  // Modal's focus trap re-runs whenever onClose changes and moves focus back to the first button.
+  // Keep onClose stable so typing in the confirmation box doesn't lose focus after each key.
+  const latest = useRef({ onCancel, busy });
+  useLayoutEffect(() => {
+    latest.current = { onCancel, busy };
+  });
+  const handleClose = useCallback(() => {
+    if (!latest.current.busy) latest.current.onCancel();
+  }, []);
+
   const matches = !confirmText || typed.trim().toLowerCase() === confirmText.trim().toLowerCase();
 
   return (
@@ -50,7 +60,7 @@ export default function ConfirmActionDialog({
       tone={tone}
       title={title}
       icon={icon}
-      onClose={() => !busy && onCancel()}
+      onClose={handleClose}
       closable={!busy}
       footer={
         <>

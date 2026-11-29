@@ -1,6 +1,6 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
 import api, { hasStatus } from './api';
-import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport } from '../types';
+import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 export interface AuditQuery {
   eventType?: AuditEventType | '';
@@ -93,4 +93,34 @@ export async function fetchUserHealth(): Promise<UserHealthReport> {
     const { data } = await api.get<User[]>('/admin/users');
     return { users: data.filter((user) => !user.is_deleted).map(fromAccount), metricsAvailable: false };
   }
+}
+
+// ---------- AL-274 admin actions: wipe (FR-073 / AL-262) and un-quarantine (FR-074 / AL-268) ----------
+
+// Maps the wipe response onto WipeSummary, accepting the shorter field names too.
+export function toWipeSummary(userId: string, raw: RawHealth): WipeSummary {
+  return {
+    user_id: str(raw.user_id) ?? userId,
+    documents_deleted: num(raw.documents_deleted ?? raw.documents),
+    chunks_deleted: num(raw.chunks_deleted ?? raw.chunks),
+    vectors_deleted: num(raw.vectors_deleted ?? raw.vectors),
+    files_deleted: num(raw.files_deleted ?? raw.files),
+    conversations_deleted: num(raw.conversations_deleted ?? raw.conversations),
+  };
+}
+
+/**
+ * Deletes all of one user's data. The backend requires a confirmation field,
+ * so the admin's typed email is sent along and checked server-side as well.
+ */
+export async function wipeUser(userId: string, confirmEmail: string): Promise<WipeSummary> {
+  const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, {
+    confirm: confirmEmail.trim(),
+  });
+  return toWipeSummary(userId, data ?? {});
+}
+
+/** Lifts a quarantine after an admin has reviewed the account. */
+export async function unquarantineUser(userId: string): Promise<void> {
+  await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
 }

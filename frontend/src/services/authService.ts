@@ -1,6 +1,6 @@
 import api from './api';
 import { USE_MOCK } from './config';
-import { mockTakenEmails, mockUser, wait } from './mockData';
+import { mockAdminEmail, mockTakenEmails, mockUser, wait } from './mockData';
 import { session } from './session';
 import type { TokenResponse, User } from '../types';
 
@@ -42,7 +42,8 @@ export async function login(email: string, password: string, captcha?: string): 
   if (USE_MOCK) {
     await wait(700);
     if (password.length < 8) throw axiosLikeError(401, 'Invalid email or password.');
-    session.start('mock-token', { ...mockUser, email }, 3600, 'mock-refresh');
+    const role = email.trim().toLowerCase() === mockAdminEmail ? 'admin' : mockUser.role;
+    session.start('mock-token', { ...mockUser, email, role }, 3600, 'mock-refresh');
     return session.user!;
   }
 

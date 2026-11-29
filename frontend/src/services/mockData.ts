@@ -1,5 +1,5 @@
 // Demo data used only when VITE_USE_MOCK=true (no backend needed)
-import type { Document, User } from '../types';
+import type { Document, User, UserHealth } from '../types';
 
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -10,6 +10,46 @@ export const mockUser: User = {
   created_at: new Date().toISOString(),
   is_deleted: false,
 };
+
+// Demo mode: sign in with this email to see the admin pages (AL-274).
+export const mockAdminEmail = 'admin@aetherlink.tech';
+
+// Admin user health table in demo mode; wipe and un-quarantine change these rows in memory.
+export const mockUserHealth: UserHealth[] = [
+  {
+    id: '00000000-0000-0000-0000-0000000000a1',
+    email: mockAdminEmail,
+    full_name: 'Demo Admin',
+    role: 'admin',
+    status: 'active',
+    quarantined: false,
+    document_count: 3,
+    storage_bytes: 4_200_000,
+    last_activity: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-0000-0000-0000000000b2',
+    email: 'ali@example.com',
+    full_name: 'Ali Khan',
+    role: 'user',
+    status: 'quarantined',
+    quarantined: true,
+    document_count: 12,
+    storage_bytes: 18_500_000,
+    last_activity: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+  },
+  {
+    id: '00000000-0000-0000-0000-0000000000c3',
+    email: 'sara@example.com',
+    full_name: 'Sara Ahmed',
+    role: 'user',
+    status: 'active',
+    quarantined: false,
+    document_count: 5,
+    storage_bytes: 7_300_000,
+    last_activity: new Date(Date.now() - 3_600_000).toISOString(),
+  },
+];
 
 // Signing up with these emails returns the duplicate-email error
 export const mockTakenEmails = ['demo@aetherlink.tech', 'taken@example.com'];

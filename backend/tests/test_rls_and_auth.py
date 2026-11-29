@@ -1108,6 +1108,8 @@ async def test_authorized_user_management_and_public_document_preservation(
         # 5. Verify BOTH deleted users' public documents remain intact, readable, on disk, and deduplicated!
         assert os.path.exists(pub_a_path)
         assert os.path.exists(pub_b_path)
+        assert not os.path.exists(os.path.join(settings.UPLOAD_DIR, "users", str(user_a_id)))
+        assert not os.path.exists(os.path.join(settings.UPLOAD_DIR, "users", str(user_b_id)))
 
         get_pub_a = await async_client.get(
             f"/api/v1/documents/{pub_a_id}",

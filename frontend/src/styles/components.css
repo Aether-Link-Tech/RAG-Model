@@ -479,3 +479,32 @@ td.is-actions {
   padding-left: 1.1rem;
   font-size: 0.875rem;
 }
+
+/* Notices above the user health table: icon, text and close button on one line */
+.health-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+
+.health-notice > svg {
+  flex-shrink: 0;
+}
+
+.health-notice--success > svg {
+  margin-top: 0.15rem;
+  color: var(--success, #16a34a);
+}
+
+.health-notice--success .icon-button {
+  margin-left: auto;
+}
+
+.health-notice.health-notice--success {
+  align-items: flex-start;
+}

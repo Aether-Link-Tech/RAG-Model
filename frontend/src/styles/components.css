@@ -437,3 +437,14 @@
     gap: 0;
   }
 }
+
+/* AL-274 confirmation dialog for admin actions */
+.confirm-field {
+  margin-top: 1rem;
+}
+
+.confirm-error {
+  margin-top: 0.75rem;
+  color: var(--danger, #dc2626);
+  font-size: 0.875rem;
+}

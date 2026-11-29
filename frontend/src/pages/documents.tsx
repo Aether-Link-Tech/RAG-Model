@@ -1,18 +1,20 @@
 // Documents workspace (/documents): list + detail (FR-009), upload (FR-008/077),
 // rename/replace (FR-010), delete (FR-011), rejection UX (FR-068).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleAlert, FileStack, Globe, Lock, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { CircleAlert, FileStack, Globe, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
 import UploadPanel from '../components/UploadPanel';
 import DocumentDrawer from '../components/DocumentDrawer';
 import CollectionsBar, { type CollectionFilter } from '../components/CollectionsBar';
 import FileIcon from '../components/FileIcon';
+import Modal from '../components/Modal';
+import Button from '../components/Button';
 import { StatusBadge, VisibilityBadge } from '../components/Badges';
 import { useToast } from '../components/Toast';
 import { useSession } from '../hooks/useSession';
-import { listDocuments, retryDocument } from '../services/documentService';
+import { deleteDocument, listDocuments, retryDocument } from '../services/documentService';
 import { listCollections } from '../services/collectionService';
 import { getErrorMessage } from '../services/api';
-import { formatBytes, relativeTime } from '../utils/format';
+import { extensionOf, formatBytes, relativeTime } from '../utils/format';
 import type { Collection, Document } from '../types';
 
 type Filter = 'all' | 'mine' | 'shared' | 'failed';
@@ -36,6 +38,8 @@ export default function DocumentsPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [collection, setCollection] = useState<CollectionFilter>('all');
+  const [deleteTarget, setDeleteTarget] = useState<Document | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadCollections = useCallback(async () => {
     try {
@@ -104,6 +108,23 @@ export default function DocumentsPage() {
     });
   }
 
+  async function confirmRowDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteDocument(deleteTarget.id);
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      setDocs((list) => (list ?? []).filter((d) => d.id !== deleteTarget.id));
+      toast.success('Deleted', `${deleteTarget.filename} and its search index were removed.`);
+      setDeleteTarget(null);
+      void loadCollections();
+    } catch (error) {
+      toast.error('Delete failed', getErrorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function retry(doc: Document) {
     setRetryingId(doc.id);
     try {
@@ -120,28 +141,25 @@ export default function DocumentsPage() {
 
   return (
     <div className="documents-page">
-      <section className="page-hero fade-up">
+      <section className="page-hero">
         <div>
-          <span className="eyebrow">
-            <Sparkles size={14} /> Knowledge base
-          </span>
           <h1>Your documents</h1>
-          <p className="muted">Upload files to make them searchable. Private files are visible only to you.</p>
+          <p className="muted">Upload files to index them for search. Private files are visible only to you.</p>
         </div>
         <button type="button" className="button button--ghost" onClick={() => void load()} disabled={refreshing}>
-          <RefreshCw size={16} className={refreshing ? 'spin' : ''} /> Refresh
+          <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
         </button>
       </section>
 
-      <section className="stat-row">
+      <section className="stat-row" aria-label="Document summary">
         {[
           { label: 'Documents', value: stats.total, Icon: FileStack, tone: 'blue' },
           { label: 'Private', value: stats.privateCount, Icon: Lock, tone: 'navy' },
           { label: 'Public', value: stats.publicCount, Icon: Globe, tone: 'green' },
           { label: 'Needs attention', value: stats.failed, Icon: CircleAlert, tone: 'red' },
-        ].map(({ label, value, Icon, tone }, i) => (
-          <div key={label} className={`stat-card stat-card--${tone}`} style={{ animationDelay: `${80 + i * 70}ms` }}>
-            <span className="stat-card__icon">
+        ].map(({ label, value, Icon, tone }) => (
+          <div key={label} className={`stat-card stat-card--${tone}`}>
+            <span className="stat-card__icon" aria-hidden="true">
               <Icon size={18} />
             </span>
             <div>
@@ -153,7 +171,7 @@ export default function DocumentsPage() {
       </section>
 
       <div className="documents-grid">
-        <section className="panel list-panel">
+        <section className="panel list-panel" aria-label="Document library">
           <CollectionsBar
             collections={collections}
             active={collection}
@@ -166,10 +184,15 @@ export default function DocumentsPage() {
           />
           <div className="list-toolbar">
             <label className="search">
-              <Search size={16} />
-              <input placeholder="Search by file name" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search documents" />
+              <Search size={16} aria-hidden="true" />
+              <input
+                placeholder="Search by file name"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search documents"
+              />
             </label>
-            <div className="tabs" role="tablist">
+            <div className="tabs" role="tablist" aria-label="Document filter">
               {FILTERS.map((f) => (
                 <button
                   key={f.id}
@@ -187,7 +210,8 @@ export default function DocumentsPage() {
 
           {loadError && (
             <div className="inline-error" role="alert">
-              <CircleAlert size={17} /> {loadError}
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>{loadError}</span>
               <button type="button" className="link-button" onClick={() => void load()}>
                 Try again
               </button>
@@ -195,7 +219,7 @@ export default function DocumentsPage() {
           )}
 
           {!docs && !loadError && (
-            <ul className="doc-list" aria-busy="true">
+            <ul className="doc-list" aria-busy="true" aria-label="Loading documents">
               {[0, 1, 2, 3].map((i) => (
                 <li key={i} className="doc-row doc-row--skeleton">
                   <span className="skeleton skeleton--icon" />
@@ -208,53 +232,69 @@ export default function DocumentsPage() {
 
           {docs && visible.length === 0 && (
             <div className="empty-state">
-              <span className="empty-state__icon">
-                <FileStack size={30} />
+              <span className="empty-state__icon" aria-hidden="true">
+                <FileStack size={24} />
               </span>
-              <strong>{docs.length === 0 ? 'No documents yet' : 'No documents match'}</strong>
+              <h2>{docs.length === 0 ? 'No documents yet' : 'No documents match'}</h2>
               <span className="muted">
-                {docs.length === 0 ? 'Upload your first PDF, DOCX or TXT file to get started.' : 'Try another search or filter.'}
+                {docs.length === 0
+                  ? 'Upload a PDF, DOCX, or TXT file using the upload panel to get started.'
+                  : 'Try adjusting your search or filter.'}
               </span>
             </div>
           )}
 
           {docs && visible.length > 0 && (
             <ul className="doc-list">
-              {visible.map((doc, i) => (
-                <li key={doc.id} className="doc-list__item" style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}>
-                  <button
-                    type="button"
-                    className={`doc-row${selectedId === doc.id ? ' is-selected' : ''}`}
-                    onClick={() => setSelectedId(doc.id)}
-                    data-testid="doc-row"
-                  >
-                    <FileIcon filename={doc.filename} />
-                    <span className="doc-row__main">
-                      <strong title={doc.filename}>{doc.filename}</strong>
-                      <span className="muted">
-                        {formatBytes(doc.file_size)} · {relativeTime(doc.created_at)}
-                        {!doc.is_owner && ' · shared'}
-                      </span>
-                    </span>
-                    <span className="doc-row__badges">
-                      <VisibilityBadge visibility={doc.visibility} isOwner={doc.is_owner} />
-                      <StatusBadge status={doc.status} />
-                    </span>
-                  </button>
-                  {doc.status === 'failed' && doc.is_owner && (
+              {visible.map((doc) => {
+                const ext = extensionOf(doc.filename).slice(1).toUpperCase() || 'FILE';
+                return (
+                  <li key={doc.id} className="doc-item">
                     <button
                       type="button"
-                      className="button button--ghost doc-row__retry"
-                      aria-label={`Retry processing ${doc.filename}`}
-                      disabled={retryingId !== null}
-                      onClick={() => void retry(doc)}
+                      className={`doc-row${selectedId === doc.id ? ' is-selected' : ''}`}
+                      onClick={() => setSelectedId(doc.id)}
+                      data-testid="doc-row"
                     >
-                      <RefreshCw size={15} className={retryingId === doc.id ? 'spin' : ''} />
-                      {retryingId === doc.id ? 'Retrying' : 'Retry'}
+                      <FileIcon filename={doc.filename} />
+                      <span className="doc-row__main">
+                        <strong title={doc.filename}>{doc.filename}</strong>
+                        <span className="muted">
+                          {ext} · {formatBytes(doc.file_size)} · {relativeTime(doc.created_at)}
+                          {!doc.is_owner && ' · shared'}
+                        </span>
+                      </span>
+                      <span className="doc-row__badges">
+                        <VisibilityBadge visibility={doc.visibility} isOwner={doc.is_owner} />
+                        <StatusBadge status={doc.status} />
+                      </span>
                     </button>
-                  )}
-                </li>
-              ))}
+                    {doc.status === 'failed' && doc.is_owner && (
+                      <button
+                        type="button"
+                        className="button button--ghost doc-row__retry"
+                        aria-label={`Retry processing ${doc.filename}`}
+                        disabled={retryingId !== null}
+                        onClick={() => void retry(doc)}
+                      >
+                        <RefreshCw size={15} className={retryingId === doc.id ? 'spin' : ''} aria-hidden="true" />
+                        {retryingId === doc.id ? 'Retrying' : 'Retry'}
+                      </button>
+                    )}
+                    {canDelete(doc) && (
+                      <button
+                        type="button"
+                        className="icon-button icon-button--danger doc-item__delete"
+                        aria-label={`Delete ${doc.filename}`}
+                        title={`Delete ${doc.filename}`}
+                        onClick={() => setDeleteTarget(doc)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -291,6 +331,29 @@ export default function DocumentsPage() {
           void loadCollections();
         }}
       />
+
+      {deleteTarget && (
+        <Modal
+          open
+          tone="danger"
+          title={`Delete ${deleteTarget.filename}?`}
+          icon={<Trash2 size={20} />}
+          onClose={() => !deleting && setDeleteTarget(null)}
+          closable={!deleting}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+                Cancel
+              </Button>
+              <Button variant="danger" onClick={confirmRowDelete} loading={deleting} loadingText="Deleting">
+                Delete permanently
+              </Button>
+            </>
+          }
+        >
+          <p>This cannot be undone. The file, its search index, and all related data will be removed.</p>
+        </Modal>
+      )}
     </div>
   );
 }

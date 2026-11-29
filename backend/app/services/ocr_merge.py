@@ -23,6 +23,8 @@ class Segment:
     image_id: Optional[str] = None
     bbox: Optional[list] = None
     confidence: Optional[float] = None
+    section: Optional[str] = None
+    parent_heading: Optional[str] = None
 
 
 def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
@@ -30,23 +32,51 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
     for page in layout.get("pages", []):
         number = page.get("page")
         buffer: list[str] = []
+        section: Optional[str] = None
+        parent_heading: Optional[str] = None
 
         def flush() -> None:
             if buffer:
-                segments.append(Segment("text", "\n".join(buffer), number))
+                segments.append(
+                    Segment(
+                        "text",
+                        "\n".join(buffer),
+                        number,
+                        section=section,
+                        parent_heading=parent_heading,
+                    )
+                )
                 buffer.clear()
 
         for block in page.get("blocks", []):
             if block.get("type") == "text":
                 if block.get("text"):
+                    block_section = block.get("section")
+                    block_parent = block.get("parent_heading")
+                    if (block_section, block_parent) != (section, parent_heading):
+                        flush()
+                        section = block_section if isinstance(block_section, str) else None
+                        parent_heading = block_parent if isinstance(block_parent, str) else None
                     buffer.append(block["text"])
                 continue
             result = ocr.get(block.get("image"))
             if result is None or result.status != "done" or not result.text:
                 continue  # skipped images leave no gap in the text (FR-063)
             flush()
-            segments.append(Segment("ocr", result.text, number, str(result.image_id), block.get("bbox"),
-                                    result.confidence))
+            block_section = block.get("section")
+            block_parent = block.get("parent_heading")
+            segments.append(
+                Segment(
+                    "ocr",
+                    result.text,
+                    number,
+                    str(result.image_id),
+                    block.get("bbox"),
+                    result.confidence,
+                    block_section if isinstance(block_section, str) else None,
+                    block_parent if isinstance(block_parent, str) else None,
+                )
+            )
         flush()
     return segments
 
@@ -62,6 +92,10 @@ def chunks_from_segments(segments: list[Segment]) -> list[tuple[str, dict[str, A
         meta: dict[str, Any] = {"source_type": segment.source_type}
         if segment.page is not None:
             meta["page"] = int(segment.page)
+        if segment.section is not None:
+            meta["section"] = segment.section
+        if segment.parent_heading is not None:
+            meta["parent_heading"] = segment.parent_heading
         if segment.source_type == "ocr":
             meta["image_id"] = segment.image_id
             if segment.bbox is not None:

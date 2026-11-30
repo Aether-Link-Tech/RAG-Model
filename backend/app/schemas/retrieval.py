@@ -15,6 +15,8 @@ class RetrievalQuery(BaseModel):
     n_results: Optional[int] = Field(default=None, ge=1, le=_TOP_K_CEILING)
     include_public: bool = True
     include_private: bool = True
+    # FR-024 / AL-224: "semantic" keeps the previous behaviour.
+    mode: Literal["semantic", "keyword", "hybrid"] = "semantic"
 
     @field_validator("query")
     @classmethod
@@ -40,10 +42,16 @@ class RetrievalQuery(BaseModel):
 class RetrievedChunkResponse(BaseModel):
     chroma_id: str
     document: str
-    distance: float
-    # FR-022 / AL-216: cosine similarity in [0, 1] (1 = identical); results are sorted by it.
+    # Cosine distance; null when only keyword search found the chunk.
+    distance: Optional[float] = None
+    # Results are sorted by score, best first. Its scale depends on the mode: semantic =
+    # cosine similarity in [0, 1]; keyword = BM25 (unbounded); hybrid = rank fusion.
     score: float
     rank: int
+    # FR-024: position of the chunk in each underlying search, and the BM25 terms it matched.
+    semantic_rank: Optional[int] = None
+    keyword_rank: Optional[int] = None
+    matched_terms: list[str] = Field(default_factory=list)
     visibility: Literal["private", "public"]
     metadata: dict[str, Any]
     # FR-022 / AL-217: where the chunk came from, without digging through metadata.
@@ -62,6 +70,7 @@ class RetrievedChunkResponse(BaseModel):
 class RetrievalResponse(BaseModel):
     query: str
     top_k: int
+    mode: Literal["semantic", "keyword", "hybrid"] = "semantic"
     results: list[RetrievedChunkResponse]
     private_collection_hit: bool
     # FR-022 / AL-218: server-side search time (embedding + vector search + authorization).

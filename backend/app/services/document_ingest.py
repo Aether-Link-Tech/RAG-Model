@@ -8,11 +8,14 @@ import threading
 import uuid
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.db.locks import check_user_can_mutate, user_advisory_lock
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.models.document import Document
+from backend.app.models.user import User
 from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
@@ -36,6 +39,19 @@ logger = logging.getLogger(__name__)
 
 class IngestError(RuntimeError):
     pass
+
+
+class UserQuarantinedError(RuntimeError):
+    """Raised when indexing is aborted because the owner is quarantined or deleted."""
+
+
+async def is_user_active_for_indexing(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Return True only if the owner exists, is active, and is not soft-deleted.
+
+    Uses a fresh PostgreSQL query so an in-flight worker observes a concurrent
+    wipe's `status = 'quarantined'` immediately before committing or upserting.
+    """
+    return await check_user_can_mutate(db, user_id)
 
 
 _OCR_SUFFIXES = (".pdf", ".docx")
@@ -102,6 +118,8 @@ async def _extract_document_content(
             return text, None
         ocr_results = {}
         if settings.OCR_ENABLED and layout.get("images"):
+            if not await is_user_active_for_indexing(db, document.user_id):
+                raise UserQuarantinedError("Owner account is quarantined or deleted")
             ocr_results = await process_document_images(db, document, layout)
         segments = merge_layout(layout, ocr_results) or None
     return text, segments
@@ -138,6 +156,21 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             owner_id, document.file_path, visibility=doc_visibility, must_exist=False
         )
     )
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None:
+        return await _index_document_locked(db, document, owner_id, document_id)
+    async with user_advisory_lock(owner_id, exclusive=False, bind=bind):
+        return await _index_document_locked(db, document, owner_id, document_id)
+
+
+async def _index_document_locked(
+    db: AsyncSession,
+    document: Document,
+    owner_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> Document:
+    if not await is_user_active_for_indexing(db, owner_id):
+        raise UserQuarantinedError("Owner account is quarantined or deleted")
     document.status = "processing"
     document.error_message = None
     await db.commit()
@@ -177,6 +210,9 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             }
             for index, (_, extra) in enumerate(chunk_items)
         ]
+        if not await is_user_active_for_indexing(db, owner_id):
+            await db.rollback()
+            raise UserQuarantinedError("Owner account is quarantined or deleted")
         upsert_chunks(
             user_id=document.user_id,
             ids=ids,

@@ -30,12 +30,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.db.locks import check_user_can_mutate, user_advisory_lock
 from backend.app.models.document import Document
 from backend.app.models.document_image import DocumentImage
 from backend.app.models.fingerprint import DocumentFingerprint
 from backend.app.services.document_images import image_folder
 from backend.app.services import audit_log, near_duplicate
-from backend.app.services.document_ingest import index_document
+from backend.app.services.document_ingest import index_document, is_user_active_for_indexing
 from backend.app.services.storage_paths import (
     UnsafeStoragePathError,
     build_public_storage_path,
@@ -136,8 +137,32 @@ async def publish_private_document(
     caller_id: uuid.UUID,
     document_id: uuid.UUID,
     client_ip: str = "unknown",
+    expected_wipe_epoch: int | None = None,
 ) -> PublishResult:
     """Publish `document_id` for `caller_id`. Raises `PublishError` on 404/409/500."""
+    async with user_advisory_lock(caller_id, exclusive=False, bind=db.get_bind()):
+        if not await check_user_can_mutate(
+            db, caller_id, expected_wipe_epoch=expected_wipe_epoch
+        ):
+            raise PublishError(
+                status.HTTP_401_UNAUTHORIZED,
+                "User account is quarantined or inactive",
+            )
+        return await _publish_private_document_locked(
+            db,
+            caller_id=caller_id,
+            document_id=document_id,
+            client_ip=client_ip,
+        )
+
+
+async def _publish_private_document_locked(
+    db: AsyncSession,
+    *,
+    caller_id: uuid.UUID,
+    document_id: uuid.UUID,
+    client_ip: str = "unknown",
+) -> PublishResult:
     # --- 0. Owner-scoped preflight (defence in depth; the function re-checks under FOR UPDATE).
     found = (
         await db.execute(select(Document).where(Document.id == document_id))

@@ -34,8 +34,10 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
         buffer: list[str] = []
         section: Optional[str] = None
         parent_heading: Optional[str] = None
+        has_body = False  # headings alone stay with the text that follows them
 
         def flush() -> None:
+            nonlocal has_body
             if buffer:
                 segments.append(
                     Segment(
@@ -47,6 +49,7 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
                     )
                 )
                 buffer.clear()
+            has_body = False
 
         for block in page.get("blocks", []):
             if block.get("type") == "text":
@@ -54,10 +57,12 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
                     block_section = block.get("section")
                     block_parent = block.get("parent_heading")
                     if (block_section, block_parent) != (section, parent_heading):
-                        flush()
+                        if has_body:
+                            flush()
                         section = block_section if isinstance(block_section, str) else None
                         parent_heading = block_parent if isinstance(block_parent, str) else None
                     buffer.append(block["text"])
+                    has_body = has_body or not block.get("heading")
                 continue
             result = ocr.get(block.get("image"))
             if result is None or result.status != "done" or not result.text:
@@ -73,8 +78,8 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
                     str(result.image_id),
                     block.get("bbox"),
                     result.confidence,
-                    block_section if isinstance(block_section, str) else None,
-                    block_parent if isinstance(block_parent, str) else None,
+                    block_section if isinstance(block_section, str) else section,
+                    block_parent if isinstance(block_parent, str) else parent_heading,
                 )
             )
         flush()

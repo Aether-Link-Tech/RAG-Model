@@ -1,19 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
 import { ToastProvider } from '../components/Toast';
 import { session } from '../services/session';
-
-vi.mock('../services/publicService', async (orig) => ({
-  ...(await orig<typeof import('../services/publicService')>()),
-  listShowcase: vi.fn(),
-  askPublic: vi.fn(),
-  getFreeQuestions: vi.fn(),
-}));
-
-import * as pub from '../services/publicService';
+import { themeStore } from '../services/theme';
 
 function renderAt(path: string) {
   return render(
@@ -27,72 +19,98 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   session.clear();
-  vi.mocked(pub.listShowcase).mockResolvedValue(['library.txt']);
-  vi.mocked(pub.getFreeQuestions).mockResolvedValue({ free_questions_left: 5, free_questions_limit: 5 });
+  localStorage.removeItem('aether.theme');
+  themeStore.setPreference('system');
 });
 
 describe('landing page', () => {
-  it('is public and explains the project with sign-in links', async () => {
+  it('renders hero CTAs, removes public Q&A, and preserves section structure', () => {
     renderAt('/');
+
     expect(screen.getByRole('heading', { name: /ask your documents/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
-    expect(screen.getByText('Muhammad Ayyan')).toBeInTheDocument();
-    expect(await screen.findByText('library.txt')).toBeInTheDocument();
+    expect(screen.queryByText(/ask the public documents/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ask a question/i)).not.toBeInTheDocument();
+
+    const signInLinks = screen.getAllByRole('link', { name: /^sign in$/i });
+    expect(signInLinks.length).toBeGreaterThanOrEqual(1);
+    signInLinks.forEach((link) => expect(link).toHaveAttribute('href', '/login'));
+
+    const signUpLinks = screen.getAllByRole('link', { name: /create account/i });
+    expect(signUpLinks.length).toBeGreaterThanOrEqual(1);
+    signUpLinks.forEach((link) => expect(link).toHaveAttribute('href', '/signup'));
+
+    expect(screen.getByRole('link', { name: /explore architecture/i })).toHaveAttribute('href', '#capabilities');
   });
 
-  it('answers a guest question with cited, highlighted excerpts and no download', async () => {
-    vi.mocked(pub.askPublic).mockResolvedValue({
-      answer: 'The library opens at 10 am on weekends [1].',
-      sources: [{
-        marker: 1, document_name: 'library.txt', page: 2, section: null, source_type: 'text', score: 0.8,
-        text: '…closes at 10 pm. On weekends the library opens at 10 am. Students must…',
-        highlight: 'On weekends the library opens at 10 am.',
-      }],
-      insufficient: false, uncertain: false, uncertain_reason: null,
-      free_questions_left: 4, free_questions_limit: 5,
-    });
+  it('displays the technology stack LogoLoop with genuine project technologies', () => {
     renderAt('/');
-    await screen.findByText('library.txt');
-    await userEvent.type(screen.getByLabelText(/ask a question/i), 'When does the library open on weekends?');
-    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
-    const answer = await screen.findByTestId('public-answer');
-    expect(within(answer).getByRole('button', { name: 'Source 1' })).toBeInTheDocument();
-    expect(answer.querySelector('mark')).toHaveTextContent('On weekends the library opens at 10 am.');
-    expect(within(answer).queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
-    expect(within(answer).getByText(/cannot be downloaded/i)).toBeInTheDocument();
-    expect(screen.getByTestId('free-questions')).toHaveTextContent('4 of 5 free questions left today');
+
+    const stackRegion = screen.getByRole('region', { name: /technologies powering aether link/i });
+    expect(stackRegion).toBeInTheDocument();
+    expect(within(stackRegion).getAllByText('FastAPI').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).getAllByText('PostgreSQL (RLS)').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).getAllByText('ChromaDB').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).getAllByText('Ollama').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).getAllByText('Qwen 2.5').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).getAllByText('Florence-2 OCR').length).toBeGreaterThanOrEqual(1);
+    expect(within(stackRegion).queryByText(/next\.js/i)).not.toBeInTheDocument();
+    expect(within(stackRegion).queryByText(/react bits/i)).not.toBeInTheDocument();
   });
 
-  it('asks guests to sign in when the free questions are used up', async () => {
-    vi.mocked(pub.getFreeQuestions).mockResolvedValue({ free_questions_left: 0, free_questions_limit: 5 });
+  it('displays all 6 pipeline steps, all 6 team members, and functional footer links', () => {
     renderAt('/');
-    const prompt = await screen.findByTestId('sign-in-prompt');
-    expect(within(prompt).getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/signup');
-    expect(screen.getByLabelText(/ask a question/i)).toBeDisabled();
-  });
 
-  it('shows the sign-in prompt when the server says the free limit is reached', async () => {
-    vi.mocked(pub.askPublic).mockRejectedValue(
-      Object.assign(new Error('x'), {
-        isAxiosError: true,
-        response: { status: 429, data: { detail: 'You have used your 5 free questions for today. Sign in or create a free account to keep asking.' } },
-      }),
+    expect(screen.getByRole('heading', { name: /how it works/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /01 — upload/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /02 — parse/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /03 — index/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /04 — retrieve/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /05 — answer/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /06 — verify/i })).toBeInTheDocument();
+
+    ['Muhammad Ayyan', 'Muhammad Usman', 'Musaab Mohamed', 'Ahmed Sultan', 'Faisal Saleh', 'Muhammad Umair'].forEach(
+      (name) => expect(screen.getByText(name)).toBeInTheDocument(),
     );
-    renderAt('/');
-    await screen.findByText('library.txt');
-    await userEvent.type(screen.getByLabelText(/ask a question/i), 'hours?');
-    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
-    expect(await screen.findByTestId('sign-in-prompt')).toBeInTheDocument();
+
+    const footerNav = screen.getByRole('navigation', { name: /footer/i });
+    expect(within(footerNav).getByRole('link', { name: 'Architecture' })).toHaveAttribute('href', '#capabilities');
+    expect(within(footerNav).getByRole('link', { name: 'Technology Stack' })).toHaveAttribute('href', '#stack');
+    expect(within(footerNav).getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how');
+    expect(within(footerNav).getByRole('link', { name: 'Team' })).toHaveAttribute('href', '#team');
   });
 
-  it('explains the burst limit', async () => {
-    vi.mocked(pub.askPublic).mockRejectedValue(
-      Object.assign(new Error('x'), { isAxiosError: true, response: { status: 429, data: { detail: 'You are asking very quickly. Please wait a moment, or sign in to keep asking.' } } }),
+  it('links authenticated users directly to documents and chat workspaces', () => {
+    session.start(
+      'header.payload.signature',
+      {
+        id: 'u1',
+        email: 'a@test.local',
+        full_name: 'Tester',
+        role: 'user',
+        created_at: '2026-01-01T00:00:00Z',
+        is_deleted: false,
+      },
+      3600,
     );
+
     renderAt('/');
-    await screen.findByText('library.txt');
-    await userEvent.type(screen.getByLabelText(/ask a question/i), 'hours?');
-    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/sign in to keep asking/i);
+    expect(screen.getByRole('link', { name: /open workspace/i })).toHaveAttribute('href', '/documents');
+    expect(screen.getByRole('link', { name: /open documents/i })).toHaveAttribute('href', '/documents');
+    expect(screen.getByRole('link', { name: /open q&a workspace/i })).toHaveAttribute('href', '/chat');
+  });
+
+  it('switches and persists Light, Dark, and System appearance modes', async () => {
+    renderAt('/');
+
+    await userEvent.click(screen.getByRole('radio', { name: /dark appearance/i }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem('aether.theme')).toBe('dark');
+
+    await userEvent.click(screen.getByRole('radio', { name: /light appearance/i }));
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(localStorage.getItem('aether.theme')).toBe('light');
+
+    await userEvent.click(screen.getByRole('radio', { name: /system appearance/i }));
+    expect(localStorage.getItem('aether.theme')).toBe('system');
   });
 });

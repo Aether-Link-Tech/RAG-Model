@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Boolean, DateTime, CheckConstraint, func
+from sqlalchemy import String, Boolean, DateTime, CheckConstraint, Integer, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from backend.app.core.crypto import EncryptedText, email_index, normalize_email
@@ -47,6 +47,12 @@ class User(Base):
         String(20),
         default="active",
         server_default="active",
+        nullable=False,
+    )
+    wipe_epoch: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(

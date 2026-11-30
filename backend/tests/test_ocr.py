@@ -460,6 +460,11 @@ async def test_upload_ocrs_images_and_indexes_ocr_chunks(
     # Re-index as ordinary text and verify PostgreSQL replacement and stale Chroma cleanup.
     monkeypatch.setattr(settings, "OCR_ENABLED", False)
     monkeypatch.setattr(document_ingest, "extract_text", lambda *args, **kwargs: "replacement content")
+
+    def layout_unavailable(*args, **kwargs):
+        raise document_ingest.DocumentParserError("layout extraction unavailable")
+
+    monkeypatch.setattr(document_ingest, "extract_layout", layout_unavailable)
     async with TestingSessionLocal() as db:
         await configure_rls_context(db, test_user.id, "user")
         document = await db.get(Document, uuid.UUID(doc_id))

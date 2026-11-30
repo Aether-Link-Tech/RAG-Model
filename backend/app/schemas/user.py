@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.app.core.roles import UserRole
 
@@ -34,5 +35,38 @@ class RoleResponse(BaseModel):
     id: int
     name: str
     description: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UserWipeRequest(BaseModel):
+    """Explicit confirmation required to trigger a user-scoped wipe (AL-262)."""
+
+    confirm: Literal[True]
+
+    @field_validator("confirm", mode="before")
+    @classmethod
+    def _require_strict_true(cls, value: object) -> object:
+        if value is not True:
+            raise ValueError("Confirmation must be boolean true.")
+        return value
+
+
+class UserWipeResponse(BaseModel):
+    """Summary of a completed user-scoped wipe operation (AL-261 / AL-262)."""
+
+    target_user_id: uuid.UUID
+    correlation_id: str
+    status: str
+    documents_deleted: int
+    collections_deleted: int
+    conversations_deleted: int
+    private_collection_deleted: bool
+    public_vectors_deleted: int
+    private_storage_deleted: bool
+    public_files_deleted: int
+    public_image_dirs_deleted: int
+    is_retry: bool
+    already_clean: bool
 
     model_config = ConfigDict(from_attributes=True)

@@ -263,13 +263,19 @@ async def test_user_roles_rows_are_private_to_owner(
         ("get", "/api/v1/admin/users"),
         ("get", "/api/v1/admin/roles"),
         ("patch", "/api/v1/admin/users/{other}/role"),
+        ("post", "/api/v1/admin/users/{other}/wipe"),
     ],
 )
 async def test_admin_routes_reject_regular_users(
     async_client, test_user: User, admin_user: User, method: str, path: str
 ):
     url = path.format(other=admin_user.id)
-    kwargs = {"json": {"role": "user"}} if method == "patch" else {}
+    if method == "patch":
+        kwargs = {"json": {"role": "user"}}
+    elif method == "post":
+        kwargs = {"json": {"confirm": True}}
+    else:
+        kwargs = {}
 
     unauth = await getattr(async_client, method)(url, **kwargs)
     assert unauth.status_code == 401

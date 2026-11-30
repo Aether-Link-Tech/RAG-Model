@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.app.api.deps import AdminUser, CurrentUser, DbSession
 from backend.app.core.roles import UserRole
 from backend.app.core.security import hash_password
+from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
 from backend.app.models.user import User
 from backend.app.schemas.auth import normalize_email, validate_password_strength
 from backend.app.schemas.user import UserCreate, UserResponse, UserRoleUpdate
@@ -96,8 +97,10 @@ async def read_me(current_user: CurrentUser) -> User:
 
 
 @router.delete("/me/private-collection", status_code=status.HTTP_200_OK)
-async def delete_my_private_collection(current_user: CurrentUser) -> dict:
-    deleted = delete_user_private_knowledge(current_user.id)
+async def delete_my_private_collection(current_user: CurrentUser, db: DbSession) -> dict:
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        deleted = delete_user_private_knowledge(current_user.id)
     return {
         "user_id": str(current_user.id),
         "private_collection_deleted": deleted,
@@ -107,7 +110,9 @@ async def delete_my_private_collection(current_user: CurrentUser) -> dict:
 
 @router.delete("/me", response_model=UserResponse)
 async def delete_me(current_user: CurrentUser, db: DbSession) -> User:
-    return await _soft_delete_user(db, current_user)
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        return await _soft_delete_user(db, current_user)
 
 
 @router.delete("/{user_id}", response_model=UserResponse)
@@ -121,16 +126,24 @@ async def delete_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to delete this user account.",
         )
-    result = await db.execute(
-        select(User).where(User.id == user_id, User.is_deleted.is_(False))
-    )
-    target_user = result.scalar_one_or_none()
-    if target_user is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found",
+    async with user_advisory_lock(user_id, exclusive=False, bind=db.get_bind()):
+        if current_user.id == user_id:
+            await require_active_user_for_mutation(db, current_user)
+        result = await db.execute(
+            select(User).where(User.id == user_id, User.is_deleted.is_(False))
         )
-    return await _soft_delete_user(db, target_user)
+        target_user = result.scalar_one_or_none()
+        if target_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+        if getattr(target_user, "status", "active") != "active":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User account is currently quarantined",
+            )
+        return await _soft_delete_user(db, target_user)
 
 
 @router.patch("/{user_id}/role", response_model=UserResponse)

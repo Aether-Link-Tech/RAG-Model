@@ -562,6 +562,7 @@ def rename_document_chunks(
     where = {
         "$and": [
             _owner_filter(user_id),
+            {"visibility": {"$eq": visibility}},
             {"document_id": {"$eq": str(document_id)}},
         ]
     }
@@ -592,3 +593,34 @@ def delete_user_private_knowledge(user_id: uuid.UUID | str) -> bool:
         return delete_private_collection(user_id)
     finally:
         mark_chunks_changed(user_id, "private")
+
+
+def delete_user_public_knowledge(
+    user_id: uuid.UUID | str,
+    document_ids: Sequence[uuid.UUID | str] | None = None,
+) -> int:
+    """Delete only this user's public chunks from the shared public_knowledge collection.
+
+    Scopes strictly by `_owner_filter(user_id)` AND `visibility='public'`, plus
+    `document_id` `$in` when `document_ids` is non-empty. Never issues an unscoped
+    delete on `public_knowledge`. Propagates Chroma errors and always invalidates
+    the public BM25 cache generation.
+    """
+    clauses: list[dict[str, Any]] = [
+        _owner_filter(user_id),
+        {"visibility": {"$eq": "public"}},
+    ]
+    if document_ids:
+        clauses.append({"document_id": {"$in": [str(doc_id) for doc_id in document_ids]}})
+    where: dict[str, Any] = {"$and": clauses}
+
+    collection = get_public_collection()
+    try:
+        stored = collection.get(where=where, include=[])
+        ids = list(stored.get("ids") or [])
+        if not ids:
+            return 0
+        collection.delete(ids=ids, where=where)
+        return len(ids)
+    finally:
+        mark_chunks_changed(user_id, "public")

@@ -1,5 +1,6 @@
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -121,6 +122,37 @@ async def test_reindex_with_fewer_chunks_removes_stale_chunks(
 
 def _fake_embeddings(texts):
     return [fake_embed(text) for text in texts]
+
+
+async def test_inactive_user_is_rejected_before_document_processing(monkeypatch):
+    user_id, document_id = uuid.uuid4(), uuid.uuid4()
+    document = SimpleNamespace(
+        user_id=user_id,
+        id=document_id,
+        visibility="private",
+        file_path="unused.txt",
+        filename="unused.txt",
+    )
+    db = FakeIndexSession()
+    active_check = AsyncMock(return_value=False)
+    resolve_path = Mock()
+    parse = Mock()
+    embed = AsyncMock()
+    chroma_upsert = Mock()
+    monkeypatch.setattr(document_ingest, "is_user_active_for_indexing", active_check)
+    monkeypatch.setattr(document_ingest, "resolve_document_file_path", resolve_path)
+    monkeypatch.setattr(document_ingest, "extract_text", parse)
+    monkeypatch.setattr(document_ingest, "embed_texts", embed)
+    monkeypatch.setattr(document_ingest, "upsert_chunks", chroma_upsert)
+
+    with pytest.raises(document_ingest.UserQuarantinedError):
+        await document_ingest.index_document(db, document)
+
+    active_check.assert_awaited_once_with(db, user_id)
+    resolve_path.assert_not_called()
+    parse.assert_not_called()
+    embed.assert_not_awaited()
+    chroma_upsert.assert_not_called()
 
 
 @pytest.mark.parametrize("visibility", ["private", "public"])
@@ -303,3 +335,44 @@ async def test_ingested_heading_and_missing_heading_metadata_match_database_and_
         section,
         context_summary,
     )
+
+
+def test_rename_document_chunks_scopes_by_owner_visibility_and_document(chroma_client):
+    from backend.app.services.vector_store import rename_document_chunks
+
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    doc_id, other_doc_id = uuid.uuid4(), uuid.uuid4()
+
+    priv_id = _insert(user_a, doc_id, 0, "private text", visibility="private")
+    pub_id = _insert(user_a, doc_id, 0, "public text", visibility="public")
+    other_pub_id = _insert(user_b, other_doc_id, 0, "other public text", visibility="public")
+
+    # Seed a mis-tagged chunk (same owner + doc_id, wrong visibility) directly in the
+    # private collection to prove the `where` clause itself enforces `visibility`.
+    mis_tagged_id = f"{doc_id}:99"
+    get_private_collection(user_a).upsert(
+        ids=[mis_tagged_id],
+        embeddings=[fake_embed("mis-tagged")],
+        documents=["mis-tagged"],
+        metadatas=[{
+            "user_id": user_a.hex,
+            "visibility": "public",
+            "document_id": str(doc_id),
+            "filename": "original.txt",
+        }],
+    )
+
+    rename_document_chunks(
+        user_id=user_a,
+        document_id=doc_id,
+        filename="renamed.txt",
+        visibility="private",
+    )
+
+    priv_col = get_private_collection(user_a)
+    assert priv_col.get(ids=[priv_id], include=["metadatas"])["metadatas"][0]["filename"] == "renamed.txt"
+    assert priv_col.get(ids=[mis_tagged_id], include=["metadatas"])["metadatas"][0]["filename"] == "original.txt"
+
+    pub_stored = get_public_collection().get(ids=[pub_id, other_pub_id], include=["metadatas"])
+    for meta in pub_stored["metadatas"]:
+        assert meta.get("filename") != "renamed.txt"

@@ -129,6 +129,7 @@ async def _extract_document_content(
             if not await is_user_active_for_indexing(db, document.user_id):
                 raise UserQuarantinedError("Owner account is quarantined or deleted")
             ocr_results = await process_document_images(db, document, layout)
+            await db.flush()
         segments = merge_layout(layout, ocr_results) or None
     return text, segments
 

@@ -23,6 +23,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.deps import CurrentUser, DbSession
+from backend.app.db.locks import (
+    check_user_can_mutate,
+    require_active_user_for_mutation,
+    user_advisory_lock,
+)
 from backend.app.db.rls import configure_rls_context
 from backend.app.db.session import get_db
 from backend.app.schemas.chat import (
@@ -81,6 +86,7 @@ async def _events(
     user_id: uuid.UUID,
     user_role: str,
     create_if_missing: bool,
+    expected_wipe_epoch: int | None = None,
 ) -> AsyncIterator[str]:
     try:
         async for kind, value in qa.stream_answer(prepared):
@@ -89,14 +95,24 @@ async def _events(
             else:
                 assert isinstance(value, ChatAnswer)
                 async with _open_rls_session(request, user_id, user_role) as stream_db:
-                    await conversation_store.save_turn(
-                        stream_db,
-                        user_id=user_id,
-                        user_role=user_role,
-                        question=prepared.question,
-                        answer=value,
-                        create_if_missing=create_if_missing,
-                    )
+                    async with user_advisory_lock(
+                        user_id, exclusive=False, bind=stream_db.get_bind()
+                    ):
+                        if not await check_user_can_mutate(
+                            stream_db,
+                            user_id,
+                            expected_wipe_epoch=expected_wipe_epoch,
+                        ):
+                            yield _sse("error", {"detail": "User account is quarantined or inactive"})
+                            return
+                        await conversation_store.save_turn(
+                            stream_db,
+                            user_id=user_id,
+                            user_role=user_role,
+                            question=prepared.question,
+                            answer=value,
+                            create_if_missing=create_if_missing,
+                        )
                 yield _sse("done", value.model_dump(mode="json"))
     except ConversationNotFoundError as exc:
         yield _sse("error", {"detail": str(exc)})
@@ -150,20 +166,23 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
                 user_id=current_user.id,
                 user_role=current_user.role,
                 create_if_missing=create_if_missing,
+                expected_wipe_epoch=getattr(current_user, "wipe_epoch", None),
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
     try:
         result = await qa.answer(prepared)
-        await conversation_store.save_turn(
-            db,
-            user_id=current_user.id,
-            user_role=current_user.role,
-            question=question,
-            answer=result,
-            create_if_missing=create_if_missing,
-        )
+        async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+            await require_active_user_for_mutation(db, current_user)
+            await conversation_store.save_turn(
+                db,
+                user_id=current_user.id,
+                user_role=current_user.role,
+                question=question,
+                answer=result,
+                create_if_missing=create_if_missing,
+            )
         return result
     except ConversationNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -206,12 +225,14 @@ async def delete_conversation(
     db: DbSession,
 ) -> Response:
     try:
-        await conversation_store.delete_conversation(
-            db,
-            current_user.id,
-            conversation_id,
-            user_role=current_user.role,
-        )
+        async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+            await require_active_user_for_mutation(db, current_user)
+            await conversation_store.delete_conversation(
+                db,
+                current_user.id,
+                conversation_id,
+                user_role=current_user.role,
+            )
     except ConversationNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ConversationPersistenceError as exc:

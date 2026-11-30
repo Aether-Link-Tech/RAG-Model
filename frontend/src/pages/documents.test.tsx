@@ -17,6 +17,13 @@ vi.mock('../services/documentService', () => ({
   retryDocument: vi.fn(),
   publishDocument: vi.fn(),
 }));
+vi.mock('../services/collectionService', () => ({
+  listCollections: vi.fn().mockResolvedValue([]),
+  createCollection: vi.fn(),
+  renameCollection: vi.fn(),
+  deleteCollection: vi.fn(),
+  moveDocument: vi.fn(),
+}));
 vi.mock('../services/authService', () => ({
   login: vi.fn(),
   signup: vi.fn(),
@@ -203,6 +210,9 @@ describe('documents page', () => {
     await userEvent.click((await screen.findAllByTestId('doc-row'))[0]);
     await userEvent.click(await screen.findByRole('button', { name: /publish to everyone/i }));
     const confirm = await screen.findByRole('dialog', { name: /publish annual report\.pdf\?/i });
+    expect(confirm).toHaveTextContent(
+      'Publishing makes this document visible to all users and cannot be undone.',
+    );
     expect(docs.publishDocument).not.toHaveBeenCalled();
     await userEvent.click(within(confirm).getByRole('button', { name: /^publish$/i }));
     await waitFor(() => expect(docs.publishDocument).toHaveBeenCalledWith('a'));
@@ -211,10 +221,39 @@ describe('documents page', () => {
     expect(screen.getByTestId('stat-Public')).toHaveTextContent('2');
   });
 
+  it('shows the server message when publishing fails with 409', async () => {
+    vi.mocked(docs.publishDocument).mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { detail: 'Document is already public.' },
+      },
+    });
+
+    renderAt('/documents');
+
+    await userEvent.click((await screen.findAllByTestId('doc-row'))[0]);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /publish to everyone/i }),
+    );
+
+    const confirm = await screen.findByRole('dialog', {
+      name: /publish annual report\.pdf\?/i,
+    });
+
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: /^publish$/i }),
+    );
+
+    expect(
+      await screen.findByText('Document is already public.'),
+    ).toBeInTheDocument();
+  });
+
   it('does not offer publishing for documents that are not indexed', async () => {
     renderAt('/documents');
     await userEvent.click((await screen.findAllByTestId('doc-row'))[2]);
     const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
-    expect(within(drawer).getByRole('button', { name: /publish to everyone/i })).toBeDisabled();
+    expect(within(drawer).queryByRole('button', { name: /publish to everyone/i })).not.toBeInTheDocument();
   });
 });

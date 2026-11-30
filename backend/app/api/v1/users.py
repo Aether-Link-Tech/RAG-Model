@@ -11,6 +11,7 @@ from backend.app.core.security import hash_password
 from backend.app.models.user import User
 from backend.app.schemas.auth import normalize_email, validate_password_strength
 from backend.app.schemas.user import UserCreate, UserResponse, UserRoleUpdate
+from backend.app.services.storage_paths import remove_user_storage_dir
 from backend.app.services.vector_store import delete_user_private_knowledge
 
 logger = logging.getLogger(__name__)
@@ -19,10 +20,10 @@ router = APIRouter(prefix="/users", tags=["Users"])
 
 
 async def _soft_delete_user(db: DbSession, target_user: User) -> User:
-    """Soft-delete a user account and purge only their private vector collection.
+    """Soft-delete a user account and purge only their private vector collection and storage folder.
 
     Public documents uploaded by the user remain intact in PostgreSQL, disk
-    storage, and the shared public Chroma collection.
+    storage (``public/documents/``), and the shared public Chroma collection.
     """
     try:
         delete_user_private_knowledge(target_user.id)
@@ -35,6 +36,14 @@ async def _soft_delete_user(db: DbSession, target_user: User) -> User:
     target_user.is_deleted = True
     await db.commit()
     await db.refresh(target_user)
+    try:
+        remove_user_storage_dir(target_user.id)
+    except Exception:
+        logger.warning(
+            "Best-effort private storage directory cleanup failed for user %s",
+            target_user.id,
+            exc_info=True,
+        )
     return target_user
 
 

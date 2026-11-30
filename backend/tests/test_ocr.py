@@ -22,7 +22,7 @@ from docx import Document as WordDocument
 from sqlalchemy import select, text
 
 from backend.app.api.v1 import documents as documents_api
-from backend.app.api.v1.retrieval import _source_fields
+from backend.app.api.v1.retrieval import _public_metadata, _source_fields
 from backend.app.core.config import settings
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.document import Document
@@ -329,6 +329,10 @@ def test_retrieval_source_fields():
                            "ocr_confidence": 0.8}) == {
         "source_type": "ocr", "page": 2, "bbox": [1.0, 2.0, 3.0, 4.0], "image_id": "x", "ocr_confidence": 0.8}
     assert _source_fields({})["source_type"] == "text"
+    assert _source_fields({"page": 0})["page"] is None
+    assert _public_metadata(
+        {"user_id": "internal", "section": "", "page": 0, "context_summary": "notes.txt — page 0"}
+    ) == {"page": 0, "context_summary": "notes.txt — page 0"}
 
 
 # --- FR-059 / AL-242: OCR engine logic (fake engines) -----------------------------------

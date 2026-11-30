@@ -1,54 +1,67 @@
-// Signed-in shell: top bar with navigation, user chip and logout (FR-003 UI).
+// Signed-in shell: crisp top navigation bar + workspace container (FR-003 UI).
 import { useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Activity, FileText, LogOut, MessageSquareText, ShieldAlert, ShieldCheck } from 'lucide-react';
 import Logo from '../components/Logo';
+import PillNav, { type PillNavItem } from '../components/PillNav';
+import ThemeSwitch from '../components/ThemeSwitch';
 import { useToast } from '../components/Toast';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
 
 export default function AppLayout() {
   const { user } = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
+  const isMobile = useMediaQuery('(max-width: 640px)');
   const [leaving, setLeaving] = useState(false);
 
   async function handleLogout() {
     setLeaving(true);
     await logout();
-    toast.info('Signed out', 'See you soon.');
+    toast.info('Signed out', 'Your session has ended.');
     navigate('/login', { replace: true });
   }
 
-  const initials = (user?.email ?? '?').slice(0, 2).toUpperCase();
+  const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
+  const isWorkspace = location.pathname === '/chat';
+
+  const navItems: PillNavItem[] = [
+    { id: 'documents', label: 'Documents', href: '/documents', icon: <FileText size={15} aria-hidden="true" />, isRoute: true },
+    { id: 'chat', label: 'Ask', href: '/chat', icon: <MessageSquareText size={15} aria-hidden="true" />, isRoute: true },
+    ...(user?.role === 'admin'
+      ? [
+          { id: 'user-health', label: 'User health', href: '/admin/users', icon: <Activity size={15} aria-hidden="true" />, isRoute: true },
+          { id: 'audit', label: 'Audit log', href: '/admin/audit', icon: <ShieldAlert size={15} aria-hidden="true" />, isRoute: true },
+        ]
+      : []),
+  ];
+
+  const activeNavId = location.pathname.startsWith('/chat')
+    ? 'chat'
+    : location.pathname.startsWith('/admin/users')
+      ? 'user-health'
+      : location.pathname.startsWith('/admin/audit')
+        ? 'audit'
+        : 'documents';
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${isWorkspace ? ' app-shell--workspace' : ''}`}>
       <header className="app-bar">
         <div className="app-bar__inner">
-          <Logo />
-          <nav className="app-nav" aria-label="Main">
-            <NavLink to="/documents" className={({ isActive }) => `app-nav__link${isActive ? ' is-active' : ''}`}>
-              <FileText size={16} /> Documents
-            </NavLink>
-            <NavLink to="/chat" className={({ isActive }) => `app-nav__link${isActive ? ' is-active' : ''}`}>
-              <MessageSquareText size={16} /> Ask
-            </NavLink>
-            {user?.role === 'admin' && (
-              <>
-                <NavLink to="/admin/users" className={({ isActive }) => `app-nav__link${isActive ? ' is-active' : ''}`}>
-                  <Activity size={16} /> User health
-                </NavLink>
-                <NavLink to="/admin/audit" className={({ isActive }) => `app-nav__link${isActive ? ' is-active' : ''}`}>
-                  <ShieldAlert size={16} /> Audit log
-                </NavLink>
-              </>
-            )}
-          </nav>
+          <Link to="/documents" className="app-bar__brand" aria-label="Aether Link documents">
+            <Logo />
+          </Link>
+          <div className="app-nav">
+            <PillNav items={navItems} activeId={activeNavId} ariaLabel="Main" className="app-pill-nav" />
+          </div>
           <div className="app-user">
+            <ThemeSwitch variant={isMobile ? 'menu' : 'segmented'} />
             {user?.role === 'admin' && (
               <span className="badge badge--admin">
-                <ShieldCheck size={12} /> Admin
+                <ShieldCheck size={12} aria-hidden="true" /> Admin
               </span>
             )}
             <span className="app-user__avatar" aria-hidden="true">
@@ -57,13 +70,19 @@ export default function AppLayout() {
             <span className="app-user__email" title={user?.email}>
               {user?.email}
             </span>
-            <button type="button" className="button button--ghost app-user__logout" onClick={handleLogout} disabled={leaving}>
-              {leaving ? <span className="spinner" /> : <LogOut size={16} />} Log out
+            <button
+              type="button"
+              className="button button--ghost button--sm app-user__logout"
+              onClick={handleLogout}
+              disabled={leaving}
+            >
+              {leaving ? <span className="spinner" aria-hidden="true" /> : <LogOut size={15} aria-hidden="true" />}
+              <span>Log out</span>
             </button>
           </div>
         </div>
       </header>
-      <main className="app-main">
+      <main className={isWorkspace ? 'app-main app-main--workspace' : 'app-main'}>
         <Outlet />
       </main>
     </div>

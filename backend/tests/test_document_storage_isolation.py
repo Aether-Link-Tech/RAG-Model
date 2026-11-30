@@ -744,3 +744,83 @@ def test_remove_image_files_cannot_redirect_deletion_via_symlink(isolate_storage
     with pytest.raises(UnsafeStoragePathError):
         document_images.remove_image_files(user_a, doc_a)
     assert victim_file.read_text(encoding="utf-8") == "must survive"
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_user_removes_only_target_user_storage_dir(isolate_storage, monkeypatch):
+    from backend.app.api.v1 import users as users_api
+    from backend.app.services.storage_paths import build_public_storage_path, public_storage_dir
+
+    user_a = SimpleNamespace(id=uuid.uuid4(), role=UserRole.USER, is_deleted=False)
+    user_b = SimpleNamespace(id=uuid.uuid4(), role=UserRole.USER, is_deleted=False)
+
+    path_a = Path(build_storage_path(user_a.id, uuid.uuid4(), "a_private.txt"))
+    path_a.write_text("private-a", encoding="utf-8")
+    path_b = Path(build_storage_path(user_b.id, uuid.uuid4(), "b_private.txt"))
+    path_b.write_text("private-b", encoding="utf-8")
+    path_pub = Path(build_public_storage_path(uuid.uuid4(), "shared.txt"))
+    path_pub.write_text("public-shared", encoding="utf-8")
+
+    monkeypatch.setattr(users_api, "delete_user_private_knowledge", lambda _uid: True)
+    db = AsyncMock()
+
+    deleted_user = await users_api.delete_me(user_a, db)
+    assert deleted_user.is_deleted is True
+    db.commit.assert_awaited_once()
+    db.refresh.assert_awaited_once_with(user_a)
+
+    # Only User A's storage namespace was removed; User B and public storage remain intact.
+    assert not (Path(isolate_storage) / "users" / str(user_a.id)).exists()
+    assert path_b.read_text(encoding="utf-8") == "private-b"
+    assert path_pub.read_text(encoding="utf-8") == "public-shared"
+    assert public_storage_dir().is_dir()
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_user_removes_only_target_user_storage_dir(isolate_storage, monkeypatch):
+    from backend.app.api.v1 import users as users_api
+    from backend.app.services.storage_paths import build_public_storage_path, public_storage_dir
+
+    admin_user = SimpleNamespace(id=uuid.uuid4(), role=UserRole.ADMIN, is_deleted=False)
+    user_a = SimpleNamespace(id=uuid.uuid4(), role=UserRole.USER, is_deleted=False)
+    user_b = SimpleNamespace(id=uuid.uuid4(), role=UserRole.USER, is_deleted=False)
+
+    path_a = Path(build_storage_path(user_a.id, uuid.uuid4(), "a_private.txt"))
+    path_a.write_text("private-a", encoding="utf-8")
+    path_b = Path(build_storage_path(user_b.id, uuid.uuid4(), "b_private.txt"))
+    path_b.write_text("private-b", encoding="utf-8")
+    path_pub = Path(build_public_storage_path(uuid.uuid4(), "shared.txt"))
+    path_pub.write_text("public-shared", encoding="utf-8")
+
+    monkeypatch.setattr(users_api, "delete_user_private_knowledge", lambda _uid: True)
+    db = AsyncMock()
+    db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: user_a))
+
+    deleted_user = await users_api.delete_user(user_a.id, admin_user, db)
+    assert deleted_user is user_a
+    assert deleted_user.is_deleted is True
+    db.commit.assert_awaited_once()
+    db.refresh.assert_awaited_once_with(user_a)
+
+    assert not (Path(isolate_storage) / "users" / str(user_a.id)).exists()
+    assert path_b.read_text(encoding="utf-8") == "private-b"
+    assert path_pub.read_text(encoding="utf-8") == "public-shared"
+    assert public_storage_dir().is_dir()
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_user_storage_cleanup_failure_is_best_effort(isolate_storage, monkeypatch):
+    from backend.app.api.v1 import users as users_api
+
+    user_a = SimpleNamespace(id=uuid.uuid4(), role=UserRole.USER, is_deleted=False)
+    monkeypatch.setattr(users_api, "delete_user_private_knowledge", lambda _uid: True)
+    monkeypatch.setattr(
+        users_api,
+        "remove_user_storage_dir",
+        MagicMock(side_effect=UnsafeStoragePathError("symlink detected")),
+    )
+    db = AsyncMock()
+
+    deleted_user = await users_api._soft_delete_user(db, user_a)
+    assert deleted_user.is_deleted is True
+    db.commit.assert_awaited_once()

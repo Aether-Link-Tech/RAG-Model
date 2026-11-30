@@ -204,11 +204,17 @@ def _image_size(data: bytes):
         return None, None
 
 
-def _docx_heading_level(paragraph):
+MAX_SECTION_CHARS = 300
+
+
+def _docx_heading_level(paragraph) -> int | None:
     style = paragraph.style
     while style is not None:
         for value in (getattr(style, "style_id", ""), getattr(style, "name", "")):
-            match = re.fullmatch(r"heading\s*([1-9]\d*)", str(value).strip(), re.IGNORECASE)
+            normalized = str(value).strip()
+            if normalized.lower() == "title":
+                return 0
+            match = re.fullmatch(r"heading\s*([1-9]\d*)", normalized, re.IGNORECASE)
             if match:
                 return int(match.group(1))
         style = style.base_style
@@ -233,18 +239,23 @@ def layout_docx(path: Path, include_images: bool = True) -> dict:
                 while heading_stack and heading_stack[-1][0] >= level:
                     heading_stack.pop()
                 parent_heading = " > ".join(item[1] for item in heading_stack)
-                heading_stack.append((level, text))
-                section = text
+                heading_stack.append((level, text[-MAX_SECTION_CHARS:]))
+                section = heading_stack[-1][1]
+                heading = True
             elif heading_stack:
                 section = heading_stack[-1][1]
                 parent_heading = " > ".join(item[1] for item in heading_stack[:-1])
+                heading = False
             else:
                 section = parent_heading = ""
+                heading = False
             block = {"type": "text", "bbox": None, "text": text}
             if section:
                 block["section"] = section
             if parent_heading:
                 block["parent_heading"] = parent_heading
+            if heading:
+                block["heading"] = True
             blocks.append(block)
         if include_images:
             for blip in paragraph._p.iter(qn("a:blip")):

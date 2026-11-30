@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -530,3 +531,103 @@ def build_quarantine_path(
     if create_dir:
         os.makedirs(q_dir, exist_ok=True)
     return target
+
+
+def safe_rmtree_fd(dir_fd: int) -> None:
+    """Recursively clear a directory via an already-opened ``O_NOFOLLOW`` descriptor."""
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    with os.scandir(dir_fd) as entries:
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                os.unlink(entry.name, dir_fd=dir_fd)
+            else:
+                sub_fd = os.open(entry.name, dir_flags, dir_fd=dir_fd)
+                try:
+                    safe_rmtree_fd(sub_fd)
+                finally:
+                    os.close(sub_fd)
+                os.rmdir(entry.name, dir_fd=dir_fd)
+
+
+def safe_remove_dir(
+    folder: Path,
+    *,
+    symlink_error_msg: str = "Target directory must not be a symlink.",
+) -> bool:
+    """Safely remove ``folder`` and its contents without following symlinks.
+
+    Returns True if the directory existed and was removed, False if it did not exist.
+    Raises ``UnsafeStoragePathError`` if ``folder`` or its parent is a symlink or not a directory.
+    """
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(folder, dir_flags)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise UnsafeStoragePathError(symlink_error_msg) from exc
+        raise
+
+    try:
+        safe_rmtree_fd(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+    try:
+        parent_fd = os.open(folder.parent, dir_flags)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise UnsafeStoragePathError(symlink_error_msg) from exc
+        raise
+    try:
+        os.rmdir(folder.name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(parent_fd)
+    return True
+
+
+def _validate_and_remove_user_namespace_dir(
+    root: Path,
+    rel_parts: tuple[str, ...],
+) -> bool:
+    """Validate containment & symlink safety for ``root.joinpath(*rel_parts)``, then remove it."""
+    _check_no_symlinks(root, rel_parts)
+    target = root.joinpath(*rel_parts)
+    expected_resolved = root.resolve().joinpath(*rel_parts)
+    if target.resolve() != expected_resolved:
+        raise UnsafeStoragePathError("User storage directory escapes upload root.")
+    return safe_remove_dir(
+        target,
+        symlink_error_msg="Symlinks are not permitted inside user storage.",
+    )
+
+
+def remove_user_storage_dir(
+    user_id: uuid.UUID | str,
+    *,
+    base_dir: str | Path | None = None,
+    remove_legacy: bool = True,
+) -> bool:
+    """Remove only ``<UPLOAD_DIR>/users/<user_id>/`` (and optional legacy ``<UPLOAD_DIR>/<user_id>/``).
+
+    Never touches ``<UPLOAD_DIR>/public/`` or any other user's directory.
+    Rejects invalid UUIDs, path escapes, and symlinks via ``O_NOFOLLOW`` descriptors.
+    Returns True if at least one directory was removed, False if none existed.
+    """
+    try:
+        owner_id = uuid.UUID(str(user_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise UnsafeStoragePathError("Invalid user ID for storage cleanup.") from exc
+
+    root = Path(base_dir) if base_dir is not None else Path(settings.UPLOAD_DIR)
+    if root.is_symlink():
+        raise UnsafeStoragePathError("Storage root must not be a symlink.")
+
+    removed = _validate_and_remove_user_namespace_dir(root, ("users", str(owner_id)))
+    if remove_legacy:
+        removed_legacy = _validate_and_remove_user_namespace_dir(root, (str(owner_id),))
+        removed = removed or removed_legacy
+    return removed

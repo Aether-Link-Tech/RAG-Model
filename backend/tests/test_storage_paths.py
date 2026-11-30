@@ -22,6 +22,7 @@ from backend.app.services.storage_paths import (
     open_public_file_no_follow,
     open_user_file_no_follow,
     public_storage_dir,
+    remove_user_storage_dir,
     resolve_document_file_path,
     resolve_public_file_path,
     resolve_user_file_path,
@@ -337,3 +338,125 @@ def test_document_storage_dispatch_routes_by_visibility(isolate_storage):
         resolve_document_file_path(user_id, pub, visibility="private")
     with pytest.raises(UnsafeStoragePathError):
         build_document_storage_path(user_id, doc_id, "a.txt", visibility="invalid")  # type: ignore[arg-type]
+
+
+def test_remove_user_storage_dir_removes_only_target_user_and_images(isolate_storage, tmp_path, monkeypatch):
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    doc_a, doc_b, doc_pub = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    # User A private document + extracted images
+    file_a = Path(build_storage_path(user_a, doc_a, "private_a.pdf"))
+    file_a.write_bytes(b"user-a-pdf")
+    img_dir_a = user_storage_dir(user_a) / "images" / str(doc_a)
+    img_dir_a.mkdir(parents=True, exist_ok=True)
+    (img_dir_a / "0.png").write_bytes(b"img-a")
+
+    # User B private document + extracted images
+    file_b = Path(build_storage_path(user_b, doc_b, "private_b.pdf"))
+    file_b.write_bytes(b"user-b-pdf")
+    img_dir_b = user_storage_dir(user_b) / "images" / str(doc_b)
+    img_dir_b.mkdir(parents=True, exist_ok=True)
+    (img_dir_b / "0.png").write_bytes(b"img-b")
+
+    # Public document + extracted images
+    file_pub = Path(build_public_storage_path(doc_pub, "shared.pdf"))
+    file_pub.write_bytes(b"public-pdf")
+    img_dir_pub = public_storage_dir() / "images" / str(doc_pub)
+    img_dir_pub.mkdir(parents=True, exist_ok=True)
+    (img_dir_pub / "0.png").write_bytes(b"img-pub")
+
+    # Quarantine evidence for User A is preserved for security forensics
+    q_root = tmp_path / "quarantine"
+    monkeypatch.setattr(settings, "CLAMAV_QUARANTINE_DIR", str(q_root))
+    q_file_a = q_root / str(user_a) / str(doc_a)
+    q_file_a.parent.mkdir(parents=True, exist_ok=True)
+    q_file_a.write_bytes(b"quarantined-malware")
+
+    assert remove_user_storage_dir(user_a) is True
+
+    # User A's canonical namespace (<UPLOAD_DIR>/users/<user_a>/) is completely gone
+    assert not (Path(isolate_storage) / "users" / str(user_a)).exists()
+    # User B, public storage, and quarantine evidence remain untouched
+    assert file_b.read_bytes() == b"user-b-pdf"
+    assert (img_dir_b / "0.png").read_bytes() == b"img-b"
+    assert file_pub.read_bytes() == b"public-pdf"
+    assert (img_dir_pub / "0.png").read_bytes() == b"img-pub"
+    assert q_file_a.read_bytes() == b"quarantined-malware"
+
+    # Idempotent when already removed / missing
+    assert remove_user_storage_dir(user_a) is False
+
+
+def test_remove_user_storage_dir_handles_legacy_layout_safely(isolate_storage):
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    legacy_a = Path(isolate_storage) / str(user_a)
+    legacy_b = Path(isolate_storage) / str(user_b)
+    legacy_a.mkdir(parents=True)
+    legacy_b.mkdir(parents=True)
+    (legacy_a / "old.txt").write_text("legacy-a", encoding="utf-8")
+    (legacy_b / "old.txt").write_text("legacy-b", encoding="utf-8")
+
+    # remove_legacy=False leaves legacy folder intact
+    assert remove_user_storage_dir(user_a, remove_legacy=False) is False
+    assert (legacy_a / "old.txt").exists()
+
+    # remove_legacy=True removes only User A's legacy folder
+    assert remove_user_storage_dir(user_a, remove_legacy=True) is True
+    assert not legacy_a.exists()
+    assert (legacy_b / "old.txt").read_text(encoding="utf-8") == "legacy-b"
+
+
+@pytest.mark.parametrize("bad_id", [None, "", "   ", "../other", "..", "not-a-uuid", "users/../../etc"])
+def test_remove_user_storage_dir_rejects_invalid_user_id(isolate_storage, bad_id):
+    with pytest.raises(UnsafeStoragePathError):
+        remove_user_storage_dir(bad_id)  # type: ignore[arg-type]
+
+
+def test_remove_user_storage_dir_blocks_symlink_escapes(isolate_storage, tmp_path):
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    file_b = Path(build_storage_path(user_b, uuid.uuid4(), "secret.txt"))
+    file_b.write_text("user-b-secret", encoding="utf-8")
+
+    outside_dir = tmp_path / "outside_victim"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "keep.txt"
+    outside_file.write_text("must-survive", encoding="utf-8")
+
+    # Case 1: Symlinked <UPLOAD_DIR>/users/<user_a> pointing to User B's namespace
+    users_root = Path(isolate_storage) / "users"
+    users_root.mkdir(parents=True, exist_ok=True)
+    os.symlink(users_root / str(user_b), users_root / str(user_a))
+    with pytest.raises(UnsafeStoragePathError):
+        remove_user_storage_dir(user_a)
+    assert file_b.read_text(encoding="utf-8") == "user-b-secret"
+    (users_root / str(user_a)).unlink()
+
+    # Case 2: Symlinked <UPLOAD_DIR>/users/<user_a>/documents pointing to outside_dir
+    dir_a_root = users_root / str(user_a)
+    dir_a_root.mkdir(parents=True)
+    os.symlink(outside_dir, dir_a_root / "documents")
+    # safe_rmtree_fd unlinks the symlink itself without recursing into outside_dir
+    assert remove_user_storage_dir(user_a) is True
+    assert not dir_a_root.exists()
+    assert outside_file.read_text(encoding="utf-8") == "must-survive"
+
+    # Case 3: Symlinked file inside User A's documents pointing to User B's secret
+    dir_a_docs = user_storage_dir(user_a, create=True)
+    os.symlink(file_b, dir_a_docs / "leak.txt")
+    assert remove_user_storage_dir(user_a) is True
+    assert not dir_a_root.exists()
+    assert file_b.read_text(encoding="utf-8") == "user-b-secret"
+
+    # Case 4: Symlinked <UPLOAD_DIR>/users parent directory pointing outside UPLOAD_DIR
+    outside_users = tmp_path / "outside_users"
+    outside_user_a = outside_users / str(user_a)
+    outside_user_a.mkdir(parents=True)
+    outside_user_file = outside_user_a / "keep_parent.txt"
+    outside_user_file.write_text("must-survive-parent-symlink", encoding="utf-8")
+
+    alt_base = tmp_path / "alt_upload_base"
+    alt_base.mkdir()
+    os.symlink(outside_users, alt_base / "users")
+    with pytest.raises(UnsafeStoragePathError):
+        remove_user_storage_dir(user_a, base_dir=alt_base)
+    assert outside_user_file.read_text(encoding="utf-8") == "must-survive-parent-symlink"

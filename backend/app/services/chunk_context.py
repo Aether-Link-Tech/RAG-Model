@@ -30,8 +30,15 @@ def build_embedding_text(
     document_name: str,
     section: str | None,
 ) -> str:
-    """Prefix the original chunk text with its document and section context."""
-    return f"Document: {document_name} | Section: {section or ''}\n{chunk_text}"
+    """Prefix the original chunk text with its document and section context.
+
+    The section label is left out when there is no section: an empty "Section:" adds the
+    same words to every heading-less chunk, which raises similarity between unrelated
+    chunks and lets weak matches pass the relevance threshold (FR-027).
+    """
+    title = (section or "").strip()
+    header = f"Document: {document_name} | Section: {title}" if title else f"Document: {document_name}"
+    return f"{header}\n{chunk_text}"
 
 
 def build_chunk_metadata(

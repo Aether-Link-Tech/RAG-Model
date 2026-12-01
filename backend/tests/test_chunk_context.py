@@ -92,6 +92,11 @@ def test_embedding_text_starts_with_document_and_section() -> None:
     assert result.startswith("Document: report.pdf | Section: Results\n")
 
 
+def test_embedding_text_leaves_out_missing_section() -> None:
+    for section in (None, "", "   "):
+        assert build_embedding_text("Body.", "notes.txt", section) == "Document: notes.txt\nBody."
+
+
 def test_embedding_text_keeps_original_chunk_text_unchanged() -> None:
     original = " First  line.\nSecond line! "
     result = build_embedding_text(original, "report.pdf", "Summary")

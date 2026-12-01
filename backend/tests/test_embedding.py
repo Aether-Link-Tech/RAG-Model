@@ -204,7 +204,7 @@ async def test_document_ingest_metadata_contains_embedding_model(monkeypatch) ->
     await document_ingest.index_document(db, document)
 
     assert captured["metadatas"][0]["embedding_model"] == "nomic-embed-text:v1.5"
-    assert embedded["texts"] == ["Document: document.txt | Section: \nchunk"]
+    assert embedded["texts"] == ["Document: document.txt\nchunk"]
     metadata = captured["metadatas"][0]
     assert {
         key: metadata[key]

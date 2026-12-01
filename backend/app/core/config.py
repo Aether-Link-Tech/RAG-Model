@@ -96,6 +96,16 @@ class Settings(BaseConfig):
     RETRIEVAL_DEFAULT_TOP_K: int = int(os.getenv("RETRIEVAL_DEFAULT_TOP_K", "5"))
     RETRIEVAL_MAX_TOP_K: int = int(os.getenv("RETRIEVAL_MAX_TOP_K", "50"))
 
+    # Hybrid search (FR-024): Reciprocal Rank Fusion constant, and how many candidates each
+    # side contributes (top_k times the multiplier, at least 20).
+    RRF_K: int = int(os.getenv("RRF_K", "60"))
+    HYBRID_CANDIDATE_MULTIPLIER: int = int(os.getenv("HYBRID_CANDIDATE_MULTIPLIER", "4"))
+
+    # Relevance threshold (FR-027): chunks below these are not returned by search. Values
+    # from backend/evaluation/threshold_eval.py, see docs/RELEVANCE_THRESHOLD.md. 0 turns it off.
+    RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
+    RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))

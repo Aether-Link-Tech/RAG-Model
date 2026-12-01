@@ -31,7 +31,12 @@ _INTERNAL_METADATA_KEYS = frozenset({"user_id"})
 
 
 def _public_metadata(metadata: dict) -> dict:
-    return {k: v for k, v in metadata.items() if k not in _INTERNAL_METADATA_KEYS}
+    return {
+        k: v
+        for k, v in metadata.items()
+        if k not in _INTERNAL_METADATA_KEYS
+        and not (k == "section" and isinstance(v, str) and not v.strip())
+    }
 
 
 def _source_fields(metadata: dict) -> dict:
@@ -46,7 +51,7 @@ def _source_fields(metadata: dict) -> dict:
     confidence = metadata.get("ocr_confidence")
     return {
         "source_type": "ocr" if metadata.get("source_type") == "ocr" else "text",
-        "page": int(page) if isinstance(page, (int, float)) else None,
+        "page": int(page) if isinstance(page, (int, float)) and page > 0 else None,
         "bbox": [float(v) for v in bbox] if isinstance(bbox, list) and len(bbox) == 4 else None,
         "image_id": metadata.get("image_id") if isinstance(metadata.get("image_id"), str) else None,
         "ocr_confidence": float(confidence) if isinstance(confidence, (int, float)) else None,

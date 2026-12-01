@@ -477,6 +477,7 @@ class _RlsScopedWorkerSession:
         self.document = document
         self.active_user_id = None
         self.rls_calls = []
+        self.chunks = []
 
     async def __aenter__(self):
         return self
@@ -496,6 +497,12 @@ class _RlsScopedWorkerSession:
 
     async def rollback(self):
         return None
+
+    async def execute(self, statement):
+        self.chunks.clear()
+
+    def add_all(self, rows):
+        self.chunks.extend(rows)
 
     async def refresh(self, obj):
         return None

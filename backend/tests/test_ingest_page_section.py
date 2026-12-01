@@ -29,12 +29,19 @@ DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 
 # ------------------------------------------------------------ chunk building (no database)
 
-def _text(content: str, section: str | None = None, heading: bool = False) -> dict:
+def _text(
+    content: str,
+    section: str | None = None,
+    heading: bool = False,
+    parent_heading: str | None = None,
+) -> dict:
     block = {"type": "text", "bbox": None, "text": content}
     if section:
         block["section"] = section
     if heading:
         block["heading"] = True
+    if parent_heading:
+        block["parent_heading"] = parent_heading
     return block
 
 
@@ -42,17 +49,19 @@ def test_chunks_never_cross_sections_and_headings_stay_with_their_text():
     layout = {"pages": [{"page": None, "blocks": [
         _text("Preface without heading"),
         _text("Leave", "Leave", heading=True),
-        _text("Annual leave", "Leave > Annual leave", heading=True),
-        _text("Twenty days per year", "Leave > Annual leave"),
+        _text("Annual leave", "Annual leave", heading=True, parent_heading="Leave"),
+        _text("Twenty days per year", "Annual leave", parent_heading="Leave"),
         _text("Travel", "Travel", heading=True),
         _text("Book early", "Travel"),
     ]}]}
     chunks = chunks_from_segments(merge_layout(layout, {}))
 
-    assert [(piece, meta.get("section")) for piece, meta in chunks] == [
-        ("Preface without heading", None),
-        ("Leave Annual leave Twenty days per year", "Leave > Annual leave"),
-        ("Travel Book early", "Travel"),
+    assert [
+        (piece, meta.get("section"), meta.get("parent_heading")) for piece, meta in chunks
+    ] == [
+        ("Preface without heading", None, None),
+        ("Leave Annual leave Twenty days per year", "Annual leave", "Leave"),
+        ("Travel Book early", "Travel", None),
     ]
     assert all("page" not in meta for _, meta in chunks)
 
@@ -126,11 +135,17 @@ async def test_pdf_upload_records_page_numbers(api, async_client, test_user: Use
     assert "section" not in _find(results, "Volcanoes")["metadata"]
 
 
-async def test_docx_upload_records_heading_path(api, async_client, test_user: User):
+async def test_docx_upload_records_heading_metadata(api, async_client, test_user: User):
     results = await _upload_and_search(async_client, test_user, _docx(), "policy.docx", DOCX_MIME, "holiday flights")
 
-    assert _find(results, "twenty days")["metadata"]["section"] == "Leave > Annual leave"
-    assert _find(results, "Flights must")["metadata"]["section"] == "Travel"
+    nested_heading = _find(results, "twenty days")["metadata"]
+    assert nested_heading["section"] == "Annual leave"
+    assert nested_heading["parent_heading"] == "Leave"
+    assert nested_heading["context_summary"] == "Leave > Annual leave"
+
+    top_level_heading = _find(results, "Flights must")["metadata"]
+    assert top_level_heading["section"] == "Travel"
+    assert top_level_heading["context_summary"] == "Travel"
     assert _find(results, "Flights must")["page"] is None  # DOCX has no fixed pages
 
 

@@ -100,6 +100,18 @@ def test_build_docker_run_command_hardening_flags():
     assert "application/pdf" in cmd
 
 
+def test_build_docker_run_command_supports_structure_mode():
+    cmd = build_docker_run_command(
+        container_name="test-parser-structure",
+        host_file_path="/host/data/report.pdf",
+        container_input_path="/input/report.pdf",
+        mime_type="application/pdf",
+        parser_mode="structure",
+    )
+
+    assert ["-e", "PARSER_MODE=structure"] == cmd[cmd.index("-e"):cmd.index("-e") + 2]
+
+
 def test_build_docker_run_command_stdin_default_has_no_mount():
     """Verify default stdin mode avoids host bind mounts while keeping all sandbox hardening."""
     assert settings.PARSER_INPUT_MODE == "stdin"

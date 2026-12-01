@@ -18,10 +18,10 @@ def test_context_summary_without_parent_heading() -> None:
 def test_context_summary_handles_missing_section() -> None:
     assert build_context_summary(None) == ""
     assert build_context_summary("") == ""
-    assert build_context_summary(None, "Chapter 1") == "Chapter 1"
+    assert build_context_summary(None, "Chapter 1") == ""
 
 
-def test_chunk_metadata_defaults_missing_section_and_page() -> None:
+def test_chunk_metadata_uses_filename_and_page_when_section_is_missing() -> None:
     metadata = build_chunk_metadata(
         {"text": "content", "position": 3},
         document_id="doc-1",
@@ -31,26 +31,55 @@ def test_chunk_metadata_defaults_missing_section_and_page() -> None:
     assert metadata == {
         "document_id": "doc-1",
         "document_name": "report.pdf",
-        "section": "",
+        "section": None,
         "page": 0,
         "position": 3,
-        "context_summary": "",
+        "context_summary": "report.pdf — page 0",
     }
-    assert all(value is not None for value in metadata.values())
 
 
-def test_chunk_metadata_has_no_none_values() -> None:
+def test_missing_heading_summary_uses_the_parser_page() -> None:
+    metadata = build_chunk_metadata(
+        {"section": "", "page": 2, "position": 0},
+        document_id="doc-3",
+        document_name="guide.pdf",
+    )
+
+    assert metadata["section"] is None
+    assert metadata["page"] == 2
+    assert metadata["context_summary"] == "guide.pdf — page 2"
+
+
+def test_chunk_metadata_keeps_heading_and_parser_page() -> None:
+    metadata = build_chunk_metadata(
+        {"section": "  Results  ", "page": 2, "position": 4},
+        document_id="doc-2",
+        document_name="guide.pdf",
+        parent_heading="Chapter 1",
+    )
+
+    assert metadata == {
+        "document_id": "doc-2",
+        "document_name": "guide.pdf",
+        "section": "Results",
+        "page": 2,
+        "position": 4,
+        "context_summary": "Chapter 1 > Results",
+    }
+
+
+def test_chunk_metadata_uses_filename_and_parser_page_without_heading() -> None:
     metadata = build_chunk_metadata(
         {"text": "content", "section": None, "page": None, "position": None},
         document_id="doc-2",
-        document_name="notes.txt",
+        document_name="guide.pdf",
         parent_heading=None,
     )
 
-    assert all(value is not None for value in metadata.values())
-    assert metadata["section"] == ""
+    assert metadata["section"] is None
     assert metadata["page"] == 0
     assert metadata["position"] == 0
+    assert metadata["context_summary"] == "guide.pdf — page 0"
 
 
 def test_embedding_text_starts_with_document_and_section() -> None:

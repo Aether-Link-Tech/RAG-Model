@@ -468,3 +468,214 @@ def test_worker_takes_one_job_at_a_time():
     worker = re.split(r"\n  (?=\S)", compose.split("container_name: rag_worker", 1)[1], maxsplit=1)[0]
     assert "--concurrency=${WORKER_CONCURRENCY:-1}" in worker
     assert "memory: ${WORKER_MEMORY:-4g}" in worker
+
+
+class _RlsScopedWorkerSession:
+    """In-memory worker session that enforces owner-only private reads like PostgreSQL RLS."""
+
+    def __init__(self, document):
+        self.document = document
+        self.active_user_id = None
+        self.rls_calls = []
+        self.chunks = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        return False
+
+    async def get(self, model, document_id):
+        if self.document is None or self.document.id != document_id:
+            return None
+        if self.document.visibility == "public" or self.document.user_id == self.active_user_id:
+            return self.document
+        return None
+
+    async def commit(self):
+        return None
+
+    async def rollback(self):
+        return None
+
+    async def execute(self, statement):
+        self.chunks.clear()
+
+    def add_all(self, rows):
+        self.chunks.extend(rows)
+
+    async def refresh(self, obj):
+        return None
+
+
+def _setup_worker_isolation_env(monkeypatch, tmp_path, document):
+    from backend.app.core.config import settings
+    from backend.app.services import document_ingest, near_duplicate
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+
+    session = _RlsScopedWorkerSession(document)
+
+    async def _configure_rls(db, user_id, user_role="user"):
+        db.active_user_id = user_id
+        db.rls_calls.append((user_id, user_role))
+
+    async def _no_near_dup(db, doc, content):
+        return None
+
+    monkeypatch.setattr(document_tasks, "WorkerSessionLocal", lambda: session)
+    monkeypatch.setattr(document_tasks, "configure_rls_context", _configure_rls)
+    monkeypatch.setattr(document_tasks, "clear_rls_context", lambda db: None)
+    monkeypatch.setattr(near_duplicate, "check_text_for_near_duplicate", _no_near_dup)
+    monkeypatch.setattr(document_ingest.settings, "UPLOAD_DIR", str(tmp_path))
+    return session
+
+
+def test_worker_indexes_owners_document_into_private_collection_only(
+    monkeypatch,
+    tmp_path,
+    chroma_client,
+    fake_embeddings,
+):
+    """AL-257 Scenario A & C: worker writes owner's private chunks only to owner's collection."""
+    from backend.app.db.chroma import get_private_collection, get_public_collection
+    from backend.app.services.storage_paths import build_storage_path
+    from backend.app.services.vector_store import upsert_chunks
+
+    user_a = uuid.uuid4()
+    user_b = uuid.uuid4()
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    pub_id = uuid.uuid4()
+
+    # Seed existing User B private vector and a public vector to prove neither is touched.
+    upsert_chunks(
+        user_id=user_b,
+        ids=[f"{doc_b_id}:0"],
+        embeddings=[[0.1] * 16],
+        documents=["User B existing private note."],
+        metadatas=[{"document_id": str(doc_b_id), "filename": "b.txt", "chunk_index": 0}],
+        visibility="private",
+    )
+    upsert_chunks(
+        user_id=user_b,
+        ids=[f"{pub_id}:0"],
+        embeddings=[[0.2] * 16],
+        documents=["Shared public handbook."],
+        metadatas=[{"document_id": str(pub_id), "filename": "pub.txt", "chunk_index": 0}],
+        visibility="public",
+    )
+
+    monkeypatch.setattr("backend.app.core.config.settings.UPLOAD_DIR", str(tmp_path))
+    file_path = Path(build_storage_path(user_a, doc_a_id, "secret_a.txt"))
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_text("Confidential launch codes for User A only.", encoding="utf-8")
+
+    doc_a = SimpleNamespace(
+        id=doc_a_id,
+        user_id=user_a,
+        visibility="private",
+        file_path=str(file_path),
+        mime_type="text/plain",
+        filename="secret_a.txt",
+        status="pending",
+        error_message=None,
+    )
+    session = _setup_worker_isolation_env(monkeypatch, tmp_path, doc_a)
+
+    result = document_tasks.process_document.apply(args=[str(doc_a_id), str(user_a), "user"])
+    assert result.get() is None
+    assert session.rls_calls == [(user_a, "user")]
+    assert doc_a.status == "indexed"
+
+    col_a = get_private_collection(user_a)
+    assert col_a is not None
+    stored_a = col_a.get(include=["documents", "metadatas"])
+    assert len(stored_a["ids"]) >= 1
+    assert any("Confidential launch codes" in doc for doc in stored_a["documents"])
+    for meta in stored_a["metadatas"]:
+        assert meta["user_id"] == user_a.hex
+        assert meta["visibility"] == "private"
+        assert meta["document_id"] == str(doc_a_id)
+
+    # User B's private collection and the public collection must remain unaffected.
+    col_b = get_private_collection(user_b)
+    assert col_b is not None
+    stored_b = col_b.get(include=["documents", "metadatas"])
+    assert stored_b["ids"] == [f"{doc_b_id}:0"]
+    assert all("Confidential launch codes" not in doc for doc in stored_b["documents"])
+
+    stored_pub = get_public_collection().get(include=["documents", "metadatas"])
+    assert stored_pub["ids"] == [f"{pub_id}:0"]
+    assert all("Confidential launch codes" not in doc for doc in stored_pub["documents"])
+
+
+def test_worker_blocks_foreign_user_from_indexing_victims_document(
+    monkeypatch,
+    tmp_path,
+    chroma_client,
+    fake_embeddings,
+):
+    """AL-257 Scenario B & C: worker under User B's RLS context never indexes User A's doc."""
+    from backend.app.db.chroma import get_private_collection, get_public_collection
+    from backend.app.services.storage_paths import build_storage_path
+    from backend.app.services.vector_store import upsert_chunks
+
+    user_a = uuid.uuid4()
+    user_b = uuid.uuid4()
+    doc_a_id = uuid.uuid4()
+    doc_b_id = uuid.uuid4()
+    pub_id = uuid.uuid4()
+
+    upsert_chunks(
+        user_id=user_b,
+        ids=[f"{doc_b_id}:0"],
+        embeddings=[[0.1] * 16],
+        documents=["User B existing private note."],
+        metadatas=[{"document_id": str(doc_b_id), "filename": "b.txt", "chunk_index": 0}],
+        visibility="private",
+    )
+    upsert_chunks(
+        user_id=user_a,
+        ids=[f"{pub_id}:0"],
+        embeddings=[[0.2] * 16],
+        documents=["Shared public handbook."],
+        metadatas=[{"document_id": str(pub_id), "filename": "pub.txt", "chunk_index": 0}],
+        visibility="public",
+    )
+
+    monkeypatch.setattr("backend.app.core.config.settings.UPLOAD_DIR", str(tmp_path))
+    file_path = Path(build_storage_path(user_a, doc_a_id, "victim_a.txt"))
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_text("User A private payroll data.", encoding="utf-8")
+
+    doc_a = SimpleNamespace(
+        id=doc_a_id,
+        user_id=user_a,
+        visibility="private",
+        file_path=str(file_path),
+        mime_type="text/plain",
+        filename="victim_a.txt",
+        status="pending",
+        error_message=None,
+    )
+    session = _setup_worker_isolation_env(monkeypatch, tmp_path, doc_a)
+
+    # User B attempts to trigger the worker for User A's private document.
+    result = document_tasks.process_document.apply(args=[str(doc_a_id), str(user_b), "user"])
+    assert result.get() is None
+    assert session.rls_calls == [(user_b, "user")]
+    assert doc_a.status == "pending"
+
+    # Neither User A nor User B nor public received User A's chunks.
+    assert get_private_collection(user_a) is None
+
+    col_b = get_private_collection(user_b)
+    assert col_b is not None
+    stored_b = col_b.get(include=["documents"])
+    assert stored_b["ids"] == [f"{doc_b_id}:0"]
+    assert all("payroll" not in doc for doc in stored_b["documents"])
+
+    stored_pub = get_public_collection().get(include=["documents"])
+    assert stored_pub["ids"] == [f"{pub_id}:0"]
+    assert all("payroll" not in doc for doc in stored_pub["documents"])

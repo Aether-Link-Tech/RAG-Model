@@ -4,10 +4,16 @@ import uuid
 
 from backend.app.core.celery_app import celery_app
 from backend.app.core.config import settings
+from backend.app.db.locks import user_advisory_lock
 from backend.app.db.rls import clear_rls_context, configure_rls_context
 from backend.app.models.document import Document
 from backend.app.services import audit_log
-from backend.app.services.document_ingest import document_error_message, index_document
+from backend.app.services.document_ingest import (
+    UserQuarantinedError,
+    document_error_message,
+    index_document,
+    is_user_active_for_indexing,
+)
 from backend.app.services.document_images import remove_image_files
 from backend.app.services.embedding import EmbeddingError
 from backend.app.services.near_duplicate import NearDuplicateError
@@ -42,80 +48,114 @@ async def _process_document(
     async with WorkerSessionLocal() as db:
         try:
             await configure_rls_context(db, user_id, user_role)
-            document = await db.get(Document, document_id)
-            if document is None:
-                logger.warning(
-                    "Indexing skipped: document %s not visible to user %s",
-                    document_id,
-                    user_id,
-                )
-                return
-
-            try:
-                await index_document(db, document)
-            except NearDuplicateError as exc:
-                logger.exception("Indexing of %s rejected as near-duplicate", document_id)
-                owner_id = document.user_id
-                document.status = "failed"
-                document.error_message = document_error_message(exc)
-                await db.commit()
-
-                try:
-                    file_path = resolve_document_file_path(
-                        owner_id,
-                        document.file_path,
-                        visibility=document.visibility,
-                        must_exist=False,
-                    )
-                    file_path.unlink()
-                except FileNotFoundError:
-                    pass
-                except Exception:
-                    logger.exception(
-                        "Could not remove rejected near-duplicate file for document %s",
-                        document_id,
-                    )
-                try:
-                    remove_image_files(
-                        owner_id,
-                        document_id,
-                        visibility=document.visibility,
-                    )
-                except Exception:
-                    logger.exception(
-                        "Could not remove images for rejected near-duplicate document %s",
-                        document_id,
-                    )
-                try:
-                    delete_document_chunks(
-                        user_id=owner_id,
-                        document_id=document_id,
-                        visibility=document.visibility,
-                    )
-                except Exception:
-                    logger.exception(
-                        "Could not remove vectors for rejected near-duplicate document %s",
-                        document_id,
-                    )
-                await audit_log.record_security_event(
-                    event_type=audit_log.UPLOAD_REJECTED,
-                    user_id=owner_id,
-                    filename=document.filename,
-                    reason="Near-duplicate of an existing document",
-                    ip_address=None,
-                )
-            except (EmbeddingError, OperationalError, TimeoutError, ConnectionError):
-                raise
-            except Exception as exc:
-                logger.exception("Unexpected indexing failure for document %s", document_id)
-                await db.rollback()
-                document = await db.get(Document, document_id)
-                if document is not None:
-                    document.status = "failed"
-                    document.error_message = document_error_message(exc)
-                    await db.commit()
+            bind = db.get_bind() if hasattr(db, "get_bind") else None
+            if bind is not None:
+                async with user_advisory_lock(user_id, exclusive=False, bind=bind):
+                    await _process_document_locked(db, document_id, user_id)
+            else:
+                await _process_document_locked(db, document_id, user_id)
         finally:
             clear_rls_context(db)
+
+
+async def _process_document_locked(
+    db: AsyncSession,
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> None:
+    if not await is_user_active_for_indexing(db, user_id):
+        logger.info(
+            "Indexing aborted: user %s is quarantined or deleted (document %s)",
+            user_id,
+            document_id,
+        )
+        return
+
+    document = await db.get(Document, document_id)
+    if document is None:
+        logger.warning(
+            "Indexing skipped: document %s not visible to user %s",
+            document_id,
+            user_id,
+        )
+        return
+
+    try:
+        await index_document(db, document)
+    except UserQuarantinedError:
+        await db.rollback()
+        logger.info(
+            "Indexing aborted mid-flight: user %s is quarantined or deleted (document %s)",
+            user_id,
+            document_id,
+        )
+        return
+    except NearDuplicateError as exc:
+        logger.exception("Indexing of %s rejected as near-duplicate", document_id)
+        if not await is_user_active_for_indexing(db, user_id):
+            await db.rollback()
+            return
+        owner_id = document.user_id
+        document.status = "failed"
+        document.error_message = document_error_message(exc)
+        await db.commit()
+
+        try:
+            file_path = resolve_document_file_path(
+                owner_id,
+                document.file_path,
+                visibility=document.visibility,
+                must_exist=False,
+            )
+            file_path.unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            logger.exception(
+                "Could not remove rejected near-duplicate file for document %s",
+                document_id,
+            )
+        try:
+            remove_image_files(
+                owner_id,
+                document_id,
+                visibility=document.visibility,
+            )
+        except Exception:
+            logger.exception(
+                "Could not remove images for rejected near-duplicate document %s",
+                document_id,
+            )
+        try:
+            delete_document_chunks(
+                user_id=owner_id,
+                document_id=document_id,
+                visibility=document.visibility,
+            )
+        except Exception:
+            logger.exception(
+                "Could not remove vectors for rejected near-duplicate document %s",
+                document_id,
+            )
+        await audit_log.record_security_event(
+            event_type=audit_log.UPLOAD_REJECTED,
+            user_id=owner_id,
+            filename=document.filename,
+            reason="Near-duplicate of an existing document",
+            ip_address=None,
+        )
+    except (EmbeddingError, OperationalError, TimeoutError, ConnectionError):
+        raise
+    except Exception as exc:
+        logger.exception("Unexpected indexing failure for document %s", document_id)
+        await db.rollback()
+        if not await is_user_active_for_indexing(db, user_id):
+            return
+        document = await db.get(Document, document_id)
+        if document is not None:
+            document.status = "failed"
+            document.error_message = document_error_message(exc)
+            await db.commit()
 
 
 GAVE_UP_MESSAGE = "Processing failed after several attempts. Please upload the document again."
@@ -126,6 +166,8 @@ async def _mark_failed(document_id: uuid.UUID, user_id: uuid.UUID, user_role: st
     async with WorkerSessionLocal() as db:
         try:
             await configure_rls_context(db, user_id, user_role)
+            if not await is_user_active_for_indexing(db, user_id):
+                return
             document = await db.get(Document, document_id)
             if document is not None and document.status not in ("indexed", "failed"):
                 document.status = "failed"

@@ -1,5 +1,6 @@
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -11,7 +12,25 @@ from backend.app.services.vector_store import (
     delete_document_chunks,
     upsert_chunks,
 )
+from backend.app.services.ocr_merge import Segment
 from backend.tests.conftest import fake_embed
+
+
+class FakeIndexSession:
+    def __init__(self):
+        self.chunks = []
+
+    async def commit(self):
+        pass
+
+    async def refresh(self, instance):
+        pass
+
+    async def execute(self, statement):
+        self.chunks.clear()
+
+    def add_all(self, rows):
+        self.chunks.extend(rows)
 
 
 def _insert(user_id, document_id, index, text, *, visibility="private"):
@@ -85,28 +104,55 @@ async def test_reindex_with_fewer_chunks_removes_stale_chunks(
     monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: set())
     monkeypatch.setattr(settings, "OCR_ENABLED", False)
 
-    class FakeSession:
-        async def commit(self):
-            pass
-
-        async def refresh(self, instance):
-            pass
-
-    await document_ingest.index_document(FakeSession(), document)
+    db = FakeIndexSession()
+    await document_ingest.index_document(db, document)
     collection = get_private_collection(user_id)
     assert set(collection.get()["ids"]) == {
         f"{document_id}:0",
         f"{document_id}:1",
     }
 
-    await document_ingest.index_document(FakeSession(), document)
+    await document_ingest.index_document(db, document)
     stored = collection.get(include=["metadatas", "documents"])
     assert stored["ids"] == [f"{document_id}:0"]
     assert stored["metadatas"][0]["chunk_id"] == stored["ids"][0]
+    assert [row.chunk_index for row in db.chunks] == [0]
+    assert [row.content for row in db.chunks] == ["first chunk"]
 
 
 def _fake_embeddings(texts):
     return [fake_embed(text) for text in texts]
+
+
+async def test_inactive_user_is_rejected_before_document_processing(monkeypatch):
+    user_id, document_id = uuid.uuid4(), uuid.uuid4()
+    document = SimpleNamespace(
+        user_id=user_id,
+        id=document_id,
+        visibility="private",
+        file_path="unused.txt",
+        filename="unused.txt",
+    )
+    db = FakeIndexSession()
+    active_check = AsyncMock(return_value=False)
+    resolve_path = Mock()
+    parse = Mock()
+    embed = AsyncMock()
+    chroma_upsert = Mock()
+    monkeypatch.setattr(document_ingest, "is_user_active_for_indexing", active_check)
+    monkeypatch.setattr(document_ingest, "resolve_document_file_path", resolve_path)
+    monkeypatch.setattr(document_ingest, "extract_text", parse)
+    monkeypatch.setattr(document_ingest, "embed_texts", embed)
+    monkeypatch.setattr(document_ingest, "upsert_chunks", chroma_upsert)
+
+    with pytest.raises(document_ingest.UserQuarantinedError):
+        await document_ingest.index_document(db, document)
+
+    active_check.assert_awaited_once_with(db, user_id)
+    resolve_path.assert_not_called()
+    parse.assert_not_called()
+    embed.assert_not_awaited()
+    chroma_upsert.assert_not_called()
 
 
 @pytest.mark.parametrize("visibility", ["private", "public"])
@@ -210,16 +256,123 @@ async def test_ingested_chunk_id_metadata_matches_chroma_id(chroma_client, monke
     monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: set())
     monkeypatch.setattr(settings, "OCR_ENABLED", False)
 
-    class FakeSession:
-        async def commit(self):
-            pass
-
-        async def refresh(self, instance):
-            pass
-
-    await document_ingest.index_document(FakeSession(), document)
+    db = FakeIndexSession()
+    await document_ingest.index_document(db, document)
 
     stored = get_private_collection(user_id).get(include=["metadatas"])
     assert stored["metadatas"][0]["chunk_id"] == stored["ids"][0]
     assert stored["metadatas"][0]["document_id"] == str(document_id)
     assert stored["metadatas"][0]["chunk_index"] == 0
+    assert stored["metadatas"][0]["position"] == 0
+    assert stored["metadatas"][0]["page"] == 0
+    assert stored["metadatas"][0]["section"] == ""
+    assert stored["metadatas"][0]["context_summary"] == "document.txt — page 0"
+    assert db.chunks[0].section is None
+    assert db.chunks[0].context_summary == "document.txt — page 0"
+
+
+@pytest.mark.parametrize(
+    "section,parent_heading,chroma_section,context_summary",
+    [
+        ("Results", "Chapter 1", "Results", "Chapter 1 > Results"),
+        (None, None, "", "guide.pdf — page 2"),
+    ],
+)
+async def test_ingested_heading_and_missing_heading_metadata_match_database_and_chroma(
+    chroma_client, monkeypatch, section, parent_heading, chroma_section, context_summary
+):
+    from pathlib import Path
+    from backend.app.services.storage_paths import build_storage_path
+
+    user_id, document_id = uuid.uuid4(), uuid.uuid4()
+    file_path = build_storage_path(user_id, document_id, "guide.pdf")
+    Path(file_path).write_bytes(b"pdf")
+    document = SimpleNamespace(
+        user_id=user_id,
+        id=document_id,
+        status="uploaded",
+        error_message=None,
+        file_path=file_path,
+        mime_type="application/pdf",
+        filename="guide.pdf",
+        visibility="private",
+    )
+
+    async def extract_content(*args):
+        return "Results content", [
+            Segment(
+                "text",
+                "Results content",
+                page=2,
+                section=section,
+                parent_heading=parent_heading,
+            )
+        ]
+
+    async def embed_texts(texts):
+        return _fake_embeddings(texts)
+
+    monkeypatch.setattr(document_ingest, "_extract_document_content", extract_content)
+    monkeypatch.setattr(document_ingest, "embed_texts", embed_texts)
+    monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: set())
+
+    db = FakeIndexSession()
+    await document_ingest.index_document(db, document)
+
+    stored = get_private_collection(user_id).get(
+        ids=[f"{document_id}:0"], include=["metadatas"]
+    )
+    metadata = stored["metadatas"][0]
+    assert metadata["section"] == chroma_section
+    assert metadata["page"] == 2
+    assert metadata["position"] == 0
+    assert metadata["context_summary"] == context_summary
+    row = db.chunks[0]
+    assert (row.document_id, row.chunk_index, row.page, row.section, row.context_summary) == (
+        document_id,
+        0,
+        2,
+        section,
+        context_summary,
+    )
+
+
+def test_rename_document_chunks_scopes_by_owner_visibility_and_document(chroma_client):
+    from backend.app.services.vector_store import rename_document_chunks
+
+    user_a, user_b = uuid.uuid4(), uuid.uuid4()
+    doc_id, other_doc_id = uuid.uuid4(), uuid.uuid4()
+
+    priv_id = _insert(user_a, doc_id, 0, "private text", visibility="private")
+    pub_id = _insert(user_a, doc_id, 0, "public text", visibility="public")
+    other_pub_id = _insert(user_b, other_doc_id, 0, "other public text", visibility="public")
+
+    # Seed a mis-tagged chunk (same owner + doc_id, wrong visibility) directly in the
+    # private collection to prove the `where` clause itself enforces `visibility`.
+    mis_tagged_id = f"{doc_id}:99"
+    get_private_collection(user_a).upsert(
+        ids=[mis_tagged_id],
+        embeddings=[fake_embed("mis-tagged")],
+        documents=["mis-tagged"],
+        metadatas=[{
+            "user_id": user_a.hex,
+            "visibility": "public",
+            "document_id": str(doc_id),
+            "filename": "original.txt",
+        }],
+    )
+
+    rename_document_chunks(
+        user_id=user_a,
+        document_id=doc_id,
+        filename="renamed.txt",
+        visibility="private",
+    )
+
+    priv_col = get_private_collection(user_a)
+    assert priv_col.get(ids=[priv_id], include=["metadatas"])["metadatas"][0]["filename"] == "renamed.txt"
+    assert priv_col.get(ids=[mis_tagged_id], include=["metadatas"])["metadatas"][0]["filename"] == "original.txt"
+
+    pub_stored = get_public_collection().get(ids=[pub_id, other_pub_id], include=["metadatas"])
+    for meta in pub_stored["metadatas"]:
+        assert meta.get("filename") != "renamed.txt"

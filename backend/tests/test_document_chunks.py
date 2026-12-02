@@ -144,6 +144,42 @@ async def test_chunk_index_is_unique_per_document(test_user):
                   {"id": uuid.uuid4(), "d": doc, "u": test_user.id, "c": f"{doc}:dup"}, result="none")
 
 
+async def test_heading_and_missing_heading_metadata_are_stored(test_user):
+    doc = await _document(test_user)
+    headed = await _chunk(
+        test_user,
+        doc,
+        index=0,
+        section="Results",
+        page=2,
+        context_summary="Chapter 1 > Results",
+    )
+    unheaded = await _chunk(
+        test_user,
+        doc,
+        index=1,
+        section=None,
+        page=2,
+        context_summary="guide.pdf — page 2",
+    )
+
+    heading_metadata = await _as(
+        test_user,
+        """SELECT section || '|' || page::text || '|' || context_summary
+           FROM document_chunks WHERE id = :id""",
+        {"id": headed},
+    )
+    missing_heading_metadata = await _as(
+        test_user,
+        """SELECT coalesce(section, '<NULL>') || '|' || page::text || '|' || context_summary
+           FROM document_chunks WHERE id = :id""",
+        {"id": unheaded},
+    )
+
+    assert heading_metadata == "Results|2|Chapter 1 > Results"
+    assert missing_heading_metadata == "<NULL>|2|guide.pdf — page 2"
+
+
 # ---------------------------------------------------------------- AL-205 keyword search
 async def test_search_vector_supports_keyword_search_within_rls(test_user, test_user_2):
     doc = await _document(test_user)

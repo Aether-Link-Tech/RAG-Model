@@ -86,8 +86,8 @@ def build_docker_run_command(
 ) -> list[str]:
     """Construct hardened docker run invocation for document parsing (AL-163 & AL-164).
 
-    parser_mode "layout" (FR-058) makes the runner return JSON with text blocks and
-    embedded images instead of plain text; every sandbox flag stays the same.
+    parser_mode "layout" (FR-058) returns text blocks and embedded images, while
+    "structure" returns text and headings without image payloads. Sandbox flags stay the same.
 
     Security constraints applied:
     - --network none: complete network isolation (no internet, no LAN, no host access).
@@ -136,7 +136,7 @@ def build_docker_run_command(
         "--pids-limit",
         "64",
     ]
-    if parser_mode not in ("text", "layout"):
+    if parser_mode not in ("text", "layout", "structure"):
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]
@@ -616,11 +616,12 @@ def extract_layout(
     owner_id: Optional[uuid.UUID | str] = None,
     visibility: StorageVisibility = "private",
     cancel_event: Optional[threading.Event] = None,
+    include_images: bool = True,
 ) -> dict:
     """Text blocks and embedded images in reading order (see docker/parser/runner.py).
 
-    Runs in the same hardened sandbox as extract_text; images come back base64-encoded in
-    the JSON output, capped by the runner (40 images, 20 MB) and by
+    Runs in the same hardened sandbox as extract_text. When requested, images come back
+    base64-encoded in the JSON output, capped by the runner (40 images, 20 MB) and by
     PARSER_LAYOUT_MAX_OUTPUT_BYTES. Fails closed like extract_text.
     """
     import json
@@ -641,14 +642,16 @@ def extract_layout(
             visibility=visibility,
             cancel_event=cancel_event,
             max_output_bytes=settings.PARSER_LAYOUT_MAX_OUTPUT_BYTES,
-            parser_mode="layout",
+            parser_mode="layout" if include_images else "structure",
         )
         try:
             layout = json.loads(raw)
         except ValueError as exc:
             raise ParserSandboxError("Parser returned an invalid layout") from exc
     else:
-        layout = _load_runner_module().extract_layout(resolved_path, mime_type)
+        layout = _load_runner_module().extract_layout(
+            resolved_path, mime_type, include_images=include_images
+        )
     if not isinstance(layout, dict) or layout.get("version") != 1:
         raise ParserSandboxError("Parser returned an unsupported layout version")
     return layout

@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.api.deps import CurrentUser, DbSession
+from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
 from backend.app.models.collection import UNCATEGORIZED, Collection
 from backend.app.models.document import Document
 from backend.app.schemas.collection import CollectionResponse, CollectionWrite
@@ -79,17 +80,19 @@ async def list_collections(current_user: CurrentUser, db: DbSession) -> list[Col
 async def create_collection(
     payload: CollectionWrite, current_user: CurrentUser, db: DbSession
 ) -> CollectionResponse:
-    collection = Collection(user_id=current_user.id, name=payload.name)
-    db.add(collection)
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        if _is_duplicate_name(exc):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE) from exc
-        raise
-    await db.refresh(collection)
-    return _response(collection, 0)
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        collection = Collection(user_id=current_user.id, name=payload.name)
+        db.add(collection)
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_duplicate_name(exc):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE) from exc
+            raise
+        await db.refresh(collection)
+        return _response(collection, 0)
 
 
 @router.get("/{collection_id}", response_model=CollectionResponse)
@@ -108,33 +111,37 @@ async def rename_collection(
     current_user: CurrentUser,
     db: DbSession,
 ) -> CollectionResponse:
-    collection = await get_owned_collection(db, current_user.id, collection_id)
-    collection.name = payload.name
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        if _is_duplicate_name(exc):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE) from exc
-        raise
-    await db.refresh(collection)
-    counts = await _document_counts(db, current_user.id)
-    return _response(collection, counts.get(collection.id, 0))
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        collection = await get_owned_collection(db, current_user.id, collection_id)
+        collection.name = payload.name
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if _is_duplicate_name(exc):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DUPLICATE) from exc
+            raise
+        await db.refresh(collection)
+        counts = await _document_counts(db, current_user.id)
+        return _response(collection, counts.get(collection.id, 0))
 
 
 @router.delete("/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_collection(
     collection_id: uuid.UUID, current_user: CurrentUser, db: DbSession
 ) -> Response:
-    collection = await get_owned_collection(db, current_user.id, collection_id)
-    # Move documents to Uncategorized explicitly (the FK's ON DELETE SET NULL is
-    # the database-level backstop), then delete the collection in one transaction.
-    await db.execute(
-        update(Document)
-        .where(Document.collection_id == collection.id, Document.user_id == current_user.id)
-        .values(collection_id=None)
-        .execution_options(synchronize_session=False)
-    )
-    await db.delete(collection)
-    await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        collection = await get_owned_collection(db, current_user.id, collection_id)
+        # Move documents to Uncategorized explicitly (the FK's ON DELETE SET NULL is
+        # the database-level backstop), then delete the collection in one transaction.
+        await db.execute(
+            update(Document)
+            .where(Document.collection_id == collection.id, Document.user_id == current_user.id)
+            .values(collection_id=None)
+            .execution_options(synchronize_session=False)
+        )
+        await db.delete(collection)
+        await db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)

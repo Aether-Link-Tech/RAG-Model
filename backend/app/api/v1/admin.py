@@ -3,6 +3,7 @@
 The role guard is applied once at router level, so every route added under
 /admin is admin-only by default: regular users get 403, anonymous callers 401.
 """
+import logging
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -10,6 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.api.deps import AdminUser, DbSession, require_roles
 from backend.app.api.v1 import users as users_api
@@ -19,8 +21,17 @@ from backend.app.models.document import Document
 from backend.app.models.role import Role
 from backend.app.models.user import User
 from backend.app.schemas.chat import ShowcaseUpdate
-from backend.app.schemas.user import RoleResponse, UserResponse, UserRoleUpdate
+from backend.app.schemas.user import (
+    RoleResponse,
+    UserResponse,
+    UserRoleUpdate,
+    UserWipeRequest,
+    UserWipeResponse,
+)
 from backend.app.services.audit_log import EVENT_TYPES
+from backend.app.services.user_wipe import wipe_user_data
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/admin",
@@ -42,6 +53,77 @@ async def admin_update_user_role(
     db: DbSession,
 ) -> User:
     return await users_api.update_user_role(user_id, payload, current_admin, db)
+
+
+@router.post("/users/{user_id}/wipe", response_model=UserWipeResponse)
+async def admin_wipe_user(
+    user_id: uuid.UUID,
+    payload: UserWipeRequest,
+    current_admin: AdminUser,
+    db: DbSession,
+) -> UserWipeResponse:
+    """Admin-only: wipe all data owned by a single target user (FR-073 / AL-262).
+
+    Delegates to the AL-261 user-scoped wipe service, which handles quarantine,
+    advisory locking, cross-store deletion, audit lifecycle events, and reactivation.
+    Soft-deleted target accounts are allowed so leftover data can still be purged.
+    """
+    _ = payload.confirm  # Validated as Literal[True] by Pydantic.
+    if user_id == current_admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Administrators cannot wipe their own account.",
+        )
+
+    target_exists = (
+        await db.execute(select(User.id).where(User.id == user_id))
+    ).scalar_one_or_none()
+    if target_exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    try:
+        result = await wipe_user_data(
+            user_id,
+            actor_user_id=current_admin.id,
+            db=db,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid target user identifier.",
+        ) from exc
+    except DBAPIError as exc:
+        orig = getattr(exc, "orig", None)
+        sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if sqlstate == "P0002":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            ) from exc
+        logger.exception(
+            "Admin user wipe database error for target_user_id=%s actor_user_id=%s",
+            user_id,
+            current_admin.id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="User wipe failed. The target account remains quarantined and the operation may be retried.",
+        ) from exc
+    except Exception as exc:
+        logger.exception(
+            "Admin user wipe failed for target_user_id=%s actor_user_id=%s",
+            user_id,
+            current_admin.id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="User wipe failed. The target account remains quarantined and the operation may be retried.",
+        ) from exc
+
+    return UserWipeResponse.model_validate(result)
 
 
 @router.get("/roles", response_model=list[RoleResponse])

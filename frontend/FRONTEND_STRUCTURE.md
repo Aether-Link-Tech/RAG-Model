@@ -119,11 +119,11 @@ Built against the endpoints described in AL-262 and AL-268; they work end to end
 | --- | --- |
 | `src/pages/user-health.tsx` | Actions column: **Un-quarantine** (quarantined users only) and **Wipe data** (every user except the signed-in admin). Each opens a confirmation dialog; after success a summary appears above the table and the list reloads. Server errors stay inside the dialog. |
 | `src/components/ConfirmActionDialog.tsx` | Reusable confirmation dialog on top of `Modal`. With `confirmText`, the confirm button stays disabled until that text is typed (case-insensitive). Busy state blocks closing. |
-| `src/services/adminService.ts` | `wipeUser(id, email)` → `POST /admin/users/{id}/wipe` with `{ confirm: email }`, returns a `WipeSummary`. `unquarantineUser(id)` → `POST /admin/users/{id}/unquarantine`. |
-| `src/types/index.ts` | `AdminUserAction`, `WipeSummary` (`documents_deleted`, `files_deleted`, `chunks_deleted`, `vectors_deleted`, `conversations_deleted`; `null` when the backend leaves a count out). |
+| `src/services/adminService.ts` | `wipeUser(id)` → `POST /admin/users/{id}/wipe` with `{ confirm: true }`, returns a `WipeSummary`. `unquarantineUser(id)` → `POST /admin/users/{id}/unquarantine`. |
+| `src/types/index.ts` | `AdminUserAction`, `WipeSummary` (mirrors the backend `UserWipeResponse`: deleted documents, collections, conversations, public files and vectors, private storage/index flags, `already_clean`, `is_retry`). |
 
 **Tests:** `src/services/adminService.test.ts` and `src/pages/user-health.test.tsx` (`npm test`).
 
 **Backend contract (please keep in sync with AL-262 / AL-268):**
-- `POST /api/v1/admin/users/{id}/wipe` — admin only, body `{ "confirm": "<user email>" }`, returns the counts above.
+- `POST /api/v1/admin/users/{id}/wipe` — admin only, body `{ "confirm": true }`, returns `UserWipeResponse`. The email check happens in the dialog only.
 - `POST /api/v1/admin/users/{id}/unquarantine` — admin only, no body.

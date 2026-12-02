@@ -97,23 +97,29 @@ export async function fetchUserHealth(): Promise<UserHealthReport> {
 
 // ---------- AL-274 admin actions: wipe (FR-073 / AL-262) and un-quarantine (FR-074 / AL-268) ----------
 
-// Maps the wipe response onto WipeSummary, accepting the shorter field names too.
+// Maps the wipe response onto WipeSummary; missing counts become 0.
 export function toWipeSummary(userId: string, raw: RawHealth): WipeSummary {
+  const count = (value: unknown) => num(value) ?? 0;
   return {
-    user_id: str(raw.user_id) ?? userId,
-    documents_deleted: num(raw.documents_deleted ?? raw.documents),
-    chunks_deleted: num(raw.chunks_deleted ?? raw.chunks),
-    vectors_deleted: num(raw.vectors_deleted ?? raw.vectors),
-    files_deleted: num(raw.files_deleted ?? raw.files),
-    conversations_deleted: num(raw.conversations_deleted ?? raw.conversations),
+    target_user_id: str(raw.target_user_id) ?? userId,
+    documents_deleted: count(raw.documents_deleted),
+    collections_deleted: count(raw.collections_deleted),
+    conversations_deleted: count(raw.conversations_deleted),
+    public_files_deleted: count(raw.public_files_deleted),
+    public_vectors_deleted: count(raw.public_vectors_deleted),
+    private_collection_deleted: raw.private_collection_deleted === true,
+    private_storage_deleted: raw.private_storage_deleted === true,
+    already_clean: raw.already_clean === true,
+    is_retry: raw.is_retry === true,
   };
 }
 
-/** Deletes all of one user's data; the typed email is sent as the required confirmation. */
-export async function wipeUser(userId: string, confirmEmail: string): Promise<WipeSummary> {
-  const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, {
-    confirm: confirmEmail.trim(),
-  });
+/**
+ * Deletes all of one user's data. The backend only needs `confirm: true`;
+ * typing the user's email is checked in the confirmation dialog before this runs.
+ */
+export async function wipeUser(userId: string): Promise<WipeSummary> {
+  const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, { confirm: true });
   return toWipeSummary(userId, data ?? {});
 }
 

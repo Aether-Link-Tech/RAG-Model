@@ -80,31 +80,48 @@ describe('fetchUserHealth', () => {
 });
 
 describe('toWipeSummary', () => {
-  it('maps the wipe response and falls back to the requested user id', () => {
-    expect(toWipeSummary('u1', { documents_deleted: 4, chunks: 120, vectors_deleted: 120, files: 4 })).toEqual({
-      user_id: 'u1',
+  it('maps the backend UserWipeResponse', () => {
+    expect(
+      toWipeSummary('u1', {
+        target_user_id: 'u1', correlation_id: 'c', status: 'active',
+        documents_deleted: 4, collections_deleted: 1, conversations_deleted: 2,
+        public_files_deleted: 1, public_vectors_deleted: 30, public_image_dirs_deleted: 0,
+        private_collection_deleted: true, private_storage_deleted: true, is_retry: false, already_clean: false,
+      }),
+    ).toEqual({
+      target_user_id: 'u1',
       documents_deleted: 4,
-      chunks_deleted: 120,
-      vectors_deleted: 120,
-      files_deleted: 4,
-      conversations_deleted: null,
+      collections_deleted: 1,
+      conversations_deleted: 2,
+      public_files_deleted: 1,
+      public_vectors_deleted: 30,
+      private_collection_deleted: true,
+      private_storage_deleted: true,
+      already_clean: false,
+      is_retry: false,
     });
+  });
+
+  it('falls back to the requested id and zero counts when fields are missing', () => {
+    expect(toWipeSummary('u1', {})).toEqual(
+      expect.objectContaining({ target_user_id: 'u1', documents_deleted: 0, private_storage_deleted: false, already_clean: false }),
+    );
   });
 });
 
 describe('wipeUser', () => {
-  it('posts the typed email as confirmation and returns the summary', async () => {
-    post.mockResolvedValueOnce({ data: { user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 } });
+  it('posts confirm: true and returns the summary', async () => {
+    post.mockResolvedValueOnce({ data: { target_user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 } });
 
-    const summary = await wipeUser('u1', '  a@example.com ');
+    const summary = await wipeUser('u1');
 
-    expect(post).toHaveBeenCalledWith('/admin/users/u1/wipe', { confirm: 'a@example.com' });
-    expect(summary).toEqual(expect.objectContaining({ user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 }));
+    expect(post).toHaveBeenCalledWith('/admin/users/u1/wipe', { confirm: true });
+    expect(summary).toEqual(expect.objectContaining({ target_user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 }));
   });
 
   it('passes server errors through so the page can show them', async () => {
     post.mockRejectedValueOnce(httpError(403));
-    await expect(wipeUser('u1', 'a@example.com')).rejects.toBeInstanceOf(AxiosError);
+    await expect(wipeUser('u1')).rejects.toBeInstanceOf(AxiosError);
   });
 });
 

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
 import { ToastProvider } from '../components/Toast';
 import { session } from '../services/session';
-import type { User, UserHealth } from '../types';
+import type { User, UserHealth, WipeSummary } from '../types';
 
 vi.mock('../services/adminService', () => ({
   fetchUserHealth: vi.fn(),
@@ -142,6 +142,12 @@ describe('user health page', () => {
 });
 
 describe('admin actions (AL-274)', () => {
+  const wipe = (over: Partial<WipeSummary>): WipeSummary => ({
+    target_user_id: '1', documents_deleted: 0, collections_deleted: 0, conversations_deleted: 0,
+    public_files_deleted: 0, public_vectors_deleted: 0, private_collection_deleted: false,
+    private_storage_deleted: false, already_clean: false, is_retry: false, ...over,
+  });
+
   const rowFor = async (email: string) =>
     (await screen.findAllByTestId('health-row')).find((r) => within(r).queryByText(email))!;
 
@@ -152,9 +158,7 @@ describe('admin actions (AL-274)', () => {
 
   it('only enables wipe after the user\'s email is typed, then shows the summary', async () => {
     const user = userEvent.setup();
-    vi.mocked(admin.wipeUser).mockResolvedValue({
-      user_id: '1', documents_deleted: 5, files_deleted: 5, chunks_deleted: 140, vectors_deleted: 140, conversations_deleted: 1,
-    });
+    vi.mocked(admin.wipeUser).mockResolvedValue(wipe({ documents_deleted: 5, conversations_deleted: 1, private_storage_deleted: true }));
     renderAt('/admin/users');
 
     await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
@@ -170,13 +174,28 @@ describe('admin actions (AL-274)', () => {
     expect(confirm).toBeEnabled();
     await user.click(confirm);
 
-    expect(admin.wipeUser).toHaveBeenCalledWith('1', 'alice@example.com');
+    expect(admin.wipeUser).toHaveBeenCalledWith('1');
     const result = await screen.findByTestId('action-result');
     expect(result).toHaveTextContent('Wiped all data for alice@example.com');
     expect(result).toHaveTextContent('Removed 5 documents');
     expect(result).toHaveTextContent('Removed 1 conversation');
+    expect(result).toHaveTextContent('Removed private file storage');
+    expect(result).not.toHaveTextContent('collection');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(admin.fetchUserHealth).toHaveBeenCalledTimes(2));
+  });
+
+  it('says so when the user had nothing to remove', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.wipeUser).mockResolvedValue(wipe({ already_clean: true }));
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/confirmation text/i), 'alice@example.com');
+    await user.click(within(dialog).getByRole('button', { name: /wipe permanently/i }));
+
+    expect(await screen.findByTestId('action-result')).toHaveTextContent('Nothing to remove');
   });
 
   it('does nothing when the admin cancels', async () => {

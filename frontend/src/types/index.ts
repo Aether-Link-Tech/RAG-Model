@@ -84,15 +84,18 @@ export interface UserHealthReport {
 // AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
 export type AdminUserAction = 'wipe' | 'unquarantine';
 
-// Result of POST /api/v1/admin/users/{id}/wipe (AL-262): how much of the user's data was removed.
-// Counts are null when the backend leaves them out.
+// Result of POST /api/v1/admin/users/{id}/wipe (mirrors UserWipeResponse in backend/app/schemas/user.py).
 export interface WipeSummary {
-  user_id: string;
-  documents_deleted: number | null;
-  chunks_deleted: number | null;
-  vectors_deleted: number | null;
-  files_deleted: number | null;
-  conversations_deleted: number | null;
+  target_user_id: string;
+  documents_deleted: number;
+  collections_deleted: number;
+  conversations_deleted: number;
+  public_files_deleted: number;
+  public_vectors_deleted: number;
+  private_collection_deleted: boolean;
+  private_storage_deleted: boolean;
+  already_clean: boolean;
+  is_retry: boolean;
 }
 
 export * from './document';

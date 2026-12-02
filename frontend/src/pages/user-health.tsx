@@ -30,20 +30,25 @@ import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from 
 
 const PAGE_SIZE = 25;
 
-// One readable line per count the backend returned, e.g. "12 documents".
-const WIPE_LINES: { key: keyof Omit<WipeSummary, 'user_id'>; one: string; many: string }[] = [
+type WipeCount = 'documents_deleted' | 'collections_deleted' | 'conversations_deleted' | 'public_files_deleted' | 'public_vectors_deleted';
+
+// One readable line per non-zero count, e.g. "12 documents".
+const WIPE_LINES: { key: WipeCount; one: string; many: string }[] = [
   { key: 'documents_deleted', one: 'document', many: 'documents' },
-  { key: 'files_deleted', one: 'file', many: 'files' },
-  { key: 'chunks_deleted', one: 'chunk', many: 'chunks' },
-  { key: 'vectors_deleted', one: 'vector', many: 'vectors' },
+  { key: 'collections_deleted', one: 'collection', many: 'collections' },
   { key: 'conversations_deleted', one: 'conversation', many: 'conversations' },
+  { key: 'public_files_deleted', one: 'public file', many: 'public files' },
+  { key: 'public_vectors_deleted', one: 'public search entry', many: 'public search entries' },
 ];
 
 function describeWipe(summary: WipeSummary): string[] {
-  return WIPE_LINES.flatMap(({ key, one, many }) => {
+  const lines = WIPE_LINES.flatMap(({ key, one, many }) => {
     const count = summary[key];
-    return count === null ? [] : [`${count.toLocaleString()} ${count === 1 ? one : many}`];
+    return count > 0 ? [`${count.toLocaleString()} ${count === 1 ? one : many}`] : [];
   });
+  if (summary.private_storage_deleted) lines.push('private file storage');
+  if (summary.private_collection_deleted) lines.push('private search index');
+  return lines;
 }
 
 type ActionResult =
@@ -177,7 +182,7 @@ export default function UserHealthPage() {
     try {
       const { email } = pending.user;
       if (pending.action === 'wipe') {
-        const summary = await wipeUser(pending.user.id, email);
+        const summary = await wipeUser(pending.user.id);
         setResult({ action: 'wipe', email, summary });
       } else {
         await unquarantineUser(pending.user.id);
@@ -295,14 +300,15 @@ export default function UserHealthPage() {
               {result.action === 'wipe' ? (
                 <>
                   <strong>Wiped all data for {result.email}.</strong>
-                  {describeWipe(result.summary).length > 0 ? (
+                  {result.summary.is_retry && <span> An earlier wipe had stopped; it is now complete.</span>}
+                  {!result.summary.already_clean && describeWipe(result.summary).length > 0 ? (
                     <ul className="wipe-summary">
                       {describeWipe(result.summary).map((line) => (
                         <li key={line}>Removed {line}</li>
                       ))}
                     </ul>
                   ) : (
-                    <span> The server did not report counts.</span>
+                    <span> Nothing to remove: this user had no stored data.</span>
                   )}
                 </>
               ) : (

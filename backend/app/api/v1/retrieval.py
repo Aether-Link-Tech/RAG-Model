@@ -5,6 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException, status
 
 from backend.app.api.deps import CurrentUser, DbSession
+from backend.app.core.config import settings
 from backend.app.schemas.retrieval import (
     RetrievalQuery,
     RetrievalResponse,
@@ -12,6 +13,9 @@ from backend.app.schemas.retrieval import (
 )
 from backend.app.services.answer_confidence import similarity
 from backend.app.services.embedding import EmbeddingError, embed_query
+from backend.app.services.hybrid_search import HybridHit, Thresholds, hybrid_search
+from backend.app.services.keyword_search import keyword_search
+from backend.app.services.retrieval_filters import CollectionNotFoundError, resolve_document_ids
 from backend.app.services.vector_store import (
     DatabaseAuthorizationError,
     VectorStoreError,
@@ -27,7 +31,12 @@ _INTERNAL_METADATA_KEYS = frozenset({"user_id"})
 
 
 def _public_metadata(metadata: dict) -> dict:
-    return {k: v for k, v in metadata.items() if k not in _INTERNAL_METADATA_KEYS}
+    return {
+        k: v
+        for k, v in metadata.items()
+        if k not in _INTERNAL_METADATA_KEYS
+        and not (k == "section" and isinstance(v, str) and not v.strip())
+    }
 
 
 def _source_fields(metadata: dict) -> dict:
@@ -42,7 +51,7 @@ def _source_fields(metadata: dict) -> dict:
     confidence = metadata.get("ocr_confidence")
     return {
         "source_type": "ocr" if metadata.get("source_type") == "ocr" else "text",
-        "page": int(page) if isinstance(page, (int, float)) else None,
+        "page": int(page) if isinstance(page, (int, float)) and page > 0 else None,
         "bbox": [float(v) for v in bbox] if isinstance(bbox, list) and len(bbox) == 4 else None,
         "image_id": metadata.get("image_id") if isinstance(metadata.get("image_id"), str) else None,
         "ocr_confidence": float(confidence) if isinstance(confidence, (int, float)) else None,
@@ -63,6 +72,46 @@ def _location_fields(metadata: dict) -> dict:
     }
 
 
+def _thresholds(payload: RetrievalQuery) -> Thresholds:
+    if payload.min_relevance is not None:
+        return Thresholds(payload.min_relevance, payload.min_relevance)
+    return Thresholds(settings.RETRIEVAL_MIN_SIMILARITY, settings.RETRIEVAL_MIN_KEYWORD_RELEVANCE)
+
+
+async def _search(db, user_id, payload: RetrievalQuery) -> list[HybridHit]:
+    """Run the requested search mode. Every mode returns only authorized chunks (AL-128)."""
+    document_ids = await resolve_document_ids(db, user_id, payload.filters)
+    if document_ids is not None and not document_ids:
+        return []  # no readable document matches the filters
+    sources = {"include_public": payload.include_public, "include_private": payload.include_private}
+    if document_ids is not None:
+        sources["document_ids"] = document_ids
+    limits = _thresholds(payload)
+    if payload.mode == "keyword":  # needs no embedding model
+        _, found = await keyword_search(
+            db=db, user_id=user_id, query=payload.query, top_k=payload.top_k, **sources
+        )
+        return [
+            HybridHit(hit.chunk, hit.score, None, None, rank, hit.matched_terms, hit.relevance)
+            for rank, hit in enumerate((h for h in found if h.relevance >= limits.keyword), start=1)
+        ]
+
+    query_embedding = await embed_query(payload.query)
+    if payload.mode == "hybrid":
+        return await hybrid_search(
+            db=db, user_id=user_id, query=payload.query, query_embedding=query_embedding,
+            top_k=payload.top_k, thresholds=limits, **sources
+        )
+    hits = await query_authorized_chunks(
+        db=db, user_id=user_id, query_embedding=query_embedding, n_results=payload.top_k, **sources
+    )
+    close = [hit for hit in sorted(hits, key=lambda hit: hit.distance) if similarity(hit.distance) >= limits.similarity]
+    return [
+        HybridHit(chunk, similarity(chunk.distance), chunk.distance, rank, None, (), similarity(chunk.distance))
+        for rank, chunk in enumerate(close, start=1)
+    ]
+
+
 @router.post("/query", response_model=RetrievalResponse)
 async def retrieve_for_current_user(
     payload: RetrievalQuery,
@@ -71,15 +120,9 @@ async def retrieve_for_current_user(
 ) -> RetrievalResponse:
     started = time.perf_counter()
     try:
-        query_embedding = await embed_query(payload.query)
-        hits = await query_authorized_chunks(
-            db=db,
-            user_id=current_user.id,
-            query_embedding=query_embedding,
-            n_results=payload.top_k,
-            include_public=payload.include_public,
-            include_private=payload.include_private,
-        )
+        ranked = await _search(db, current_user.id, payload)
+    except CollectionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from exc
     except EmbeddingError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -99,27 +142,32 @@ async def retrieve_for_current_user(
             detail="Retrieval service unavailable",
         ) from exc
 
-    # Highest similarity first; ties keep the vector store's order.
-    ranked = sorted(hits, key=lambda hit: hit.distance)
     took_ms = round((time.perf_counter() - started) * 1000, 2)
-    logger.info("Semantic search returned %d results in %.1f ms", len(ranked), took_ms)
+    logger.info("%s search returned %d results in %.1f ms", payload.mode, len(ranked), took_ms)
     return RetrievalResponse(
         query=payload.query,
         top_k=payload.top_k,
+        mode=payload.mode,
         took_ms=took_ms,
-        private_collection_hit=any(hit.visibility == "private" for hit in ranked),
-        message=None if ranked else "No matching passages found.",
+        private_collection_hit=any(hit.chunk.visibility == "private" for hit in ranked),
+        no_relevant_results=not ranked,
+        message=None if ranked else "No relevant passages were found for this query.",
         results=[
             RetrievedChunkResponse(
-                chroma_id=hit.chroma_id,
-                document=hit.document,
+                chroma_id=hit.chunk.chroma_id,
+                document=hit.chunk.document,
                 distance=hit.distance,
-                score=round(similarity(hit.distance), 4),
+                # Rank fusion scores are small (about 0.03), so keep more decimals.
+                score=round(hit.score, 6),
+                relevance=round(hit.relevance, 4),
                 rank=rank,
-                visibility=hit.visibility,
-                metadata=_public_metadata(hit.metadata),
-                **_location_fields(hit.metadata),
-                **_source_fields(hit.metadata),
+                semantic_rank=hit.semantic_rank,
+                keyword_rank=hit.keyword_rank,
+                matched_terms=list(hit.matched_terms),
+                visibility=hit.chunk.visibility,
+                metadata=_public_metadata(hit.chunk.metadata),
+                **_location_fields(hit.chunk.metadata),
+                **_source_fields(hit.chunk.metadata),
             )
             for rank, hit in enumerate(ranked, start=1)
         ],

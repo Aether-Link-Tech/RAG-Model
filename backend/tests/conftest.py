@@ -89,6 +89,13 @@ def parser_sandbox_mode(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_relevance_threshold(monkeypatch):
+    """FR-027 thresholds are calibrated for the real model, not the fake test embeddings."""
+    monkeypatch.setattr(settings, "RETRIEVAL_MIN_SIMILARITY", 0.0)
+    monkeypatch.setattr(settings, "RETRIEVAL_MIN_KEYWORD_RELEVANCE", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def fake_redis():
     """In-memory Redis for the lockout counter and token blacklist (CI has no Redis)."""
     import fakeredis

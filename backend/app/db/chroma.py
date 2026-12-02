@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import Any, Optional
 
 import chromadb
+import chromadb.errors
 from chromadb.api import ClientAPI
 
 from backend.app.core.config import settings
@@ -92,13 +93,34 @@ def get_private_collection(user_id: uuid.UUID | str) -> Optional[Any]:
     return collection
 
 
+def _is_collection_not_found_error(exc: Exception) -> bool:
+    """Return True only for errors indicating the target collection does not exist."""
+    not_found_cls = getattr(chromadb.errors, "NotFoundError", None)
+    if not_found_cls is not None and isinstance(exc, not_found_cls):
+        return True
+    invalid_cls = getattr(chromadb.errors, "InvalidCollectionException", None)
+    if invalid_cls is not None and isinstance(exc, invalid_cls):
+        return True
+    if isinstance(exc, ValueError):
+        msg = str(exc).lower()
+        if "does not exist" in msg or "not found" in msg:
+            return True
+    return False
+
+
 def delete_private_collection(user_id: uuid.UUID | str) -> bool:
-    """Drop only this user's private collection. Public knowledge is left intact."""
+    """Drop only this user's private collection. Public knowledge is left intact.
+
+    Returns False ONLY when the collection is genuinely missing; connection,
+    timeout, and server errors are propagated so callers can retry safely.
+    """
     name = private_collection_name(user_id)
     client = get_chroma_client()
     try:
         client.get_collection(name=name)
-    except Exception:
-        return False
-    client.delete_collection(name=name)
+        client.delete_collection(name=name)
+    except Exception as exc:
+        if _is_collection_not_found_error(exc):
+            return False
+        raise
     return True

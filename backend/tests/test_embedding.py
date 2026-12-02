@@ -9,6 +9,7 @@ import pytest
 from backend.app.core.config import settings
 from backend.app.services import document_ingest, embedding
 from backend.app.services.embedding import EmbeddingError, embed_texts
+from backend.app.services.ocr_merge import Segment
 
 
 def _vector(value: float = 1.0, size: int | None = None) -> list[float]:
@@ -172,12 +173,27 @@ async def test_document_ingest_metadata_contains_embedding_model(monkeypatch) ->
         status="pending",
         error_message=None,
     )
-    db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
+    database_chunks = []
+
+    async def replace_chunks(_statement):
+        database_chunks.clear()
+
+    db = SimpleNamespace(
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+        execute=replace_chunks,
+        add_all=database_chunks.extend,
+    )
+    embedded = {}
+
+    async def embed_texts(texts):
+        embedded["texts"] = list(texts)
+        return [_vector() for _ in texts]
 
     monkeypatch.setattr(document_ingest.asyncio, "to_thread", AsyncMock(return_value="text"))
     monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: [])
     monkeypatch.setattr(document_ingest, "split_text", lambda text: ["chunk"])
-    monkeypatch.setattr(document_ingest, "embed_texts", AsyncMock(return_value=[_vector()]))
+    monkeypatch.setattr(document_ingest, "embed_texts", embed_texts)
     monkeypatch.setattr(
         document_ingest,
         "upsert_chunks",
@@ -188,6 +204,103 @@ async def test_document_ingest_metadata_contains_embedding_model(monkeypatch) ->
     await document_ingest.index_document(db, document)
 
     assert captured["metadatas"][0]["embedding_model"] == "nomic-embed-text:v1.5"
+    assert embedded["texts"] == ["Document: document.txt\nchunk"]
+    metadata = captured["metadatas"][0]
+    assert {
+        key: metadata[key]
+        for key in ("document_id", "section", "page", "position", "context_summary")
+    } == {
+        "document_id": str(document_id),
+        "section": "",
+        "page": 0,
+        "position": 0,
+        "context_summary": "document.txt — page 0",
+    }
+    assert len(database_chunks) == 1
+    row = database_chunks[0]
+    assert (row.document_id, row.chunk_index, row.page, row.section, row.context_summary) == (
+        document_id,
+        0,
+        0,
+        None,
+        "document.txt — page 0",
+    )
+    assert row.content == "chunk" and row.chroma_id == metadata["chunk_id"]
+
+
+@pytest.mark.asyncio
+async def test_ingest_uses_parser_heading_for_ocr_context(monkeypatch) -> None:
+    import uuid
+    from pathlib import Path
+    from backend.app.services.storage_paths import build_storage_path
+
+    captured = {}
+    database_chunks = []
+    user_id, document_id = uuid.uuid4(), uuid.uuid4()
+    file_path = build_storage_path(user_id, document_id, "report.pdf")
+    Path(file_path).write_bytes(b"pdf")
+    document = SimpleNamespace(
+        id=document_id,
+        user_id=user_id,
+        visibility="private",
+        file_path=file_path,
+        filename="report.pdf",
+        mime_type="application/pdf",
+        status="pending",
+        error_message=None,
+    )
+
+    async def replace_chunks(_statement):
+        database_chunks.clear()
+
+    db = SimpleNamespace(
+        commit=AsyncMock(),
+        refresh=AsyncMock(),
+        execute=replace_chunks,
+        add_all=database_chunks.extend,
+    )
+
+    async def embed_texts(texts):
+        captured["texts"] = list(texts)
+        return [_vector() for _ in texts]
+
+    async def extract_content(*args):
+        return "OCR text", [
+            Segment(
+                "ocr",
+                "OCR text",
+                page=2,
+                section="Results",
+                parent_heading="Chapter 1",
+            )
+        ]
+
+    monkeypatch.setattr(document_ingest, "_extract_document_content", extract_content)
+    monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: [])
+    monkeypatch.setattr(document_ingest, "embed_texts", embed_texts)
+    monkeypatch.setattr(
+        document_ingest,
+        "upsert_chunks",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    await document_ingest.index_document(db, document)
+
+    assert captured["texts"] == ["Document: report.pdf | Section: Results\nOCR text"]
+    metadata = captured["metadatas"][0]
+    assert metadata["section"] == "Results"
+    assert metadata["page"] == 2
+    assert metadata["position"] == 0
+    assert metadata["context_summary"] == "Chapter 1 > Results"
+    row = database_chunks[0]
+    assert row.source_type == "ocr"
+    assert (row.document_id, row.chunk_index, row.page, row.section, row.context_summary) == (
+        document_id,
+        0,
+        2,
+        "Results",
+        "Chapter 1 > Results",
+    )
 
 
 @pytest.mark.asyncio

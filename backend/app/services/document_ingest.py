@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -8,11 +9,16 @@ import threading
 import uuid
 from pathlib import Path
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.db.locks import check_user_can_mutate, user_advisory_lock
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.models.document import Document
+from backend.app.models.document_chunk import DocumentChunk
+from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
+from backend.app.models.user import User
 from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
@@ -23,7 +29,11 @@ from backend.app.services.document_parser import (
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
-from backend.app.services.document_images import clear_document_images, process_document_images
+from backend.app.services.document_images import (
+    ImageOCR,
+    clear_document_images,
+    process_document_images,
+)
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
 from backend.app.services.vector_store import (
     Visibility,
@@ -36,6 +46,19 @@ logger = logging.getLogger(__name__)
 
 class IngestError(RuntimeError):
     pass
+
+
+class UserQuarantinedError(RuntimeError):
+    """Raised when indexing is aborted because the owner is quarantined or deleted."""
+
+
+async def is_user_active_for_indexing(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Return True only if the owner exists, is active, and is not soft-deleted.
+
+    Uses a fresh PostgreSQL query so an in-flight worker observes a concurrent
+    wipe's `status = 'quarantined'` immediately before committing or upserting.
+    """
+    return await check_user_can_mutate(db, user_id)
 
 
 _OCR_SUFFIXES = (".pdf", ".docx")
@@ -93,6 +116,7 @@ async def _extract_document_content(
                 owner_id=document.user_id,
                 visibility=doc_visibility,
                 cancel_event=cancel_event,
+                include_images=settings.OCR_ENABLED,
             )
         except DocumentParserError:
             if settings.OCR_ENABLED:
@@ -100,9 +124,12 @@ async def _extract_document_content(
             # Page and section are extras: index the sandbox-extracted text without them.
             logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)
             return text, None
-        ocr_results = {}
+        ocr_results: dict[int, ImageOCR] = {}
         if settings.OCR_ENABLED and layout.get("images"):
+            if not await is_user_active_for_indexing(db, document.user_id):
+                raise UserQuarantinedError("Owner account is quarantined or deleted")
             ocr_results = await process_document_images(db, document, layout)
+            await db.flush()
         segments = merge_layout(layout, ocr_results) or None
     return text, segments
 
@@ -131,6 +158,8 @@ async def check_document_for_near_duplicate(
 async def index_document(db: AsyncSession, document: Document) -> Document:
     # Captured up front: a rollback expires ORM attributes, which must not lazy-load later.
     owner_id, document_id = document.user_id, document.id
+    if not await is_user_active_for_indexing(db, owner_id):
+        raise UserQuarantinedError("Owner account is quarantined or deleted")
     doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
     # Fail closed before any DB or file operation if the stored path leaves its allowed namespace.
     safe_file_path = str(
@@ -138,6 +167,21 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             owner_id, document.file_path, visibility=doc_visibility, must_exist=False
         )
     )
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None:
+        return await _index_document_locked(db, document, owner_id, document_id)
+    async with user_advisory_lock(owner_id, exclusive=False, bind=bind):
+        if not await is_user_active_for_indexing(db, owner_id):
+            raise UserQuarantinedError("Owner account is quarantined or deleted")
+        return await _index_document_locked(db, document, owner_id, document_id)
+
+
+async def _index_document_locked(
+    db: AsyncSession,
+    document: Document,
+    owner_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> Document:
     document.status = "processing"
     document.error_message = None
     await db.commit()
@@ -158,25 +202,47 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         if segments:
             chunk_items = chunks_from_segments(segments)
         else:
-            chunk_items = [(piece, {"source_type": "text"}) for piece in split_text(text)]
+            chunk_items = [
+                (piece, {"source_type": "text", "page": 0, "section": ""})
+                for piece in split_text(text)
+            ]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]
-
-        embeddings = await embed_texts(chunks)
         visibility: Visibility = "public" if document.visibility == "public" else "private"
         ids = [f"{document.id}:{index}" for index in range(len(chunks))]
-        metadatas = [
-            {
-                **extra,
-                "document_id": str(document.id),
-                "chunk_id": ids[index],
-                "filename": document.filename,
-                "chunk_index": index,
-                "embedding_model": settings.EMBEDDING_MODEL_VERSION,
-            }
-            for index, (_, extra) in enumerate(chunk_items)
+        chunk_metadata = []
+        for index, (_, extra) in enumerate(chunk_items):
+            chunk_metadata.append(
+                build_chunk_metadata(
+                    {**extra, "position": index},
+                    document_id=str(document.id),
+                    document_name=document.filename,
+                    parent_heading=extra.get("parent_heading"),
+                )
+            )
+        embedding_texts = [
+            build_embedding_text(chunk, document.filename, metadata["section"])
+            for chunk, metadata in zip(chunks, chunk_metadata)
         ]
+        embeddings = await embed_texts(embedding_texts)
+        # Chroma rejects NULL metadata values; PostgreSQL keeps the nullable section below.
+        metadatas = []
+        for index, ((_, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            metadatas.append(
+                {
+                    **extra,
+                    **metadata,
+                    "section": metadata["section"] or "",
+                    "chunk_id": ids[index],
+                    "filename": document.filename,
+                    "chunk_index": index,
+                    "embedding_model": settings.EMBEDDING_MODEL_VERSION,
+                }
+            )
+        if not await is_user_active_for_indexing(db, owner_id):
+            await db.rollback()
+            raise UserQuarantinedError("Owner account is quarantined or deleted")
         upsert_chunks(
             user_id=document.user_id,
             ids=ids,
@@ -191,6 +257,38 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             chunk_ids=ids,
             visibility=visibility,
         )
+        database_chunks = []
+        for index, ((chunk, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            bbox = extra.get("bbox")
+            if isinstance(bbox, str):
+                bbox = json.loads(bbox)
+            image_id = extra.get("image_id")
+            database_chunks.append(
+                DocumentChunk(
+                    document_id=document.id,
+                    user_id=document.user_id,
+                    visibility=visibility,
+                    chunk_index=index,
+                    page=metadata["page"],
+                    section=metadata["section"],
+                    context_summary=metadata["context_summary"],
+                    content=chunk,
+                    embedding_model=settings.EMBEDDING_MODEL_VERSION,
+                    chroma_id=ids[index],
+                    source_type=extra.get("source_type", "text"),
+                    image_id=uuid.UUID(str(image_id)) if image_id else None,
+                    bbox=bbox,
+                    ocr_confidence=extra.get("ocr_confidence"),
+                )
+            )
+        await db.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.document_id == document.id,
+                DocumentChunk.user_id == document.user_id,
+                DocumentChunk.visibility == visibility,
+            )
+        )
+        db.add_all(database_chunks)
         if fingerprint is not None:
             await near_duplicate.store_fingerprint(db, document, fingerprint)
         document.status = "indexed"

@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.api.deps import AdminUser, DbSession, require_roles
 from backend.app.api.v1 import users as users_api
 from backend.app.core.roles import UserRole
+from backend.app.db.locks import user_advisory_lock
 from backend.app.models.audit import SecurityAuditLog
 from backend.app.models.document import Document
 from backend.app.models.role import Role
@@ -28,6 +29,7 @@ from backend.app.schemas.user import (
     UserWipeRequest,
     UserWipeResponse,
 )
+from backend.app.services import audit_log
 from backend.app.services.audit_log import EVENT_TYPES
 from backend.app.services.user_wipe import wipe_user_data
 
@@ -124,6 +126,46 @@ async def admin_wipe_user(
         ) from exc
 
     return UserWipeResponse.model_validate(result)
+
+
+@router.post("/users/{user_id}/unquarantine", response_model=UserResponse)
+async def admin_unquarantine_user(
+    user_id: uuid.UUID,
+    current_admin: AdminUser,
+    db: DbSession,
+) -> User:
+    """Admin-only: lift a user's quarantine after review (FR-074 / AL-268).
+
+    Holds the same per-user lock as the wipe, so a quarantine cannot be lifted
+    while that user's wipe is still running.
+    """
+    async with user_advisory_lock(user_id, exclusive=True, bind=db.get_bind()):
+        result = await db.execute(
+            select(User).where(User.id == user_id, User.is_deleted.is_(False))
+        )
+        target_user = result.scalar_one_or_none()
+        if target_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+        if target_user.status != "quarantined":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User is not quarantined.",
+            )
+        target_user.status = "active"
+        await db.commit()
+        await db.refresh(target_user)
+
+    await audit_log.record_security_event(
+        event_type=audit_log.USER_UNQUARANTINED,
+        user_id=target_user.id,
+        filename=None,
+        reason=f"Quarantine lifted by admin actor_user_id={current_admin.id}",
+        ip_address=None,
+    )
+    return target_user
 
 
 @router.get("/roles", response_model=list[RoleResponse])

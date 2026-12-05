@@ -330,13 +330,12 @@ export default function DocumentDrawer({
               </Button>
             </div>
           )}
-          {canPublish && (
+          {canPublish && publishReady && (
             <Button
               variant="ghost"
               wide
               onClick={() => setConfirmPublish(true)}
-              disabled={busy !== null || !publishReady}
-              title={publishReady ? 'Share this document with every user' : 'Available once the document is indexed'}
+              disabled={busy !== null}
             >
               <Globe size={16} /> Publish to everyone
             </Button>
@@ -405,10 +404,7 @@ export default function DocumentDrawer({
           </>
         }
       >
-        <p>
-          Every signed-in user will be able to ask questions about this document and see the cited passages; only you can
-          download the file. Your name is not shown. The private copy is replaced by the public one.
-        </p>
+        <p>Publishing makes this document visible to all users and cannot be undone.</p>
       </Modal>
 
       <RejectionDialog

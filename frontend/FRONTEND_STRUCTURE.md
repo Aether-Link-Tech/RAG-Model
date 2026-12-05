@@ -54,6 +54,7 @@ Bearer token from `services/session.ts`; a 401 triggers one silent refresh, then
 | Collections (documents page) | `collectionService` | `GET/POST /collections`, `PUT/DELETE /collections/{id}`, `PUT /documents/{id}` (`collection_id`) |
 | Ask `/chat` | `chatService.ask` (fetch, streamed) | `POST /chat/ask` with `Accept: text/event-stream` |
 | Audit log `/admin/audit` (admins) | `adminService` | `GET /admin/audit-log` |
+| User health `/admin/users` (admins) | `adminService` | `GET /admin/users/health`, `POST /admin/users/{id}/wipe`, `POST /admin/users/{id}/unquarantine` |
 
 Not used by the UI yet (backend ready): `GET /users/me`, `DELETE /users/me`, `DELETE /users/me/private-collection`,
 `GET /admin/users`, `PATCH /admin/users/{id}/role`, `GET /admin/roles`, `POST /retrieval/query`.
@@ -108,3 +109,21 @@ confirmation emails yet. The UI shows "Check your email" as the task requires.
 | `src/components/DocumentDrawer.tsx` | "Publish to everyone" for your indexed private documents, with confirmation. The backend replaces the private document with a new public one (new id). |
 | `src/services/documentService.ts` | `publishDocument()` → `POST /documents/{id}/publish`. |
 | `docker-compose.yml`, `frontend/Dockerfile` | `EMAIL_VERIFICATION_URL_DOCKER` for links in Docker emails; optional `VITE_RECAPTCHA_SITE_KEY` build arg. |
+
+### AL-274 — Wipe and quarantine actions (`/admin/users`)
+
+Admin buttons on the User health page for FR-073 (wipe one user's data) and FR-074 (lift a quarantine).
+Built against the endpoints described in AL-262 and AL-268; they work end to end once those are deployed.
+
+| File | What it does |
+| --- | --- |
+| `src/pages/user-health.tsx` | Actions column: **Un-quarantine** (quarantined users only) and **Wipe data** (every user except the signed-in admin). Each opens a confirmation dialog; after success a summary appears above the table and the list reloads. Server errors stay inside the dialog. |
+| `src/components/ConfirmActionDialog.tsx` | Reusable confirmation dialog on top of `Modal`. With `confirmText`, the confirm button stays disabled until that text is typed (case-insensitive). Busy state blocks closing. |
+| `src/services/adminService.ts` | `wipeUser(id)` → `POST /admin/users/{id}/wipe` with `{ confirm: true }`, returns a `WipeSummary`. `unquarantineUser(id)` → `POST /admin/users/{id}/unquarantine`. |
+| `src/types/index.ts` | `AdminUserAction`, `WipeSummary` (mirrors the backend `UserWipeResponse`: deleted documents, collections, conversations, public files and vectors, private storage/index flags, `already_clean`, `is_retry`). |
+
+**Tests:** `src/services/adminService.test.ts` and `src/pages/user-health.test.tsx` (`npm test`).
+
+**Backend contract (please keep in sync with AL-262 / AL-268):**
+- `POST /api/v1/admin/users/{id}/wipe` — admin only, body `{ "confirm": true }`, returns `UserWipeResponse`. The email check happens in the dialog only.
+- `POST /api/v1/admin/users/{id}/unquarantine` — admin only, no body.

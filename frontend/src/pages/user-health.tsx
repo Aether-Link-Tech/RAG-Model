@@ -9,20 +9,51 @@ import {
   ChevronRight,
   FileStack,
   HardDrive,
+  CircleCheck,
   Info,
   TriangleAlert,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  ShieldOff,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react';
-import { fetchUserHealth } from '../services/adminService';
+import ConfirmActionDialog from '../components/ConfirmActionDialog';
+import { useSession } from '../hooks/useSession';
+import { fetchUserHealth, unquarantineUser, wipeUser } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
 import { formatDate, formatMegabytes, relativeTime } from '../utils/format';
-import type { UserHealth, UserHealthReport } from '../types';
+import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 const PAGE_SIZE = 25;
+
+type WipeCount = 'documents_deleted' | 'collections_deleted' | 'conversations_deleted' | 'public_files_deleted' | 'public_vectors_deleted';
+
+// One readable line per non-zero count, e.g. "12 documents".
+const WIPE_LINES: { key: WipeCount; one: string; many: string }[] = [
+  { key: 'documents_deleted', one: 'document', many: 'documents' },
+  { key: 'collections_deleted', one: 'collection', many: 'collections' },
+  { key: 'conversations_deleted', one: 'conversation', many: 'conversations' },
+  { key: 'public_files_deleted', one: 'public file', many: 'public files' },
+  { key: 'public_vectors_deleted', one: 'public search entry', many: 'public search entries' },
+];
+
+function describeWipe(summary: WipeSummary): string[] {
+  const lines = WIPE_LINES.flatMap(({ key, one, many }) => {
+    const count = summary[key];
+    return count > 0 ? [`${count.toLocaleString()} ${count === 1 ? one : many}`] : [];
+  });
+  if (summary.private_storage_deleted) lines.push('private file storage');
+  if (summary.private_collection_deleted) lines.push('private search index');
+  return lines;
+}
+
+type ActionResult =
+  | { action: 'wipe'; email: string; summary: WipeSummary }
+  | { action: 'unquarantine'; email: string };
 
 type SortKey = 'user' | 'status' | 'documents' | 'storage' | 'activity';
 type SortDir = 'asc' | 'desc';
@@ -86,6 +117,13 @@ export default function UserHealthPage() {
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'status', dir: 'asc' });
   const [page, setPage] = useState(0);
 
+  // AL-274: action waiting for confirmation.
+  const { user: me } = useSession();
+  const [pending, setPending] = useState<{ action: AdminUserAction; user: UserHealth } | null>(null);
+  const [acting, setActing] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [result, setResult] = useState<ActionResult | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -127,6 +165,39 @@ export default function UserHealthPage() {
     }),
     [users],
   );
+
+  function openAction(action: AdminUserAction, user: UserHealth) {
+    setActionError('');
+    setPending({ action, user });
+  }
+
+  function closeAction() {
+    if (!acting) setPending(null);
+  }
+
+  async function confirmAction() {
+    if (!pending) return;
+    setActing(true);
+    setActionError('');
+    try {
+      const { email } = pending.user;
+      if (pending.action === 'wipe') {
+        const summary = await wipeUser(pending.user.id);
+        setResult({ action: 'wipe', email, summary });
+      } else {
+        await unquarantineUser(pending.user.id);
+        setResult({ action: 'unquarantine', email });
+      }
+      setPending(null);
+      await load();
+    } catch (err) {
+      setActionError(
+        getErrorMessage(err, pending.action === 'wipe' ? 'Could not wipe this user.' : 'Could not lift the quarantine.'),
+      );
+    } finally {
+      setActing(false);
+    }
+  }
 
   function toggleSort(key: SortKey, numeric?: boolean) {
     setSort((current) =>
@@ -222,6 +293,34 @@ export default function UserHealthPage() {
           </div>
         )}
 
+        {result && (
+          <div className="health-notice health-notice--success" role="status" data-testid="action-result">
+            <CircleCheck size={16} />
+            <div>
+              {result.action === 'wipe' ? (
+                <>
+                  <strong>Wiped all data for {result.email}.</strong>
+                  {result.summary.is_retry && <span> An earlier wipe had stopped; it is now complete.</span>}
+                  {!result.summary.already_clean && describeWipe(result.summary).length > 0 ? (
+                    <ul className="wipe-summary">
+                      {describeWipe(result.summary).map((line) => (
+                        <li key={line}>Removed {line}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span> Nothing to remove: this user had no stored data.</span>
+                  )}
+                </>
+              ) : (
+                <strong>Quarantine lifted for {result.email}. They can sign in again.</strong>
+              )}
+            </div>
+            <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setResult(null)}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="health-notice health-notice--error" role="alert">
             <TriangleAlert size={16} />
@@ -268,6 +367,9 @@ export default function UserHealthPage() {
                       </th>
                     );
                   })}
+                  <th scope="col" className="is-actions">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -327,6 +429,29 @@ export default function UserHealthPage() {
                         <span className="muted">{metrics ? 'Never' : '—'}</span>
                       )}
                     </td>
+                    <td className="is-actions">
+                      <div className="health-actions">
+                        {user.quarantined && (
+                          <button
+                            type="button"
+                            className="button button--ghost button--sm"
+                            onClick={() => openAction('unquarantine', user)}
+                          >
+                            <ShieldOff size={14} /> Un-quarantine
+                          </button>
+                        )}
+                        {user.id !== me?.id && (
+                          <button
+                            type="button"
+                            className="button button--danger button--sm"
+                            onClick={() => openAction('wipe', user)}
+                            aria-label={`Wipe data for ${user.email}`}
+                          >
+                            <Trash2 size={14} /> Wipe data
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -362,6 +487,39 @@ export default function UserHealthPage() {
           </footer>
         )}
       </section>
+
+      <ConfirmActionDialog
+        open={pending?.action === 'wipe'}
+        tone="danger"
+        icon={<Trash2 size={20} />}
+        title={`Wipe all data for ${pending?.user.email ?? ''}?`}
+        confirmLabel="Wipe permanently"
+        busyLabel="Wiping"
+        confirmText={pending?.user.email}
+        busy={acting}
+        error={actionError}
+        onConfirm={() => void confirmAction()}
+        onCancel={closeAction}
+      >
+        <p>
+          This deletes every document, file, search index entry and conversation this user owns. Other users are not
+          affected. This cannot be undone.
+        </p>
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pending?.action === 'unquarantine'}
+        icon={<ShieldOff size={20} />}
+        title={`Lift quarantine for ${pending?.user.email ?? ''}?`}
+        confirmLabel="Un-quarantine"
+        busyLabel="Updating"
+        busy={acting}
+        error={actionError}
+        onConfirm={() => void confirmAction()}
+        onCancel={closeAction}
+      >
+        <p>The user will be able to sign in and upload again. Only do this after you have reviewed the account.</p>
+      </ConfirmActionDialog>
     </div>
   );
 }

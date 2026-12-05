@@ -34,3 +34,22 @@ async def test_evaluate_reports_all_modes(monkeypatch):
     assert report["questions"] == 2 and report["skipped"] == 1
     assert set(report["modes"]) == {"semantic", "keyword", "hybrid"}
     assert report["modes"]["keyword"] == {"precision": 1.0, "recall": 1.0, "mrr": 1.0}
+
+
+async def test_evaluate_with_rerank_adds_mode_and_timing(monkeypatch):
+    async def embed_texts(texts):
+        return [fake_embed(t) for t in texts]
+
+    async def embed_query(text):
+        return fake_embed(text)
+
+    monkeypatch.setattr(retrieval_eval, "embed_texts", embed_texts)
+    monkeypatch.setattr(retrieval_eval, "embed_query", embed_query)
+    monkeypatch.setattr(retrieval_eval, "score_passages",
+                        lambda q, passages: [1.0 if "noon" in p else 0.0 for p in passages])
+    documents = {"a.txt": "Passwords must be 14 characters long.", "b.txt": "The cafeteria opens at noon."}
+    questions = [("When does the cafeteria open?", "b.txt", ["noon"])]
+    report = await retrieval_eval.evaluate(k=1, documents=documents, questions=questions, rerank=True)
+
+    assert report["modes"]["hybrid+rerank"] == {"precision": 1.0, "recall": 1.0, "mrr": 1.0}
+    assert report["rerank_ms_median"] >= 0

@@ -106,6 +106,14 @@ class Settings(BaseConfig):
     RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
     RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
 
+    # Re-ranking (FR-026): cross-encoder applied when a request asks for rerank=true. It scores
+    # the best RERANK_CANDIDATES search results and keeps top_k of them.
+    RERANKER_ENABLED: bool = os.getenv("RERANKER_ENABLED", "True").lower() in ("true", "1")
+    RERANKER_MODEL: str = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+    RERANKER_ALLOW_DOWNLOAD: bool = os.getenv("RERANKER_ALLOW_DOWNLOAD", "True").lower() in ("true", "1")
+    RERANKER_MAX_LENGTH: int = int(os.getenv("RERANKER_MAX_LENGTH", "512"))
+    RERANK_CANDIDATES: int = int(os.getenv("RERANK_CANDIDATES", "20"))
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))

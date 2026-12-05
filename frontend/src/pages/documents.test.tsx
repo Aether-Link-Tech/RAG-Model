@@ -14,6 +14,8 @@ vi.mock('../services/documentService', () => ({
   downloadDocument: vi.fn(),
   renameDocument: vi.fn(),
   replaceDocument: vi.fn(),
+  retryDocument: vi.fn(),
+  publishDocument: vi.fn(),
 }));
 vi.mock('../services/authService', () => ({
   login: vi.fn(),
@@ -93,13 +95,69 @@ describe('documents page', () => {
     expect(within(drawer).getByText(/no extractable text/i)).toBeInTheDocument();
   });
 
+  it('retries an owned failed document and refreshes its status', async () => {
+    const retried = doc({ id: 'c', filename: 'Notes.txt', status: 'processing', error_message: null });
+    vi.mocked(docs.listDocuments)
+      .mockResolvedValueOnce([...DOCS])
+      .mockResolvedValueOnce([DOCS[0], DOCS[1], retried]);
+    vi.mocked(docs.retryDocument).mockResolvedValue(retried);
+    renderAt('/documents');
+    await screen.findAllByTestId('doc-row');
+
+    await userEvent.click(screen.getByRole('button', { name: /retry processing notes\.txt/i }));
+
+    await waitFor(() => expect(docs.retryDocument).toHaveBeenCalledWith('c'));
+    await waitFor(() => {
+      const rows = screen.getAllByTestId('doc-row');
+      expect(within(rows.find((row) => row.textContent?.includes('Notes.txt'))!).getByText('Processing')).toBeInTheDocument();
+    });
+    expect(docs.listDocuments).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: /retry processing notes\.txt/i })).not.toBeInTheDocument();
+  });
+
+  it('does not offer retry for a failed public document owned by someone else', async () => {
+    vi.mocked(docs.listDocuments).mockResolvedValue([
+      doc({ id: 'public-failed', status: 'failed', visibility: 'public', is_owner: false, user_id: null }),
+    ]);
+    renderAt('/documents');
+    await screen.findByTestId('doc-row');
+
+    expect(screen.queryByRole('button', { name: /retry processing/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps failed document retry available when queueing fails', async () => {
+    vi.mocked(docs.retryDocument).mockRejectedValue(
+      Object.assign(new Error('x'), {
+        isAxiosError: true,
+        response: { status: 503, data: { detail: 'Document retry could not be queued. Please try again.' } },
+      }),
+    );
+    renderAt('/documents');
+    await screen.findAllByTestId('doc-row');
+
+    await userEvent.click(screen.getByRole('button', { name: /retry processing notes\.txt/i }));
+
+    expect(await screen.findByText(/could not retry document/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retry processing notes\.txt/i })).toBeInTheDocument();
+  });
+
   it('hides owner actions on documents shared by others', async () => {
     renderAt('/documents');
     await userEvent.click((await screen.findAllByTestId('doc-row'))[1]);
     const drawer = await screen.findByRole('dialog', { name: /handbook/i });
     expect(within(drawer).queryByRole('button', { name: /delete document/i })).not.toBeInTheDocument();
     expect(within(drawer).queryByRole('button', { name: /rename/i })).not.toBeInTheDocument();
+    // Ask-only access: only the owner can download the file.
+    expect(within(drawer).queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
+    expect(within(drawer).getByText(/ask questions about it/i)).toBeInTheDocument();
+  });
+
+  it('lets the owner download their own document', async () => {
+    renderAt('/documents');
+    await userEvent.click((await screen.findAllByTestId('doc-row'))[0]);
+    const drawer = await screen.findByRole('dialog', { name: /annual report/i });
     expect(within(drawer).getByRole('button', { name: /download/i })).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: /landing page/i })).not.toBeInTheDocument();
   });
 
   it('deletes only after confirmation (FR-011)', async () => {
@@ -138,5 +196,25 @@ describe('documents page', () => {
     await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
     await waitFor(() => expect(screen.getAllByTestId('doc-row')).toHaveLength(4));
     expect(vi.mocked(docs.uploadDocument).mock.calls[0][1]).toBe('public');
+  });
+  it('publishes a private document only after confirmation (FR-082)', async () => {
+    vi.mocked(docs.publishDocument).mockResolvedValue(doc({ id: 'a2', filename: 'Annual report.pdf', visibility: 'public' }));
+    renderAt('/documents');
+    await userEvent.click((await screen.findAllByTestId('doc-row'))[0]);
+    await userEvent.click(await screen.findByRole('button', { name: /publish to everyone/i }));
+    const confirm = await screen.findByRole('dialog', { name: /publish annual report\.pdf\?/i });
+    expect(docs.publishDocument).not.toHaveBeenCalled();
+    await userEvent.click(within(confirm).getByRole('button', { name: /^publish$/i }));
+    await waitFor(() => expect(docs.publishDocument).toHaveBeenCalledWith('a'));
+    // the private row is replaced by the new public one
+    await waitFor(() => expect(screen.getAllByTestId('doc-row')).toHaveLength(3));
+    expect(screen.getByTestId('stat-Public')).toHaveTextContent('2');
+  });
+
+  it('does not offer publishing for documents that are not indexed', async () => {
+    renderAt('/documents');
+    await userEvent.click((await screen.findAllByTestId('doc-row'))[2]);
+    const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
+    expect(within(drawer).getByRole('button', { name: /publish to everyone/i })).toBeDisabled();
   });
 });

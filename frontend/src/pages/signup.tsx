@@ -111,22 +111,21 @@ export default function SignupPage() {
 
   return (
     <>
-      <div className="auth-card__top">
-        <span className="auth-card__icon">
-          <UserPlus size={24} />
+      <div className="auth-form-panel__head">
+        <span className="auth-form-panel__icon" aria-hidden="true">
+          <UserPlus size={20} />
         </span>
-        <span className="status-dot">Secure connection</span>
       </div>
 
-      <h2>Create your workspace</h2>
-      <p className="auth-card__subtitle">Start building your private knowledge base.</p>
+      <h2>Create account</h2>
+      <p className="auth-card__subtitle">Create a workspace to upload and search your documents.</p>
 
       <form onSubmit={handleSubmit} noValidate>
         <InputField
           label="Full name"
           icon={User}
           autoComplete="name"
-          placeholder="Alex Morgan"
+          placeholder="Your full name"
           maxLength={NAME_MAX}
           value={form.fullName}
           onChange={(e) => update('fullName', e.target.value)}
@@ -147,7 +146,7 @@ export default function SignupPage() {
             icon={Lock}
             type="password"
             autoComplete="new-password"
-            placeholder="8+ characters"
+            placeholder="Min 8 chars"
             maxLength={PASSWORD_MAX}
             value={form.password}
             onChange={(e) => update('password', e.target.value)}

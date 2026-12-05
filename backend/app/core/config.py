@@ -50,6 +50,15 @@ class Settings(BaseConfig):
 
     # Redis
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    CELERY_BROKER_URL: str = os.getenv(
+        "CELERY_BROKER_URL", os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    )
+    CELERY_RESULT_BACKEND: str = os.getenv(
+        "CELERY_RESULT_BACKEND", os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    )
+    CELERY_TASK_ALWAYS_EAGER: bool = os.getenv(
+        "CELERY_TASK_ALWAYS_EAGER", "False"
+    ).lower() in ("true", "1")
 
     # ChromaDB
     CHROMA_HOST: str = os.getenv("CHROMA_HOST", "localhost")
@@ -63,8 +72,88 @@ class Settings(BaseConfig):
 
     # Ollama
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen3:4b")
+    # qwen2.5:3b answers in ~15 s on CPU; qwen3:4b spends minutes reasoning (see .env.example).
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen2.5:3b")
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "nomic-embed-text")
+    EMBEDDING_MODEL_VERSION: str = os.getenv(
+        "EMBEDDING_MODEL_VERSION", "nomic-embed-text:v1.5"
+    )
+    EMBEDDING_BATCH_SIZE: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
+    EMBEDDING_MAX_RETRIES: int = int(os.getenv("EMBEDDING_MAX_RETRIES", "3"))
+    EMBEDDING_RETRY_BASE_DELAY: float = float(
+        os.getenv("EMBEDDING_RETRY_BASE_DELAY", "0.5")
+    )
+
+    # Keyword search (FR-023): BM25 parameters and the per-user index cache. The TTL is a
+    # safety net for chunks written by another process; same-process writes rebuild at once.
+    BM25_K1: float = float(os.getenv("BM25_K1", "1.2"))
+    BM25_B: float = float(os.getenv("BM25_B", "0.75"))
+    KEYWORD_INDEX_TTL_SECONDS: float = float(os.getenv("KEYWORD_INDEX_TTL_SECONDS", "300"))
+    KEYWORD_INDEX_CACHE_SIZE: int = int(os.getenv("KEYWORD_INDEX_CACHE_SIZE", "64"))
+
+    # Semantic search (FR-022 / AL-216): results returned when the caller gives no top_k,
+    # and the most a caller may ask for in one request.
+    RETRIEVAL_DEFAULT_TOP_K: int = int(os.getenv("RETRIEVAL_DEFAULT_TOP_K", "5"))
+    RETRIEVAL_MAX_TOP_K: int = int(os.getenv("RETRIEVAL_MAX_TOP_K", "50"))
+
+    # Hybrid search (FR-024): Reciprocal Rank Fusion constant, and how many candidates each
+    # side contributes (top_k times the multiplier, at least 20).
+    RRF_K: int = int(os.getenv("RRF_K", "60"))
+    HYBRID_CANDIDATE_MULTIPLIER: int = int(os.getenv("HYBRID_CANDIDATE_MULTIPLIER", "4"))
+
+    # Relevance threshold (FR-027): chunks below these are not returned by search. Values
+    # from backend/evaluation/threshold_eval.py, see docs/RELEVANCE_THRESHOLD.md. 0 turns it off.
+    RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
+    RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
+
+    # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
+    LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
+    # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
+    # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
+    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "4"))
+    # Keep only passages within this distance of the best match (drops distractors).
+    QA_RELATIVE_MARGIN: float = float(os.getenv("QA_RELATIVE_MARGIN", "0.12"))
+    QA_MAX_CONTEXT_TOKENS: int = int(os.getenv("QA_MAX_CONTEXT_TOKENS", "6000"))
+    # Cosine distance at or above this is "not relevant enough" to answer from (FR-032 refines it).
+    # Calibrated: relevant chunks 0.12-0.45 (p90 0.42); best match of unanswerable questions 0.40-0.56.
+    QA_MAX_DISTANCE: float = float(os.getenv("QA_MAX_DISTANCE", "0.55"))
+    # FR-046: answers backed by fewer sources, or only weak matches, are flagged as uncertain.
+    QA_UNCERTAIN_MIN_SOURCES: int = int(os.getenv("QA_UNCERTAIN_MIN_SOURCES", "2"))
+    # Hallucination defence (EP-09)
+    # FR-048: answer only with >= QA_MIN_EVIDENCE_CHUNKS relevant passages, or one strong passage.
+    QA_MIN_EVIDENCE_CHUNKS: int = int(os.getenv("QA_MIN_EVIDENCE_CHUNKS", "2"))
+    QA_STRONG_EVIDENCE_DISTANCE: float = float(os.getenv("QA_STRONG_EVIDENCE_DISTANCE", "0.5"))
+    # FR-049: a statement is supported when its best match in the cited passage reaches this score.
+    # Multi-document reasoning (EP-06)
+    QA_MULTIDOC_FETCH: int = int(os.getenv("QA_MULTIDOC_FETCH", "30"))
+    QA_MULTIDOC_PER_DOC: int = int(os.getenv("QA_MULTIDOC_PER_DOC", "3"))
+    QA_MULTIDOC_MAX_DOCS: int = int(os.getenv("QA_MULTIDOC_MAX_DOCS", "4"))
+    # Calibrated with nomic-embed-text: reworded same fact 0.86, conflicting number 0.96,
+    # opposite rule 0.72, same topic but different point 0.62, different topic 0.44.
+    QA_SAME_TOPIC_SIMILARITY: float = float(os.getenv("QA_SAME_TOPIC_SIMILARITY", "0.68"))
+    QA_AGREE_SIMILARITY: float = float(os.getenv("QA_AGREE_SIMILARITY", "0.83"))
+    # When the model declines although a source sentence closely matches the question, answer with that
+    # sentence, quoted and cited. Calibrated: answerable questions >= 0.636, unanswerable <= 0.612.
+    QA_QUOTE_FALLBACK_MIN: float = float(os.getenv("QA_QUOTE_FALLBACK_MIN", "0.65"))
+    QA_VERIFY_CLAIMS: bool = os.getenv("QA_VERIFY_CLAIMS", "True").lower() in ("true", "1")
+    # Calibrated with nomic-embed-text: faithful paraphrases 0.88-0.90; plausible-but-unsupported
+    # 0.71, wrong source 0.57, unrelated 0.54.
+    QA_CLAIM_MIN_SUPPORT: float = float(os.getenv("QA_CLAIM_MIN_SUPPORT", "0.78"))
+    # Calibrated on nomic-embed-text: correct single-passage answers scored 0.64-0.72 similarity.
+    QA_UNCERTAIN_MAX_DISTANCE: float = float(os.getenv("QA_UNCERTAIN_MAX_DISTANCE", "0.5"))
+
+    # Public landing page Q&A: guests ask questions over admin-approved showcase documents only.
+    PUBLIC_ASK_ENABLED: bool = os.getenv("PUBLIC_ASK_ENABLED", "True").lower() in ("true", "1")
+    # Guests get a few free questions per day (per IP); signing in removes the limit.
+    PUBLIC_ASK_PER_MINUTE: int = int(os.getenv("PUBLIC_ASK_PER_MINUTE", "3"))
+    PUBLIC_ASK_PER_DAY: int = int(os.getenv("PUBLIC_ASK_PER_DAY", "5"))
+    # Safety ceiling per IP: a whole classroom on one Wi-Fi shares one public IP.
+    PUBLIC_ASK_PER_IP_MINUTE: int = int(os.getenv("PUBLIC_ASK_PER_IP_MINUTE", "30"))
+    PUBLIC_ASK_PER_IP_DAY: int = int(os.getenv("PUBLIC_ASK_PER_IP_DAY", "150"))
+    PUBLIC_QUESTION_MAX_CHARS: int = int(os.getenv("PUBLIC_QUESTION_MAX_CHARS", "500"))
+    # Guests see an excerpt around the highlighted sentence, never a whole chunk (no document rebuild).
+    PUBLIC_SOURCE_MAX_CHARS: int = int(os.getenv("PUBLIC_SOURCE_MAX_CHARS", "400"))
 
     # Security
     SECRET_KEY: str = os.getenv("SECRET_KEY", DEFAULT_DEV_SECRET_KEY)
@@ -120,8 +209,12 @@ class Settings(BaseConfig):
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
+    # Character-based chunker used by the current upload pipeline (services/chunking.py)
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1000"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))
+    # Token-based, section-aware chunker (FR-016, services/text_chunking.py)
+    CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "800"))
+    CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "100"))
 
     # Parser Sandbox (FR-067 / AL-163 / AL-164)
     PARSER_SANDBOX_ENABLED: bool = os.getenv("PARSER_SANDBOX_ENABLED", "True").lower() in ("true", "1")
@@ -130,9 +223,9 @@ class Settings(BaseConfig):
     PARSER_CPU_LIMIT: str = os.getenv("PARSER_CPU_LIMIT", "1.0")
     PARSER_TIMEOUT_SECONDS: int = int(os.getenv("PARSER_TIMEOUT_SECONDS", "60"))
     PARSER_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_MAX_OUTPUT_BYTES", str(10 * 1024 * 1024)))
-    # "mount": bind-mount the file read-only (backend on the host).
-    # "stdin": stream the file through stdin (backend inside a container).
-    PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "mount")
+    # "stdin" (default): stream the file through stdin (-i) with no host bind-mount.
+    # "mount": bind-mount the file read-only (requires container UID 10001 read access).
+    PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
     PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
 

@@ -11,32 +11,44 @@ import os
 import uuid
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from backend.app.api.deps import CurrentUser, DbSession
 from backend.app.api.v1.collections import get_owned_collection
 from backend.app.core.config import settings
 from backend.app.core.roles import UserRole
+from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
 from backend.app.models.document import Document
 from backend.app.schemas.document import DocumentResponse, PublishResponse, Visibility
 from backend.app.services import audit_log
-from backend.app.services.near_duplicate import NearDuplicateError
+from backend.app.services.document_ingest import (
+    document_error_message,
+    index_document,
+    reindex_document_in_background,
+)
 from backend.app.services.document_images import remove_image_files
 from backend.app.services.clamav import (
     ClamAVUnavailableError,
     InfectedFileError,
     scan_and_quarantine,
 )
-from backend.app.services.document_ingest import (
-    build_storage_path,
-    index_document,
-    reindex_document_in_background,
-)
+from backend.app.tasks.document_tasks import process_document
 from backend.app.services.document_publish import PublishError, publish_private_document
+from backend.app.services.storage_paths import (
+    UnsafeStoragePathError,
+    build_document_staging_path,
+    build_document_storage_path,
+    create_exclusive_document_staging_file,
+    open_document_file_no_follow,
+    resolve_document_file_path,
+)
 from backend.app.services.hash_service import (
     FileSizeLimitExceededError,
     compute_sha256_and_size_stream,
@@ -242,12 +254,31 @@ async def _validate_file_magic_bytes(file: UploadFile, suffix: str) -> None:
         )
 
 
-def _best_effort_remove(path: str | None) -> None:
+def _best_effort_remove(path: str | Path | None) -> None:
     if path and os.path.exists(path):
         try:
             os.remove(path)
         except OSError:
             pass
+
+
+def _best_effort_remove_user_file(
+    user_id: uuid.UUID,
+    path: str | Path | None,
+    *,
+    visibility: Visibility = "private",
+) -> None:
+    """Remove ``path`` only if it resolves safely inside the document's allowed storage directory."""
+    if not path:
+        return
+    try:
+        resolved = resolve_document_file_path(
+            user_id, path, visibility=visibility, must_exist=False
+        )
+    except UnsafeStoragePathError:
+        logger.warning("Refused to remove unsafe storage path for user %s", user_id)
+        return
+    _best_effort_remove(resolved)
 
 
 async def _safe_rollback(db: DbSession) -> None:
@@ -328,165 +359,177 @@ async def upload_document(
             detail="Uploaded file is empty (0 bytes).",
         )
 
-    # Scoped duplicate pre-check
-    if visibility == "private":
-        duplicate_stmt = select(Document.id).where(
-            Document.visibility == "private",
-            Document.user_id == current_user.id,
-            Document.file_hash == file_hash,
-        )
-    else:
-        duplicate_stmt = select(Document.id).where(
-            Document.visibility == "public",
-            Document.file_hash == file_hash,
-        )
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
 
-    existing = await db.execute(duplicate_stmt)
-    if existing.scalar_one_or_none() is not None:
-        await log_security_event(user_id_str, filename_str, f"Duplicate {visibility} document conflict", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=_duplicate_conflict_detail(visibility),
-        )
-
-    document_id = uuid.uuid4()
-    safe_filename = Path(file.filename or f"{document_id}{suffix}").name
-    file_path = build_storage_path(current_user.id, document_id, safe_filename)
-    tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
-    committed = False
-
-    try:
-        await file.seek(0)
-        written_bytes = 0
-        with open(tmp_path, "wb") as buffer:
-            while chunk := await file.read(STREAM_CHUNK_SIZE):
-                written_bytes += len(chunk)
-                if written_bytes > settings.MAX_UPLOAD_BYTES:
-                    raise FileSizeLimitExceededError(settings.MAX_UPLOAD_BYTES)
-                buffer.write(chunk)
-            buffer.flush()
-
-        try:
-            await asyncio.to_thread(
-                scan_and_quarantine,
-                tmp_path,
-                current_user.id,
-                document_id,
+        # Scoped duplicate pre-check
+        if visibility == "private":
+            duplicate_stmt = select(Document.id).where(
+                Document.visibility == "private",
+                Document.user_id == current_user.id,
+                Document.file_hash == file_hash,
             )
-        except InfectedFileError as exc:
-            client_ip = request.client.host if request.client else "unknown"
-            await log_security_event(
-                user_id_str,
-                filename_str,
-                f"Malware detected: {exc.signature}",
-                client_ip,
+        else:
+            duplicate_stmt = select(Document.id).where(
+                Document.visibility == "public",
+                Document.file_hash == file_hash,
             )
-            logger.warning(
-                "Quarantined infected upload: user_id=%s ip=%s filename=%r signature=%s",
-                current_user.id,
-                client_ip,
-                safe_filename,
-                exc.signature,
-            )
-            raise
 
-        os.replace(tmp_path, file_path)
-
-        document = Document(
-            id=document_id,
-            user_id=current_user.id,
-            filename=safe_filename,
-            file_path=file_path,
-            mime_type=mime_type,
-            file_size=written_bytes,
-            file_hash=file_hash,
-            status="pending",
-            visibility=visibility,
-            collection_id=target_collection_id,
-        )
-        db.add(document)
-        await db.commit()
-        committed = True
-    except FileSizeLimitExceededError as exc:
-        _best_effort_remove(tmp_path)
-        if not committed:
-            _best_effort_remove(file_path)
-        await _safe_rollback(db)
-        await log_security_event(user_id_str, filename_str, "File size limit exceeded during disk write", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_max_size_message(),
-        ) from exc
-    except IntegrityError as exc:
-        _best_effort_remove(tmp_path)
-        if not committed:
-            _best_effort_remove(file_path)
-        await _safe_rollback(db)
-        if _is_duplicate_conflict(exc):
-            await log_security_event(user_id_str, filename_str, "Database unique constraint duplicate conflict", client_ip)
+        existing = await db.execute(duplicate_stmt)
+        if existing.scalar_one_or_none() is not None:
+            await log_security_event(user_id_str, filename_str, f"Duplicate {visibility} document conflict", client_ip)
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=_duplicate_conflict_detail(visibility),
+            )
+
+        document_id = uuid.uuid4()
+        safe_filename = Path(file.filename or f"{document_id}{suffix}").name
+        try:
+            file_path = build_document_storage_path(
+                current_user.id, document_id, safe_filename, visibility=visibility
+            )
+            tmp_path, buffer = create_exclusive_document_staging_file(
+                current_user.id,
+                document_id,
+                safe_filename,
+                visibility=visibility,
+                purpose="upload",
+            )
+        except UnsafeStoragePathError as exc:
+            await log_security_event(user_id_str, filename_str, f"Upload rejected: {exc}", client_ip)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid filename.",
             ) from exc
-        await log_security_event(user_id_str, filename_str, "Database integrity constraint violation", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Database integrity constraint violated during document registration.",
-        ) from exc
-    except OSError as exc:
-        _best_effort_remove(tmp_path)
-        if not committed:
-            _best_effort_remove(file_path)
-        await _safe_rollback(db)
-        await log_security_event(user_id_str, filename_str, "Filesystem storage error", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to persist uploaded document to storage.",
-        ) from exc
-    except InfectedFileError as exc:
-        _best_effort_remove(tmp_path)
-        await _safe_rollback(db)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Malware was detected. The file was quarantined and the upload was blocked.",
-        ) from exc
-    except ClamAVUnavailableError as exc:
-        _best_effort_remove(tmp_path)
-        await _safe_rollback(db)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Malware scanning is temporarily unavailable. Please retry the upload.",
-        ) from exc
-    except BaseException:
-        if not committed:
+        committed = False
+
+        try:
+            written_bytes = 0
+            with buffer:
+                await file.seek(0)
+                while chunk := await file.read(STREAM_CHUNK_SIZE):
+                    written_bytes += len(chunk)
+                    if written_bytes > settings.MAX_UPLOAD_BYTES:
+                        raise FileSizeLimitExceededError(settings.MAX_UPLOAD_BYTES)
+                    buffer.write(chunk)
+                buffer.flush()
+
+            try:
+                await asyncio.to_thread(
+                    scan_and_quarantine,
+                    str(tmp_path),
+                    current_user.id,
+                    document_id,
+                    visibility=visibility,
+                )
+            except InfectedFileError as exc:
+                client_ip = request.client.host if request.client else "unknown"
+                await log_security_event(
+                    user_id_str,
+                    filename_str,
+                    f"Malware detected: {exc.signature}",
+                    client_ip,
+                )
+                logger.warning(
+                    "Quarantined infected upload: user_id=%s ip=%s filename=%r signature=%s",
+                    current_user.id,
+                    client_ip,
+                    safe_filename,
+                    exc.signature,
+                )
+                raise
+
+            os.replace(tmp_path, file_path)
+
+            document = Document(
+                id=document_id,
+                user_id=current_user.id,
+                filename=safe_filename,
+                file_path=file_path,
+                mime_type=mime_type,
+                file_size=written_bytes,
+                file_hash=file_hash,
+                status="pending",
+                visibility=visibility,
+                collection_id=target_collection_id,
+            )
+            db.add(document)
+            await db.commit()
+            committed = True
+        except FileSizeLimitExceededError as exc:
             _best_effort_remove(tmp_path)
-            _best_effort_remove(file_path)
+            if not committed:
+                _best_effort_remove(file_path)
             await _safe_rollback(db)
-        raise
+            await log_security_event(user_id_str, filename_str, "File size limit exceeded during disk write", client_ip)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_max_size_message(),
+            ) from exc
+        except IntegrityError as exc:
+            _best_effort_remove(tmp_path)
+            if not committed:
+                _best_effort_remove(file_path)
+            await _safe_rollback(db)
+            if _is_duplicate_conflict(exc):
+                await log_security_event(user_id_str, filename_str, "Database unique constraint duplicate conflict", client_ip)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=_duplicate_conflict_detail(visibility),
+                ) from exc
+            await log_security_event(user_id_str, filename_str, "Database integrity constraint violation", client_ip)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Database integrity constraint violated during document registration.",
+            ) from exc
+        except OSError as exc:
+            _best_effort_remove(tmp_path)
+            if not committed:
+                _best_effort_remove(file_path)
+            await _safe_rollback(db)
+            await log_security_event(user_id_str, filename_str, "Filesystem storage error", client_ip)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to persist uploaded document to storage.",
+            ) from exc
+        except InfectedFileError as exc:
+            _best_effort_remove(tmp_path)
+            await _safe_rollback(db)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Malware was detected. The file was quarantined and the upload was blocked.",
+            ) from exc
+        except ClamAVUnavailableError as exc:
+            _best_effort_remove(tmp_path)
+            await _safe_rollback(db)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Malware scanning is temporarily unavailable. Please retry the upload.",
+            ) from exc
+        except BaseException:
+            if not committed:
+                _best_effort_remove(tmp_path)
+                _best_effort_remove(file_path)
+                await _safe_rollback(db)
+            raise
 
-    await db.refresh(document)
-    try:
-        indexed = await index_document(db, document)
-    except NearDuplicateError as exc:
-        # FR-081: the upload is rejected and removed cleanly (row, file; no vectors were written).
-        await _discard_rejected_upload(db, document)
-        await log_security_event(
-            user_id_str, filename_str, "Near-duplicate of an existing document", client_ip,
-        )
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return _to_response(indexed, current_user.id)
-
-
-async def _discard_rejected_upload(db: DbSession, document: Document) -> None:
-    file_path, owner_id, document_id = document.file_path, document.user_id, document.id
-    remove_image_files(owner_id, document_id)
-    try:
-        await db.delete(document)
-        await db.commit()
-    except Exception:
-        await _safe_rollback(db)
-        logger.exception("Could not remove rejected near-duplicate document %s", document.id)
-    _best_effort_remove(file_path)
+        try:
+            process_document.delay(str(document.id), str(current_user.id), current_user.role)
+        except Exception as exc:
+            logger.exception("Could not queue indexing job for document %s", document.id)
+            await _safe_rollback(db)
+            document = await db.get(Document, document_id)
+            if document is not None:
+                document.status = "failed"
+                document.error_message = "Could not queue the indexing job"
+                await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Document was uploaded, but its indexing job could not be queued. Please retry.",
+            ) from exc
+        await db.refresh(document)
+        return _to_response(document, current_user.id)
 
 
 def _to_response(document: Document, caller_id: uuid.UUID) -> DocumentResponse:
@@ -566,27 +609,102 @@ async def get_document(
     )
 
 
+@router.post(
+    "/{document_id}/retry",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def retry_document(
+    document_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> DocumentResponse:
+    """Queue processing again for one of the caller's own failed documents."""
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        document = await _accessible_document(db, current_user.id, document_id)
+        if document.user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        if document.status != "failed":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only failed documents can be retried.",
+            )
+
+        document.status = "processing"
+        document.error_message = None
+        await db.commit()
+        try:
+            process_document.delay(str(document.id), str(current_user.id), current_user.role)
+        except Exception as exc:
+            logger.exception("Could not queue retry for document %s", document.id)
+            await _safe_rollback(db)
+            document = await db.get(Document, document_id)
+            if document is not None:
+                document.status = "failed"
+                document.error_message = "Could not queue the indexing job"
+                await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Document retry could not be queued. Please try again.",
+            ) from exc
+
+        await db.refresh(document)
+        return _to_response(document, current_user.id)
+
+
+def _content_disposition(filename: str) -> str:
+    """Build an attachment Content-Disposition header matching Starlette FileResponse."""
+    clean = filename.replace("\r", "").replace("\n", "")
+    try:
+        clean.encode("latin-1")
+    except UnicodeEncodeError:
+        return f"attachment; filename*=utf-8''{quote(clean)}"
+    escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
+    return f'attachment; filename="{escaped}"'
+
+
+async def _stream_user_file(file_obj):
+    """Stream an already-opened file descriptor and close it on completion or disconnect."""
+    try:
+        while chunk := await asyncio.to_thread(file_obj.read, STREAM_CHUNK_SIZE):
+            yield chunk
+    finally:
+        file_obj.close()
+
+
 @router.get("/{document_id}/download")
 async def download_document(
     request: Request,
     document_id: uuid.UUID,
     db: DbSession,
     current_user: CurrentUser,
-) -> FileResponse:
-    """Download an accessible document file (AL-182).
+) -> StreamingResponse:
+    """Download a document file (AL-182), owner only.
 
-    Own documents and public documents only; another user's private document
-    is 404 (same rule as GET /documents/{id}). The stored path is never exposed.
+    Ask-only access: other users may ask questions about public documents and see the cited
+    passages, but only the uploader can download the file. Any other caller gets 404 (same as a
+    missing document, so nothing is revealed) and the attempt is audit-logged. The stored path
+    is never exposed.
     """
     document = await _accessible_document(db, current_user.id, document_id)
+    if document.user_id != current_user.id:
+        await log_security_event(
+            str(current_user.id), document.filename, "Download blocked: only the owner can download",
+            request.client.host if request.client else "unknown", audit_log.DOWNLOAD_BLOCKED,
+        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    upload_root = Path(settings.UPLOAD_DIR).resolve()
-    stored_path = Path(document.file_path or "").resolve()
-    if not stored_path.is_relative_to(upload_root) or not stored_path.is_file():
-        # Missing file, or a stored path outside the upload area: never serve it.
+    doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
+    try:
+        file_obj = open_document_file_no_follow(
+            document.user_id, document.file_path, visibility=doc_visibility
+        )
+    except (UnsafeStoragePathError, FileNotFoundError) as exc:
+        # Missing file, symlink, or stored path outside the owner's namespace: never serve it.
         reason = (
-            "Download blocked: stored path outside the upload area"
-            if not stored_path.is_relative_to(upload_root)
+            "Download blocked: stored path outside the owner's namespace"
+            if isinstance(exc, UnsafeStoragePathError)
             else "Download blocked: file missing from storage"
         )
         await log_security_event(
@@ -596,14 +714,25 @@ async def download_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="File not found on storage server.",
-        )
+        ) from exc
+
+    try:
+        file_size = os.fstat(file_obj.fileno()).st_size
+        headers = {
+            "Content-Disposition": _content_disposition(document.filename),
+            "Content-Length": str(file_size),
+        }
+    except BaseException:
+        file_obj.close()
+        raise
 
     logger.info("Document %s downloaded by user %s", document.id, current_user.id)
 
-    return FileResponse(
-        path=stored_path,
-        filename=document.filename,
+    return StreamingResponse(
+        _stream_user_file(file_obj),
         media_type=document.mime_type,
+        headers=headers,
+        background=BackgroundTask(file_obj.close),
     )
 
 
@@ -631,6 +760,7 @@ async def publish_document_endpoint(
             caller_id=caller_id,
             document_id=document_id,
             client_ip=request.client.host if request.client else "unknown",
+            expected_wipe_epoch=getattr(current_user, "wipe_epoch", None),
         )
     except PublishError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -660,217 +790,266 @@ async def update_document(
     Only the owner may update. Another user's private document -> 404 (never
     revealed); another user's public document -> 403.
     """
-    document = await _accessible_document(db, current_user.id, document_id)
-    client_ip = request.client.host if request.client else "unknown"
-    if document.user_id != current_user.id:
-        if document.visibility == "private":
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-        await log_security_event(
-            str(current_user.id), document.filename, "Update denied: not the owner", client_ip,
-            audit_log.ACCESS_DENIED,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the owner can update this document.",
-        )
-    # Captured up front: after a rollback ORM attributes expire and must not be
-    # lazy-loaded inside the async error handlers.
-    actor_id = current_user.id
-    actor_role = current_user.role
-    doc_id = document.id
     if file is None and filename is None and collection_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Provide a new filename, a replacement file, or a collection_id.",
         )
-    move_collection, target_collection_id = await _resolve_collection_field(
-        db, actor_id, collection_id
-    )
 
-    if filename is not None:
-        filename = Path(filename).name.strip()
-        if not filename or len(filename) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Filename must contain 1 to 255 characters.",
+    async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
+        await require_active_user_for_mutation(db, current_user)
+        document = await _accessible_document(db, current_user.id, document_id)
+        client_ip = request.client.host if request.client else "unknown"
+        if document.user_id != current_user.id:
+            if document.visibility == "private":
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+            await log_security_event(
+                str(current_user.id), document.filename, "Update denied: not the owner", client_ip,
+                audit_log.ACCESS_DENIED,
             )
-        if file is None and Path(filename).suffix.lower() != Path(document.filename).suffix.lower():
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Renaming cannot change the file type. Upload a replacement file to change formats.",
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the owner can update this document.",
             )
+        # Captured up front: after a rollback ORM attributes expire and must not be
+        # lazy-loaded inside the async error handlers.
+        actor_id = current_user.id
+        actor_role = current_user.role
+        doc_id = document.id
+        move_collection, target_collection_id = await _resolve_collection_field(
+            db, actor_id, collection_id
+        )
 
-    if file is None:
-        if move_collection:
-            document.collection_id = target_collection_id
-        if filename is None:
+        if filename is not None:
+            filename = Path(filename).name.strip()
+            if not filename or len(filename) > 255:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Filename must contain 1 to 255 characters.",
+                )
+            if file is None and Path(filename).suffix.lower() != Path(document.filename).suffix.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Renaming cannot change the file type. Upload a replacement file to change formats.",
+                )
+
+        if file is None:
+            if move_collection:
+                document.collection_id = target_collection_id
+            if filename is None:
+                await db.commit()
+                await db.refresh(document)
+                return _to_response(document, current_user.id)
+            document.filename = filename
             await db.commit()
+            try:
+                rename_document_chunks(
+                    user_id=document.user_id,
+                    document_id=document.id,
+                    filename=document.filename,
+                    visibility="public" if document.visibility == "public" else "private",
+                )
+            except Exception:
+                # The database name is authoritative; a later re-index refreshes vector metadata.
+                background_tasks.add_task(
+                    reindex_document_in_background, document.id, current_user.id, current_user.role
+                )
             await db.refresh(document)
             return _to_response(document, current_user.id)
-        document.filename = filename
-        await db.commit()
+
+        replacement_name = filename or Path(file.filename or document.filename).name
+        replacement_name = Path(replacement_name).name
+        # A replacement goes through the same validation chain as a new upload.
         try:
-            rename_document_chunks(
+            _validate_extension_chain(replacement_name)
+            suffix, mime_type = _resolve_mime(replacement_name, file.content_type)
+            await _validate_file_magic_bytes(file, suffix)
+        except HTTPException as exc:
+            await log_security_event(
+                str(current_user.id), replacement_name, f"Replacement rejected: {exc.detail}", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise
+        try:
+            file_hash, file_size = await compute_sha256_and_size_stream(
+                file,
+                chunk_size=STREAM_CHUNK_SIZE,
+                max_bytes=settings.MAX_UPLOAD_BYTES,
+            )
+        except FileSizeLimitExceededError as exc:
+            await log_security_event(
+                str(actor_id), replacement_name, "Replacement exceeds the size limit", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_max_size_message(),
+            ) from exc
+        if file_size == 0:
+            await log_security_event(
+                str(actor_id), replacement_name, "Replacement is empty (0 bytes)", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
+
+        duplicate_query = select(Document.id).where(
+            Document.id != document.id,
+            Document.visibility == document.visibility,
+            Document.file_hash == file_hash,
+        )
+        if document.visibility == "private":
+            duplicate_query = duplicate_query.where(Document.user_id == current_user.id)
+        existing = await db.execute(duplicate_query)
+        if existing.scalar_one_or_none() is not None:
+            await log_security_event(
+                str(actor_id), replacement_name, f"Duplicate {document.visibility} document conflict",
+                client_ip, audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=_duplicate_conflict_detail(
+                    "public" if document.visibility == "public" else "private"
+                ),
+            )
+
+        visibility: Visibility = "public" if document.visibility == "public" else "private"
+        old_path = document.file_path
+        try:
+            resolved_old_path = resolve_document_file_path(
+                document.user_id, old_path, visibility=visibility, must_exist=False
+            )
+            replacement_path = Path(
+                build_document_storage_path(
+                    document.user_id,
+                    document.id,
+                    replacement_name,
+                    visibility=visibility,
+                    variant=uuid.uuid4().hex,
+                )
+            )
+            temporary_path, buffer = create_exclusive_document_staging_file(
+                document.user_id,
+                document.id,
+                replacement_name,
+                visibility=visibility,
+                purpose="replace",
+            )
+        except UnsafeStoragePathError as exc:
+            await log_security_event(
+                str(actor_id), replacement_name, f"Replacement rejected: {exc}", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Document storage path is unsafe; replacement rejected.",
+            ) from exc
+
+        try:
+            written_bytes = 0
+            with buffer:
+                await file.seek(0)
+                while chunk := await file.read(STREAM_CHUNK_SIZE):
+                    written_bytes += len(chunk)
+                    if written_bytes > settings.MAX_UPLOAD_BYTES:
+                        raise FileSizeLimitExceededError(settings.MAX_UPLOAD_BYTES)
+                    buffer.write(chunk)
+                buffer.flush()
+
+            await asyncio.to_thread(
+                scan_and_quarantine,
+                str(temporary_path),
+                actor_id,
+                doc_id,
+                visibility=visibility,
+            )
+            os.replace(temporary_path, replacement_path)
+
+            document.filename = replacement_name
+            document.file_path = str(replacement_path)
+            document.mime_type = mime_type
+            document.file_size = written_bytes
+            document.file_hash = file_hash
+            document.status = "processing"
+            document.error_message = None
+            if move_collection:
+                document.collection_id = target_collection_id
+            await db.commit()
+        except FileSizeLimitExceededError as exc:
+            _best_effort_remove(str(temporary_path))
+            _best_effort_remove(str(replacement_path))
+            await _safe_rollback(db)
+            raise HTTPException(400, detail=_max_size_message()) from exc
+        except IntegrityError as exc:
+            _best_effort_remove(str(temporary_path))
+            _best_effort_remove(str(replacement_path))
+            await _safe_rollback(db)
+            if _is_duplicate_conflict(exc):
+                raise HTTPException(
+                    status_code=409,
+                    detail=_duplicate_conflict_detail(
+                        visibility
+                    ),
+                ) from exc
+            raise
+        except InfectedFileError as exc:
+            _best_effort_remove(str(temporary_path))
+            await _safe_rollback(db)
+            await log_security_event(
+                str(actor_id), replacement_name, f"Malware detected in replacement: {exc.signature}", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Malware was detected. The file was quarantined and the update was blocked.",
+            ) from exc
+        except ClamAVUnavailableError as exc:
+            _best_effort_remove(str(temporary_path))
+            await _safe_rollback(db)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Malware scanning is temporarily unavailable. Please retry the update.",
+            ) from exc
+        except BaseException:
+            _best_effort_remove(str(temporary_path))
+            _best_effort_remove(str(replacement_path))
+            await _safe_rollback(db)
+            raise
+
+        try:
+            delete_document_chunks(
                 user_id=document.user_id,
                 document_id=document.id,
-                filename=document.filename,
-                visibility="public" if document.visibility == "public" else "private",
+                visibility=visibility,
             )
-        except Exception:
-            # The database name is authoritative; a later re-index refreshes vector metadata.
-            background_tasks.add_task(
-                reindex_document_in_background, document.id, current_user.id, current_user.role
-            )
-        await db.refresh(document)
-        return _to_response(document, current_user.id)
-
-    replacement_name = filename or Path(file.filename or document.filename).name
-    replacement_name = Path(replacement_name).name
-    # A replacement goes through the same validation chain as a new upload.
-    try:
-        _validate_extension_chain(replacement_name)
-        suffix, mime_type = _resolve_mime(replacement_name, file.content_type)
-        await _validate_file_magic_bytes(file, suffix)
-    except HTTPException as exc:
-        await log_security_event(
-            str(current_user.id), replacement_name, f"Replacement rejected: {exc.detail}", client_ip,
-            audit_log.REPLACE_REJECTED,
-        )
-        raise
-    try:
-        file_hash, file_size = await compute_sha256_and_size_stream(
-            file,
-            chunk_size=STREAM_CHUNK_SIZE,
-            max_bytes=settings.MAX_UPLOAD_BYTES,
-        )
-    except FileSizeLimitExceededError as exc:
-        await log_security_event(
-            str(actor_id), replacement_name, "Replacement exceeds the size limit", client_ip,
-            audit_log.REPLACE_REJECTED,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_max_size_message(),
-        ) from exc
-    if file_size == 0:
-        await log_security_event(
-            str(actor_id), replacement_name, "Replacement is empty (0 bytes)", client_ip,
-            audit_log.REPLACE_REJECTED,
-        )
-        raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
-
-    duplicate_query = select(Document.id).where(
-        Document.id != document.id,
-        Document.visibility == document.visibility,
-        Document.file_hash == file_hash,
-    )
-    if document.visibility == "private":
-        duplicate_query = duplicate_query.where(Document.user_id == current_user.id)
-    existing = await db.execute(duplicate_query)
-    if existing.scalar_one_or_none() is not None:
-        await log_security_event(
-            str(actor_id), replacement_name, f"Duplicate {document.visibility} document conflict",
-            client_ip, audit_log.REPLACE_REJECTED,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=_duplicate_conflict_detail(
-                "public" if document.visibility == "public" else "private"
-            ),
-        )
-
-    visibility: Visibility = "public" if document.visibility == "public" else "private"
-    replacement_path = Path(build_storage_path(current_user.id, document.id, replacement_name))
-    replacement_path = replacement_path.with_name(
-        f"{document.id}-{uuid.uuid4().hex}{suffix}"
-    )
-    temporary_path = replacement_path.with_suffix(replacement_path.suffix + ".tmp")
-    old_path = document.file_path
-
-    try:
-        await file.seek(0)
-        written_bytes = 0
-        with open(temporary_path, "wb") as buffer:
-            while chunk := await file.read(STREAM_CHUNK_SIZE):
-                written_bytes += len(chunk)
-                if written_bytes > settings.MAX_UPLOAD_BYTES:
-                    raise FileSizeLimitExceededError(settings.MAX_UPLOAD_BYTES)
-                buffer.write(chunk)
-
-        await asyncio.to_thread(scan_and_quarantine, str(temporary_path), actor_id, doc_id)
-        os.replace(temporary_path, replacement_path)
-
-        document.filename = replacement_name
-        document.file_path = str(replacement_path)
-        document.mime_type = mime_type
-        document.file_size = written_bytes
-        document.file_hash = file_hash
-        document.status = "processing"
-        document.error_message = None
-        if move_collection:
-            document.collection_id = target_collection_id
-        await db.commit()
-    except FileSizeLimitExceededError as exc:
-        _best_effort_remove(str(temporary_path))
-        _best_effort_remove(str(replacement_path))
-        await _safe_rollback(db)
-        raise HTTPException(400, detail=_max_size_message()) from exc
-    except IntegrityError as exc:
-        _best_effort_remove(str(temporary_path))
-        _best_effort_remove(str(replacement_path))
-        await _safe_rollback(db)
-        if _is_duplicate_conflict(exc):
+        except Exception as exc:
+            document.status = "failed"
+            document.error_message = "Old document index could not be cleared before re-indexing."
+            await db.commit()
             raise HTTPException(
-                status_code=409,
-                detail=_duplicate_conflict_detail(
-                    visibility
-                ),
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The document was replaced, but its old index could not be cleared. Retry the update.",
             ) from exc
-        raise
-    except InfectedFileError as exc:
-        _best_effort_remove(str(temporary_path))
-        await _safe_rollback(db)
-        await log_security_event(
-            str(actor_id), replacement_name, f"Malware detected in replacement: {exc.signature}", client_ip,
-            audit_log.REPLACE_REJECTED,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Malware was detected. The file was quarantined and the update was blocked.",
-        ) from exc
-    except ClamAVUnavailableError as exc:
-        _best_effort_remove(str(temporary_path))
-        await _safe_rollback(db)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Malware scanning is temporarily unavailable. Please retry the update.",
-        ) from exc
-    except BaseException:
-        _best_effort_remove(str(temporary_path))
-        _best_effort_remove(str(replacement_path))
-        await _safe_rollback(db)
-        raise
 
-    try:
-        delete_document_chunks(
-            user_id=document.user_id,
-            document_id=document.id,
-            visibility=visibility,
-        )
-    except Exception as exc:
-        document.status = "failed"
-        document.error_message = "Old document index could not be cleared before re-indexing."
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The document was replaced, but its old index could not be cleared. Retry the update.",
-        ) from exc
-
-    if old_path != document.file_path:
-        _best_effort_remove(old_path)
-    background_tasks.add_task(reindex_document_in_background, doc_id, actor_id, actor_role)
-    await db.refresh(document)
-    return _to_response(document, actor_id)
+        if resolved_old_path != replacement_path.resolve():
+            _best_effort_remove_user_file(
+                document.user_id, resolved_old_path, visibility=visibility
+            )
+        try:
+            process_document.delay(str(doc_id), str(actor_id), actor_role)
+        except Exception as exc:
+            logger.exception("Could not queue indexing job for document %s", doc_id)
+            await _safe_rollback(db)
+            document = await db.get(Document, doc_id)
+            if document is not None:
+                document.status = "failed"
+                document.error_message = "Could not queue the indexing job"
+                await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Document was replaced, but its indexing job could not be queued. Please retry.",
+            ) from exc
+        await db.refresh(document)
+        return _to_response(document, actor_id)
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -897,61 +1076,92 @@ async def delete_document(
             detail="Only the original uploader or an admin can delete a public document.",
         )
 
-    visibility = "public" if document.visibility == "public" else "private"
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
     document_id = document.id
     owner_id = document.user_id
-    original_path = Path(document.file_path)
-    staged_path = original_path.with_name(
-        f".{original_path.name}.{uuid.uuid4().hex}.deleting"
-    )
-    staged_file = False
+    async with user_advisory_lock(owner_id, exclusive=False, bind=db.get_bind()):
+        if owner_id == current_user.id:
+            await require_active_user_for_mutation(db, current_user)
+        if isinstance(db, AsyncSession):
+            refreshed = await db.execute(
+                select(Document)
+                .where(Document.id == document_id)
+                .execution_options(populate_existing=True)
+            )
+            document = refreshed.scalar_one_or_none()
+            if document is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+                )
 
-    # Move the file aside first so a failed database delete can restore it.
-    if original_path.exists():
         try:
-            os.replace(original_path, staged_path)
-            staged_file = True
-        except OSError as exc:
+            original_path = resolve_document_file_path(
+                owner_id, document.file_path, visibility=visibility, must_exist=False
+            )
+            staged_path = build_document_staging_path(
+                owner_id,
+                document_id,
+                visibility=visibility,
+                purpose="delete",
+                existing_path=original_path,
+            )
+        except UnsafeStoragePathError as exc:
+            await log_security_event(
+                str(current_user.id), document.filename, f"Delete blocked: {exc}",
+                request.client.host if request.client else "unknown", audit_log.ACCESS_DENIED,
+            )
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Document file could not be staged for deletion.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Document storage path is unsafe; deletion rejected.",
+            ) from exc
+        staged_file = False
+
+        # Move the file aside first so a failed database delete can restore it.
+        if original_path.exists():
+            try:
+                os.replace(original_path, staged_path)
+                staged_file = True
+            except OSError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Document file could not be staged for deletion.",
+                ) from exc
+
+        try:
+            # ChromaDB is outside the PostgreSQL transaction. Repair its index if
+            # the SQL delete fails after vector cleanup succeeds.
+            delete_document_chunks(
+                user_id=document.user_id,
+                document_id=document_id,
+                visibility=visibility,
+            )
+            await db.delete(document)
+            await db.commit()
+        except Exception as exc:
+            await _safe_rollback(db)
+            if staged_file and staged_path.exists():
+                try:
+                    os.replace(staged_path, original_path)
+                except OSError:
+                    logger.exception("Could not restore document file after delete failure")
+            try:
+                restored_document = await db.get(Document, document_id)
+                if restored_document is not None:
+                    await index_document(db, restored_document)
+            except Exception:
+                logger.exception("Could not restore document index after delete failure")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Document deletion could not be completed. Please retry.",
             ) from exc
 
-    try:
-        # ChromaDB is outside the PostgreSQL transaction. Repair its index if
-        # the SQL delete fails after vector cleanup succeeds.
-        delete_document_chunks(
-            user_id=document.user_id,
-            document_id=document_id,
-            visibility=visibility,
-        )
-        await db.delete(document)
-        await db.commit()
-    except Exception as exc:
-        await _safe_rollback(db)
-        if staged_file and staged_path.exists():
+        remove_image_files(owner_id, document_id, visibility=visibility)  # extracted images (FR-058); rows cascade
+        if staged_file:
             try:
-                os.replace(staged_path, original_path)
+                staged_path.unlink()
             except OSError:
-                logger.exception("Could not restore document file after delete failure")
-        try:
-            restored_document = await db.get(Document, document_id)
-            if restored_document is not None:
-                await index_document(db, restored_document)
-        except Exception:
-            logger.exception("Could not restore document index after delete failure")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Document deletion could not be completed. Please retry.",
-        ) from exc
-
-    remove_image_files(owner_id, document_id)  # extracted images (FR-058); rows cascade
-    if staged_file:
-        try:
-            staged_path.unlink()
-        except OSError:
-            # Keep the tombstone name so it cannot be mistaken for a live upload.
-            logger.exception("Document was deleted but its staged file could not be removed")
+                # Keep the tombstone name so it cannot be mistaken for a live upload.
+                logger.exception("Document was deleted but its staged file could not be removed")
 
 
 async def _accessible_document(

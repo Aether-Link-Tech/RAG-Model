@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
-import shutil
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -26,6 +26,14 @@ from backend.app.models.document import Document
 from backend.app.models.document_image import DocumentImage
 from backend.app.services import audit_log
 from backend.app.services.ocr import OCRFailure, get_ocr_client
+from backend.app.services.storage_paths import (
+    StorageVisibility,
+    UnsafeStoragePathError,
+    _assert_contained,
+    _check_no_symlinks,
+    document_storage_dir,
+    safe_remove_dir,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,23 +51,40 @@ class ImageOCR:
     error: Optional[str] = None
 
 
-def image_folder(user_id: uuid.UUID, document_id: uuid.UUID) -> Path:
-    """Inside the owner's storage namespace (AL-139), one folder per document."""
-    from backend.app.services.document_ingest import user_storage_dir
-
-    return user_storage_dir(user_id) / "images" / str(uuid.UUID(str(document_id)))
+def _doc_visibility(document: Document) -> StorageVisibility:
+    return "public" if document.visibility == "public" else "private"
 
 
-def remove_image_files(user_id: uuid.UUID, document_id: uuid.UUID) -> None:
-    folder = image_folder(user_id, document_id)
-    if folder.is_dir():
-        shutil.rmtree(folder, ignore_errors=True)
+def image_folder(
+    user_id: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    visibility: StorageVisibility = "private",
+) -> Path:
+    """One folder per document inside the private owner or shared public storage namespace."""
+    owner_id = uuid.UUID(str(user_id))
+    doc_id = uuid.UUID(str(document_id))
+    base = document_storage_dir(owner_id, visibility=visibility)
+    _check_no_symlinks(base, ("images", str(doc_id)))
+    folder = base / "images" / str(doc_id)
+    _assert_contained(folder, base)
+    return folder
+
+
+def remove_image_files(
+    user_id: uuid.UUID,
+    document_id: uuid.UUID,
+    *,
+    visibility: StorageVisibility = "private",
+) -> None:
+    folder = image_folder(user_id, document_id, visibility=visibility)
+    safe_remove_dir(folder, symlink_error_msg="Image folder must not be a symlink.")
 
 
 async def clear_document_images(db: AsyncSession, document: Document) -> None:
     """Remove a document's previous images (rows and files), e.g. before a re-index."""
     await db.execute(delete(DocumentImage).where(DocumentImage.document_id == document.id))
-    remove_image_files(document.user_id, document.id)
+    remove_image_files(document.user_id, document.id, visibility=_doc_visibility(document))
 
 
 async def _audit_skip(document: Document, image: ImageOCR) -> None:
@@ -76,8 +101,11 @@ async def _audit_skip(document: Document, image: ImageOCR) -> None:
 
 async def process_document_images(db: AsyncSession, document: Document, layout: dict) -> dict[int, ImageOCR]:
     """Save every layout image, OCR them and return results keyed by image index."""
-    folder = image_folder(document.user_id, document.id)
+    visibility = _doc_visibility(document)
+    folder = image_folder(document.user_id, document.id, visibility=visibility)
     folder.mkdir(parents=True, exist_ok=True)
+    folder = image_folder(document.user_id, document.id, visibility=visibility)
+    resolved_folder = folder.resolve()
     results: dict[int, ImageOCR] = {}
     rows: dict[int, DocumentImage] = {}
     payloads: dict[int, bytes] = {}
@@ -92,9 +120,21 @@ async def process_document_images(db: AsyncSession, document: Document, layout: 
         ext = str(item.get("ext") or "png").lower()
         if not ext.isalnum() or len(ext) > 5:
             ext = "img"
-        path = folder / f"{index}.{ext}"
+        leaf = f"{index}.{ext}"
+        _check_no_symlinks(folder, (leaf,))
+        path = folder / leaf
+        if path.resolve().parent != resolved_folder:
+            raise UnsafeStoragePathError("Image path escapes document image folder.")
         if data:
-            path.write_bytes(data)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path, flags, 0o600)
+            try:
+                handle = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with handle:
+                handle.write(data)
         rows[index] = DocumentImage(
             id=image_id, document_id=document.id, user_id=document.user_id, image_index=index,
             page=item.get("page"), bbox=item.get("bbox"), width=item.get("width"), height=item.get("height"),

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import io
 import os
+import sys
+import types
 
 import pytest
 import pytest_asyncio
@@ -45,11 +47,15 @@ class FakeCrossEncoder:
 
 @pytest.fixture
 def fake_cross_encoder(monkeypatch):
-    import sentence_transformers
+    """Swap in a fake sentence_transformers module so these tests never import torch.
 
+    reranker imports CrossEncoder inside _load_model(), so the fake is what it sees.
+    """
     FakeCrossEncoder.calls = []
     FakeCrossEncoder.cached = True
-    monkeypatch.setattr(sentence_transformers, "CrossEncoder", FakeCrossEncoder)
+    fake_module = types.ModuleType("sentence_transformers")
+    fake_module.CrossEncoder = FakeCrossEncoder
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
     monkeypatch.setattr(reranker, "_model", None)
     return FakeCrossEncoder
 

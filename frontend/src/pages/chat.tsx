@@ -184,26 +184,35 @@ function buildSuggestedQuestions(docs: Document[]): string[] {
   return suggestions.slice(0, 3);
 }
 
+function CitationButton({ source, onCite }: { source: ChatSource; onCite: (marker: number) => void }) {
+  return (
+    <button
+      type="button"
+      className="cite tabular-nums"
+      onClick={() => onCite(source.marker)}
+      title={source.document_name}
+      aria-label={`Show source ${source.marker}: ${source.document_name}`}
+    >
+      {source.marker}
+    </button>
+  );
+}
+
 /** Turns "[1]" / "[1, 2]" markers into interactive citation buttons. */
 function withCitations(text: string, sources: ChatSource[], onCite: (marker: number) => void): ReactNode[] {
-  const known = new Set(sources.map((s) => s.marker));
+  const byMarker = new Map(sources.map((s) => [s.marker, s]));
   return text.split(/(\[\d+(?:\s*,\s*\d+)*\])/g).map((part, i) => {
     const match = /^\[(.+)\]$/.exec(part);
     if (!match) return <Fragment key={i}>{part}</Fragment>;
-    const markers = match[1].split(',').map((n) => Number(n.trim()));
-    if (!markers.every((m) => known.has(m))) return <Fragment key={i}>{part}</Fragment>;
+    const markers = match[1]
+      .split(',')
+      .map((n) => Number(n.trim()))
+      .filter((m, idx, arr) => byMarker.has(m) && arr.indexOf(m) === idx);
+    if (!markers.length) return <Fragment key={i}>{part}</Fragment>;
     return (
       <span key={i} className="cite-group">
         {markers.map((m) => (
-          <button
-            key={m}
-            type="button"
-            className="cite tabular-nums"
-            onClick={() => onCite(m)}
-            aria-label={`Show source ${m}`}
-          >
-            {m}
-          </button>
+          <CitationButton key={m} source={byMarker.get(m)!} onCite={onCite} />
         ))}
       </span>
     );
@@ -246,7 +255,15 @@ function AnswerNotices({ answer }: { answer: ChatAnswer }) {
   );
 }
 
-function ComparisonBlock({ answer }: { answer: ChatAnswer }) {
+function findComparisonSource(sources: ChatSource[], documentName: string, quote: string): ChatSource | undefined {
+  const trimmed = quote.trim();
+  return (
+    sources.find((s) => s.document_name === documentName && trimmed && s.text.includes(trimmed)) ??
+    sources.find((s) => s.document_name === documentName)
+  );
+}
+
+function ComparisonBlock({ answer, onCite }: { answer: ChatAnswer; onCite: (marker: number) => void }) {
   const comparison = answer.comparison;
   if (!comparison || !comparison.pairs.length) return null;
   const label = { agree: 'Agree', differ: 'Differ', contradict: 'Contradict', unrelated: 'Unrelated' };
@@ -257,19 +274,29 @@ function ComparisonBlock({ answer }: { answer: ChatAnswer }) {
         <span>Comparison:</span>
         <span className={`relation relation--${comparison.relation}`}>{label[comparison.relation]}</span>
       </p>
-      {comparison.pairs.map((pair, i) => (
-        <div key={i} className="comparison__pair">
-          <span className={`relation relation--${pair.relation}`}>{label[pair.relation]}</span>
-          <blockquote>
-            <strong>{pair.document_a}</strong>
-            {pair.quote_a}
-          </blockquote>
-          <blockquote>
-            <strong>{pair.document_b}</strong>
-            {pair.quote_b}
-          </blockquote>
-        </div>
-      ))}
+      {comparison.pairs.map((pair, i) => {
+        const sourceA = findComparisonSource(answer.sources, pair.document_a, pair.quote_a);
+        const sourceB = findComparisonSource(answer.sources, pair.document_b, pair.quote_b);
+        return (
+          <div key={i} className="comparison__pair">
+            <span className={`relation relation--${pair.relation}`}>{label[pair.relation]}</span>
+            <blockquote>
+              <strong>
+                {pair.document_a}
+                {sourceA && <CitationButton source={sourceA} onCite={onCite} />}
+              </strong>
+              {pair.quote_a}
+            </blockquote>
+            <blockquote>
+              <strong>
+                {pair.document_b}
+                {sourceB && <CitationButton source={sourceB} onCite={onCite} />}
+              </strong>
+              {pair.quote_b}
+            </blockquote>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -713,9 +740,9 @@ export default function ChatPage() {
     setSelectedSourceTurnId(turnId);
     setHighlight({ turn: turnId, marker });
     requestAnimationFrame(() => {
-      document
-        .querySelector(`[data-turn-source="${turnId}-${marker}"]`)
-        ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      const card = document.querySelector<HTMLElement>(`[data-turn-source="${turnId}-${marker}"]`);
+      card?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      card?.querySelector<HTMLButtonElement>('.source-card__head')?.focus?.({ preventScroll: true });
     });
   }
 
@@ -921,7 +948,7 @@ export default function ChatPage() {
                     )}
 
                     {turn.answer && <AnswerNotices answer={turn.answer} />}
-                    {turn.answer && <ComparisonBlock answer={turn.answer} />}
+                    {turn.answer && <ComparisonBlock answer={turn.answer} onCite={(m) => cite(turn.id, m)} />}
                     {turn.answer && !turn.pending && <TurnActions answer={turn.answer} />}
 
                     {isCompact && turn.answer && turn.answer.sources.length > 0 && (

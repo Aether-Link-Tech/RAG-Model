@@ -229,15 +229,18 @@ def finalize(prepared: PreparedQuestion, raw_answer: str) -> ChatAnswer:
     supporting = markers or list(range(1, n + 1))
     sources = [_source(m, prepared.passages[m - 1]) for m in supporting]
     confidence = answer_confidence.assess([prepared.passages[m - 1].distance for m in supporting])
+    uncertain, reason = confidence.uncertain, confidence.reason
     if not markers:
         logger.info("Answer %s has no valid citations", prepared.message_id)
+        uncertain = True
+        reason = "The answer did not include explicit source citations."
     return ChatAnswer(
         conversation_id=prepared.conversation_id,
         message_id=prepared.message_id,
         answer=text,
         sources=sources,
-        uncertain=confidence.uncertain,
-        uncertain_reason=confidence.reason,
+        uncertain=uncertain,
+        uncertain_reason=reason,
     )
 
 

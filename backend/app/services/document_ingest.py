@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -8,11 +9,16 @@ import threading
 import uuid
 from pathlib import Path
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.db.locks import check_user_can_mutate, user_advisory_lock
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.models.document import Document
+from backend.app.models.document_chunk import DocumentChunk
+from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
+from backend.app.models.user import User
 from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
@@ -23,15 +29,36 @@ from backend.app.services.document_parser import (
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
-from backend.app.services.document_images import clear_document_images, process_document_images, remove_image_files
+from backend.app.services.document_images import (
+    ImageOCR,
+    clear_document_images,
+    process_document_images,
+)
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
-from backend.app.services.vector_store import Visibility, upsert_chunks
+from backend.app.services.vector_store import (
+    Visibility,
+    cleanup_stale_document_chunks,
+    upsert_chunks,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class IngestError(RuntimeError):
     pass
+
+
+class UserQuarantinedError(RuntimeError):
+    """Raised when indexing is aborted because the owner is quarantined or deleted."""
+
+
+async def is_user_active_for_indexing(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Return True only if the owner exists, is active, and is not soft-deleted.
+
+    Uses a fresh PostgreSQL query so an in-flight worker observes a concurrent
+    wipe's `status = 'quarantined'` immediately before committing or upserting.
+    """
+    return await check_user_can_mutate(db, user_id)
 
 
 _OCR_SUFFIXES = (".pdf", ".docx")
@@ -41,9 +68,120 @@ def _may_contain_images(document: Document) -> bool:
     return Path(document.file_path or document.filename).suffix.lower() in _OCR_SUFFIXES
 
 
+def document_error_message(exc: Exception) -> str:
+    if isinstance(exc, NearDuplicateError):
+        return "A similar document already exists."
+    if isinstance(exc, EmbeddingError):
+        return "Embedding service is unavailable. Please retry."
+    if isinstance(exc, (DocumentParserError, UnsupportedDocumentError, OSError)):
+        return "The file could not be read."
+    if isinstance(exc, IngestError):
+        return "No extractable text was found in the document."
+    return "Processing failed. Please retry or contact support."
+
+
+async def _extract_document_content(
+    db: AsyncSession,
+    document: Document,
+    cancel_event: threading.Event,
+) -> tuple[str, list | None]:
+    doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
+    safe_file_path = str(
+        resolve_document_file_path(
+            document.user_id,
+            document.file_path,
+            visibility=doc_visibility,
+            must_exist=True,
+        )
+    )
+    text = await asyncio.to_thread(
+        extract_text,
+        safe_file_path,
+        document.mime_type,
+        document.filename,
+        owner_id=document.user_id,
+        visibility=doc_visibility,
+        cancel_event=cancel_event,
+    )
+    segments = None
+    if _may_contain_images(document):  # PDF and DOCX: the formats with a layout
+        if settings.OCR_ENABLED:
+            await clear_document_images(db, document)
+        try:
+            layout = await asyncio.to_thread(
+                extract_layout,
+                safe_file_path,
+                document.mime_type,
+                document.filename,
+                owner_id=document.user_id,
+                visibility=doc_visibility,
+                cancel_event=cancel_event,
+                include_images=settings.OCR_ENABLED,
+            )
+        except DocumentParserError:
+            if settings.OCR_ENABLED:
+                raise
+            # Page and section are extras: index the sandbox-extracted text without them.
+            logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)
+            return text, None
+        ocr_results: dict[int, ImageOCR] = {}
+        if settings.OCR_ENABLED and layout.get("images"):
+            if not await is_user_active_for_indexing(db, document.user_id):
+                raise UserQuarantinedError("Owner account is quarantined or deleted")
+            ocr_results = await process_document_images(db, document, layout)
+            await db.flush()
+        segments = merge_layout(layout, ocr_results) or None
+    return text, segments
+
+
+def _document_text(text: str, segments: list | None) -> str:
+    """Text for duplicate detection; the layout text is used only when it adds OCR text."""
+    if segments and any(segment.source_type == "ocr" for segment in segments):
+        return merged_text(segments)
+    return text
+
+
+async def check_document_for_near_duplicate(
+    db: AsyncSession, document: Document
+) -> None:
+    """Run the same parsing and duplicate comparison used by indexing before upload dispatch."""
+    cancel_event = threading.Event()
+    try:
+        text, segments = await _extract_document_content(db, document, cancel_event)
+        content = _document_text(text, segments)
+        await near_duplicate.check_text_for_near_duplicate(db, document, content)
+    finally:
+        if _may_contain_images(document):
+            await clear_document_images(db, document)
+
+
 async def index_document(db: AsyncSession, document: Document) -> Document:
     # Captured up front: a rollback expires ORM attributes, which must not lazy-load later.
     owner_id, document_id = document.user_id, document.id
+    if not await is_user_active_for_indexing(db, owner_id):
+        raise UserQuarantinedError("Owner account is quarantined or deleted")
+    doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
+    # Fail closed before any DB or file operation if the stored path leaves its allowed namespace.
+    safe_file_path = str(
+        resolve_document_file_path(
+            owner_id, document.file_path, visibility=doc_visibility, must_exist=False
+        )
+    )
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if bind is None:
+        return await _index_document_locked(db, document, owner_id, document_id)
+    async with user_advisory_lock(owner_id, exclusive=False, bind=bind):
+        if not await is_user_active_for_indexing(db, owner_id):
+            raise UserQuarantinedError("Owner account is quarantined or deleted")
+        return await _index_document_locked(db, document, owner_id, document_id)
+
+
+async def _index_document_locked(
+    db: AsyncSession,
+    document: Document,
+    owner_id: uuid.UUID,
+    document_id: uuid.UUID,
+) -> Document:
     document.status = "processing"
     document.error_message = None
     await db.commit()
@@ -51,59 +189,60 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
 
     cancel_event = threading.Event()
     try:
-        text = await asyncio.to_thread(
-            extract_text,
-            document.file_path,
-            document.mime_type,
-            document.filename,
-            cancel_event=cancel_event,
-        )
-        # FR-058 – FR-061: OCR embedded images and merge their text in reading order.
-        segments = None
-        if settings.OCR_ENABLED and _may_contain_images(document):
-            await clear_document_images(db, document)
-            layout = await asyncio.to_thread(
-                extract_layout,
-                document.file_path,
-                document.mime_type,
-                document.filename,
-                cancel_event=cancel_event,
-            )
-            if layout.get("images"):
-                ocr_results = await process_document_images(db, document, layout)
-                segments = merge_layout(layout, ocr_results)
-        full_text = merged_text(segments) if segments else text
+        text, segments = await _extract_document_content(db, document, cancel_event)
+        full_text = _document_text(text, segments)
 
         # FR-081: compare with the caller's own and public documents. Documents without any
         # text (e.g. a scan whose images could not be read) are not fingerprinted, otherwise
         # every such document would look identical.
-        fingerprint = None
-        if near_duplicate.shingles(full_text):
-            fingerprint = near_duplicate.signature(full_text)
-            match = await near_duplicate.find_near_duplicate(db, document, fingerprint)
-            if match is not None:
-                raise NearDuplicateError(match)
+        fingerprint = await near_duplicate.check_text_for_near_duplicate(
+            db, document, full_text
+        )
 
         if segments:
             chunk_items = chunks_from_segments(segments)
         else:
-            chunk_items = [(piece, {"source_type": "text"}) for piece in split_text(text)]
+            chunk_items = [
+                (piece, {"source_type": "text", "page": 0, "section": ""})
+                for piece in split_text(text)
+            ]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]
-
-        embeddings = await embed_texts(chunks)
         visibility: Visibility = "public" if document.visibility == "public" else "private"
         ids = [f"{document.id}:{index}" for index in range(len(chunks))]
-        metadatas = [
-            {
-                **extra,
-                "document_id": str(document.id),
-                "filename": document.filename,
-                "chunk_index": index,
-            }
-            for index, (_, extra) in enumerate(chunk_items)
+        chunk_metadata = []
+        for index, (_, extra) in enumerate(chunk_items):
+            chunk_metadata.append(
+                build_chunk_metadata(
+                    {**extra, "position": index},
+                    document_id=str(document.id),
+                    document_name=document.filename,
+                    parent_heading=extra.get("parent_heading"),
+                )
+            )
+        embedding_texts = [
+            build_embedding_text(chunk, document.filename, metadata["section"])
+            for chunk, metadata in zip(chunks, chunk_metadata)
         ]
+        embeddings = await embed_texts(embedding_texts)
+        # Chroma rejects NULL metadata values; PostgreSQL keeps the nullable section below.
+        metadatas = []
+        for index, ((_, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            metadatas.append(
+                {
+                    **extra,
+                    **metadata,
+                    "section": metadata["section"] or "",
+                    "chunk_id": ids[index],
+                    "filename": document.filename,
+                    "chunk_index": index,
+                    "embedding_model": settings.EMBEDDING_MODEL_VERSION,
+                }
+            )
+        if not await is_user_active_for_indexing(db, owner_id):
+            await db.rollback()
+            raise UserQuarantinedError("Owner account is quarantined or deleted")
         upsert_chunks(
             user_id=document.user_id,
             ids=ids,
@@ -112,16 +251,60 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
             metadatas=metadatas,
             visibility=visibility,
         )
+        cleanup_stale_document_chunks(
+            user_id=document.user_id,
+            document_id=document.id,
+            chunk_ids=ids,
+            visibility=visibility,
+        )
+        database_chunks = []
+        for index, ((chunk, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
+            bbox = extra.get("bbox")
+            if isinstance(bbox, str):
+                bbox = json.loads(bbox)
+            image_id = extra.get("image_id")
+            database_chunks.append(
+                DocumentChunk(
+                    document_id=document.id,
+                    user_id=document.user_id,
+                    visibility=visibility,
+                    chunk_index=index,
+                    page=metadata["page"],
+                    section=metadata["section"],
+                    context_summary=metadata["context_summary"],
+                    content=chunk,
+                    embedding_model=settings.EMBEDDING_MODEL_VERSION,
+                    chroma_id=ids[index],
+                    source_type=extra.get("source_type", "text"),
+                    image_id=uuid.UUID(str(image_id)) if image_id else None,
+                    bbox=bbox,
+                    ocr_confidence=extra.get("ocr_confidence"),
+                )
+            )
+        await db.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.document_id == document.id,
+                DocumentChunk.user_id == document.user_id,
+                DocumentChunk.visibility == visibility,
+            )
+        )
+        db.add_all(database_chunks)
         if fingerprint is not None:
             await near_duplicate.store_fingerprint(db, document, fingerprint)
         document.status = "indexed"
         document.error_message = None
     except NearDuplicateError as exc:
-        # Recorded on the document, then re-raised so an upload can be rejected cleanly.
+        logger.exception("Document indexing rejected as near-duplicate")
         await db.rollback()
-        remove_image_files(owner_id, document_id)
         document.status = "failed"
-        document.error_message = str(exc)
+        document.error_message = document_error_message(exc)
+        await db.commit()
+        await db.refresh(document)
+        raise
+    except (EmbeddingError, TimeoutError, ConnectionError) as exc:
+        logger.exception("Temporary indexing failure for document %s", document_id)
+        document.status = "failed"
+        document.error_message = document_error_message(exc)
         await db.commit()
         await db.refresh(document)
         raise
@@ -137,51 +320,30 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
     except (
         DocumentParserError,
         UnsupportedDocumentError,
-        EmbeddingError,
         IngestError,
         OSError,
         ValueError,
     ) as exc:
+        logger.exception("Document indexing failed for document %s", document_id)
         document.status = "failed"
-        document.error_message = str(exc)
+        document.error_message = document_error_message(exc)
 
     await db.commit()
     await db.refresh(document)
     return document
 
 
-_SAFE_EXTENSION_RE = re.compile(r"^\.[a-z0-9]{1,10}$")
-
-
-class UnsafeStoragePathError(ValueError):
-    """A storage path would leave the owner's namespace."""
-
-
-def user_storage_dir(user_id: uuid.UUID) -> Path:
-    """`<UPLOAD_DIR>/users/<user_id>/documents` (AL-139)."""
-    return Path(settings.UPLOAD_DIR) / "users" / str(uuid.UUID(str(user_id))) / "documents"
-
-
-def build_storage_path(user_id: uuid.UUID, document_id: uuid.UUID, filename: str) -> str:
-    """Return `<UPLOAD_DIR>/users/<user_id>/documents/<document_id><.ext>` (AL-139).
-
-    Only the extension of the client filename is used, and only if it is a
-    plain `.abc123` suffix, so names like `../../x` or `a.pdf/..` can never
-    steer the write outside the owner's directory. The resolved path is
-    checked against that directory as a second guard.
-    """
-    owner_id = uuid.UUID(str(user_id))
-    doc_id = uuid.UUID(str(document_id))
-    extension = Path(filename).suffix.lower()
-    if extension and not _SAFE_EXTENSION_RE.match(extension):
-        raise UnsafeStoragePathError("Unsupported file extension.")
-
-    directory = user_storage_dir(owner_id)
-    target = directory / f"{doc_id}{extension}"
-    if not target.resolve().is_relative_to(directory.resolve()):
-        raise UnsafeStoragePathError("Storage path escapes the user namespace.")
-    os.makedirs(directory, exist_ok=True)
-    return str(target)
+from backend.app.services.storage_paths import (
+    UnsafeStoragePathError,
+    build_public_storage_path,
+    build_staging_path,
+    build_storage_path,
+    public_storage_dir,
+    resolve_document_file_path,
+    resolve_public_file_path,
+    user_storage_dir,
+    validate_safe_filename,
+)
 
 
 async def reindex_document_in_background(

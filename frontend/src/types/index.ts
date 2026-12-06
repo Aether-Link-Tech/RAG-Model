@@ -60,4 +60,43 @@ export interface AuditLogPage {
   offset: number;
 }
 
+// FR-076 admin per-user health (GET /api/v1/admin/users/health, AL-272).
+// Metrics are null when the health endpoint isn't deployed and the page falls back to /admin/users.
+export type AccountStatus = 'active' | 'quarantined';
+
+export interface UserHealth {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: string;
+  status: AccountStatus | null;
+  quarantined: boolean;
+  document_count: number | null;
+  storage_bytes: number | null;
+  last_activity: string | null;
+}
+
+export interface UserHealthReport {
+  users: UserHealth[];
+  metricsAvailable: boolean;
+}
+
+// AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
+export type AdminUserAction = 'wipe' | 'unquarantine';
+
+// Result of POST /api/v1/admin/users/{id}/wipe (mirrors UserWipeResponse in backend/app/schemas/user.py).
+export interface WipeSummary {
+  target_user_id: string;
+  documents_deleted: number;
+  collections_deleted: number;
+  conversations_deleted: number;
+  public_files_deleted: number;
+  public_vectors_deleted: number;
+  private_collection_deleted: boolean;
+  private_storage_deleted: boolean;
+  already_clean: boolean;
+  is_retry: boolean;
+}
+
 export * from './document';
+export * from './chat';

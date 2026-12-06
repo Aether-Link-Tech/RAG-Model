@@ -1,49 +1,212 @@
-/* Global styles */
+/* Global design tokens (Light & Dark themes) and base rules */
 @import "tailwindcss";
 @import "./styles/animations.css";
 @import "./styles/components.css";
 @import "./styles/auth.css";
 @import "./styles/app.css";
+@import "./styles/chat.css";
+@import "./styles/landing.css";
 
-/* Design tokens — change a color here and it updates everywhere */
 :root {
-  --navy: #061a3b;
-  --navy-2: #0a2347;
-  --navy-line: #17375e;
-  --blue: #1677ff;
-  --blue-dark: #0756d8;
-  --cyan: #43c7ff;
-  --green: #22b07d;
-  --red: #d93445;
-  --amber: #b7791f;
-  --line: #dce5f0;
-  --muted: #64748b;
-  --text: #12213a;
-  --page: #f4f7fb;
+  color-scheme: light;
 
-  --font-body: "DM Sans", system-ui, sans-serif;
-  --font-display: "Manrope", system-ui, sans-serif;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Surfaces (Light) */
+  --bg-canvas: #f6f7f9;
+  --bg-subtle: #eef1f5;
+  --bg-surface: #ffffff;
+  --bg-hover: #f1f4f8;
+  --bg-active: #e8eef9;
+  --glass-bg: rgb(255 255 255 / 86%);
+  --glass-border: rgb(203 213 225 / 85%);
+  --glass-drawer-bg: rgb(255 255 255 / 96%);
+  --backdrop: rgb(17 24 39 / 42%);
+  --tooltip-bg: #1e293b;
+  --tooltip-text: #f8fafc;
+  --highlight-bg: #fef08a;
+  --highlight-text: #111827;
+
+  /* Borders */
+  --border: #dce2ec;
+  --border-input: #8d99ac;
+  --border-strong: #c4cddb;
+
+  /* Text hierarchy (WCAG AA >= 4.5:1) */
+  --text: #111827;
+  --text-secondary: #424e61;
+  --muted: #596579;
+
+  /* Single Cobalt accent */
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-text: #1d4ed8;
+  --accent-soft: #edf3ff;
+  --accent-border: #b7ccf7;
+  --focus-ring: rgb(29 78 216 / 14%);
+
+  /* Semantic statuses */
+  --success: #156947;
+  --success-solid: #156947;
+  --success-bg: #ebf7f1;
+  --success-border: #b7e2ce;
+  --warn: #854d0e;
+  --warn-bg: #fef8e7;
+  --warn-border: #f3d68d;
+  --danger: #b42318;
+  --danger-solid: #b42318;
+  --danger-hover: #991b1b;
+  --danger-bg: #fef2f2;
+  --danger-border: #fbcaca;
+
+  /* Legacy aliases */
+  --navy: #111827;
+  --navy-2: #1f2937;
+  --blue: var(--accent);
+  --blue-dark: var(--accent-hover);
+  --green: var(--success);
+  --red: var(--danger);
+  --amber: var(--warn);
+  --line: var(--border);
+  --page: var(--bg-canvas);
+
+  /* Typography (Manrope hierarchy) */
+  --font-sans: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.84375rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-extrabold: 800;
+
+  /* Spacing (4px / 8px scale) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radii */
+  --radius-surface: 10px;
+  --radius-button: 8px;
+  --radius-badge: 6px;
+
+  /* Depth (floating elements only) */
+  --shadow-float: 0 12px 32px -4px rgb(17 24 39 / 12%), 0 2px 6px -1px rgb(17 24 39 / 6%);
+  --shadow-pill: 0 4px 20px -4px rgb(17 24 39 / 8%), 0 1px 2px rgb(17 24 39 / 4%);
+
+  /* Motion */
+  --duration-fast: 140ms;
+  --duration-base: 180ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
 
   color: var(--text);
-  font-family: var(--font-body);
+  font-family: var(--font-sans);
+  font-size: 16px;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces (Dark — slate/obsidian matching existing palette) */
+  --bg-canvas: #0b0f17;
+  --bg-subtle: #111827;
+  --bg-surface: #161e2e;
+  --bg-hover: #1e293b;
+  --bg-active: #172554;
+  --glass-bg: rgb(22 30 46 / 84%);
+  --glass-border: rgb(51 65 85 / 85%);
+  --glass-drawer-bg: rgb(22 30 46 / 96%);
+  --backdrop: rgb(2 6 23 / 68%);
+  --tooltip-bg: #1e293b;
+  --tooltip-text: #f8fafc;
+  --highlight-bg: rgb(250 204 21 / 24%);
+  --highlight-text: #fef9c3;
+
+  /* Borders */
+  --border: #243045;
+  --border-input: #64748b;
+  --border-strong: #334155;
+
+  /* Text hierarchy (WCAG AA >= 4.5:1 on dark surfaces) */
+  --text: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --muted: #94a3b8;
+
+  /* Cobalt accent tuned for dark contrast */
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-text: #60a5fa;
+  --accent-soft: rgb(59 130 246 / 16%);
+  --accent-border: rgb(96 165 250 / 36%);
+  --focus-ring: rgb(96 165 250 / 26%);
+
+  /* Semantic statuses (dark) */
+  --success: #4ade80;
+  --success-solid: #15803d;
+  --success-bg: rgb(34 197 94 / 14%);
+  --success-border: rgb(74 222 128 / 32%);
+  --warn: #fbbf24;
+  --warn-bg: rgb(245 158 11 / 14%);
+  --warn-border: rgb(251 191 36 / 32%);
+  --danger: #f87171;
+  --danger-solid: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-bg: rgb(239 68 68 / 15%);
+  --danger-border: rgb(248 113 113 / 32%);
+
+  --navy: #f1f5f9;
+  --navy-2: #cbd5e1;
+
+  --shadow-float: 0 16px 40px -6px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 35%);
+  --shadow-pill: 0 6px 24px -4px rgb(0 0 0 / 45%), 0 1px 3px rgb(0 0 0 / 28%);
+}
+
 @layer base {
   * {
+    box-sizing: border-box;
     scrollbar-width: thin;
-    scrollbar-color: #c8d5e5 transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
 
+  html,
   body {
+    margin: 0;
+    padding: 0;
     min-width: 320px;
     min-height: 100vh;
-    background: var(--page);
+    background: var(--bg-canvas);
+    color: var(--text);
+    font-size: var(--text-base);
+    font-weight: var(--weight-regular);
+    line-height: 1.55;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    margin: 0;
+    font-family: var(--font-sans);
+    color: var(--text);
+    letter-spacing: -0.015em;
+  }
+
+  p {
+    margin: 0;
   }
 
   button {
+    font-family: inherit;
     cursor: pointer;
   }
 
@@ -51,19 +214,39 @@
     cursor: not-allowed;
   }
 
-  h1,
-  h2,
-  h3 {
-    font-family: var(--font-display);
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  a {
+    color: inherit;
   }
 
   :focus-visible {
-    outline: 2px solid var(--cyan);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
   }
 }
 
-/* Respect users who turn off animations in their OS settings */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Respect OS reduced-motion setting */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

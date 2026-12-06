@@ -26,6 +26,10 @@ ACCESS_DENIED = "access_denied"
 DOWNLOAD_BLOCKED = "download_blocked"
 OCR_IMAGE_SKIPPED = "ocr_image_skipped"  # FR-063: an image could not be OCR-ed and was skipped
 DOCUMENT_PUBLISHED = "document_published"
+USER_WIPE_STARTED = "user_wipe_started"
+USER_WIPE_DATA_DELETED = "user_wipe_data_deleted"
+USER_WIPE_COMPLETED = "user_wipe_completed"
+USER_WIPE_FAILED = "user_wipe_failed"
 
 EVENT_TYPES = (
     UPLOAD_REJECTED,
@@ -34,6 +38,10 @@ EVENT_TYPES = (
     DOWNLOAD_BLOCKED,
     DOCUMENT_PUBLISHED,
     OCR_IMAGE_SKIPPED,
+    USER_WIPE_STARTED,
+    USER_WIPE_DATA_DELETED,
+    USER_WIPE_COMPLETED,
+    USER_WIPE_FAILED,
 )
 
 _session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -69,27 +77,37 @@ async def record_security_event(
     filename: str | None,
     reason: str,
     ip_address: str | None,
+    raise_on_error: bool = False,
+    session: AsyncSession | None = None,
+    commit: bool = True,
 ) -> None:
     logger.warning(
         "[SECURITY AUDIT] event=%s user=%s file=%s reason=%s", event_type, user_id, filename, reason
     )
+    stmt = insert(SecurityAuditLog).values(
+        id=uuid.uuid4(),
+        user_id=_as_uuid(user_id),
+        event_type=event_type,
+        filename=(filename or None) and filename[:255],
+        reason=reason[:500],
+        ip_address=ip_address or None,
+    )
     try:
         # Core INSERT without RETURNING: writers must not need read access to the log,
         # which RLS reserves for admins.
-        async with _factory()() as session:
-            await session.execute(
-                insert(SecurityAuditLog).values(
-                    id=uuid.uuid4(),
-                    user_id=_as_uuid(user_id),
-                    event_type=event_type,
-                    filename=(filename or None) and filename[:255],
-                    reason=reason[:500],
-                    ip_address=ip_address or None,
-                )
-            )
-            await session.commit()
+        if session is not None:
+            await session.execute(stmt)
+            if commit:
+                await session.commit()
+        else:
+            async with _factory()() as own_session:
+                await own_session.execute(stmt)
+                if commit:
+                    await own_session.commit()
     except Exception:
         logger.exception("Security audit event could not be persisted")
+        if raise_on_error:
+            raise
 
 
 async def purge_expired_entries() -> int:

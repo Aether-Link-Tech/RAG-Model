@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import stat
 import subprocess
 import threading
 import time
@@ -17,6 +18,17 @@ from pathlib import Path
 from typing import Optional
 
 from backend.app.core.config import settings
+from backend.app.services.storage_paths import (
+    StorageVisibility,
+    UnsafeStoragePathError,
+    open_public_file_no_follow,
+    open_user_file_no_follow,
+    resolve_public_file_path,
+    resolve_user_file_path,
+    validate_safe_filename,
+)
+
+_UNSCOPED_PARSER_LOCAL_ENVS = frozenset({"development", "dev", "local"})
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +86,8 @@ def build_docker_run_command(
 ) -> list[str]:
     """Construct hardened docker run invocation for document parsing (AL-163 & AL-164).
 
-    parser_mode "layout" (FR-058) makes the runner return JSON with text blocks and
-    embedded images instead of plain text; every sandbox flag stays the same.
+    parser_mode "layout" (FR-058) returns text blocks and embedded images, while
+    "structure" returns text and headings without image payloads. Sandbox flags stay the same.
 
     Security constraints applied:
     - --network none: complete network isolation (no internet, no LAN, no host access).
@@ -124,7 +136,7 @@ def build_docker_run_command(
         "--pids-limit",
         "64",
     ]
-    if parser_mode not in ("text", "layout"):
+    if parser_mode not in ("text", "layout", "structure"):
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]
@@ -276,15 +288,69 @@ def _communicate_with_limits(
     return stdout_text, stderr_text
 
 
-def _start_stdin_feeder(proc: subprocess.Popen, path: Path) -> None:
+def _validate_parser_input_path(
+    file_path: str | Path,
+    filename: str,
+    owner_id: Optional[uuid.UUID | str] = None,
+    *,
+    visibility: StorageVisibility = "private",
+) -> tuple[Path, str]:
+    """Validate parser input path (and namespace containment when ``owner_id`` or public visibility is given)."""
+    raw = str(file_path)
+    if "\x00" in raw:
+        raise UnsafeStoragePathError("Parser input path contains NUL byte.")
+
+    if visibility == "public":
+        resolved = resolve_public_file_path(raw, must_exist=False)
+    elif owner_id is not None:
+        resolved = resolve_user_file_path(owner_id, raw, must_exist=False)
+    else:
+        env_normalized = (settings.ENV or "").lower().strip()
+        if env_normalized not in _UNSCOPED_PARSER_LOCAL_ENVS:
+            raise UnsafeStoragePathError(
+                "owner_id is required for document parsing outside local development environments."
+            )
+        candidate = Path(raw)
+        if candidate.is_symlink():
+            raise UnsafeStoragePathError("Parser input path must not be a symlink.")
+        resolved = candidate.resolve()
+        if resolved.is_symlink():
+            raise UnsafeStoragePathError("Parser input path must not be a symlink.")
+
+    safe_name = resolved.name or Path(filename).name or "document"
+    validate_safe_filename(safe_name)
+    return resolved, safe_name
+
+
+def _start_stdin_feeder(
+    proc: subprocess.Popen,
+    path: Path,
+    *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
+) -> None:
     """Stream the document into the sandbox's stdin from a background thread."""
 
     def _feed() -> None:
         try:
-            with open(path, "rb") as source:
+            if visibility == "public":
+                source = open_public_file_no_follow(path)
+            elif owner_id is not None:
+                source = open_user_file_no_follow(owner_id, path)
+            else:
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(path, flags)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise UnsafeStoragePathError("Parser input is not a regular file.")
+                    source = os.fdopen(fd, "rb")
+                except BaseException:
+                    os.close(fd)
+                    raise
+            with source:
                 while chunk := source.read(65536):
                     proc.stdin.write(chunk)
-        except (BrokenPipeError, OSError, ValueError):
+        except (BrokenPipeError, OSError, ValueError, UnsafeStoragePathError):
             pass  # container exited or was killed; the reader reports the error
         finally:
             try:
@@ -300,6 +366,8 @@ def extract_text_sandboxed(
     mime_type: str,
     filename: str,
     *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
     timeout_seconds: Optional[int] = None,
     docker_image: Optional[str] = None,
     memory_limit: Optional[str] = None,
@@ -309,14 +377,15 @@ def extract_text_sandboxed(
     parser_mode: str = "text",
 ) -> str:
     """Execute text extraction inside an isolated Docker container with resource limits."""
-    resolved_path = Path(file_path).resolve()
+    resolved_path, safe_name = _validate_parser_input_path(
+        file_path, filename, owner_id=owner_id, visibility=visibility
+    )
     if not resolved_path.exists() or not resolved_path.is_file():
         raise ParserSandboxError(f"Document file does not exist: {resolved_path.name}")
 
     timeout = timeout_seconds or settings.PARSER_TIMEOUT_SECONDS
     max_bytes = max_output_bytes or settings.PARSER_MAX_OUTPUT_BYTES
     container_name = f"rag-parser-{uuid.uuid4().hex[:12]}"
-    safe_name = resolved_path.name or Path(filename).name or "document"
     container_input_path = f"/input/{safe_name}"
 
     use_stdin = (settings.PARSER_INPUT_MODE or "mount").lower() == "stdin"
@@ -331,6 +400,15 @@ def extract_text_sandboxed(
         parser_mode=parser_mode,
     )
 
+    if not use_stdin:
+        # Reduce mount-mode TOCTOU: verify the target is a non-symlink regular file right before launch.
+        fd = os.open(resolved_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise UnsafeStoragePathError("Parser input is not a regular file.")
+        finally:
+            os.close(fd)
+
     proc = None
     try:
         proc = subprocess.Popen(
@@ -340,7 +418,9 @@ def extract_text_sandboxed(
             stderr=subprocess.PIPE,
         )
         if use_stdin:
-            _start_stdin_feeder(proc, resolved_path)
+            _start_stdin_feeder(
+                proc, resolved_path, owner_id=owner_id, visibility=visibility
+            )
         stdout, stderr = _communicate_with_limits(
             proc=proc,
             max_output_bytes=max_bytes,
@@ -451,6 +531,8 @@ def extract_text(
     mime_type: str,
     filename: str,
     *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
     cancel_event: Optional[threading.Event] = None,
     max_output_bytes: Optional[int] = None,
 ) -> str:
@@ -463,8 +545,10 @@ def extract_text(
     In-process parsing is permitted only when `PARSER_SANDBOX_ENABLED` is
     explicitly False (for unit testing environments without Docker).
     """
-    path = Path(file_path)
-    suffix = path.suffix.lower() or Path(filename).suffix.lower()
+    resolved_path, _ = _validate_parser_input_path(
+        file_path, filename, owner_id=owner_id, visibility=visibility
+    )
+    suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
 
     if not _is_supported_suffix(suffix, mime_type):
         raise UnsupportedDocumentError(
@@ -473,15 +557,17 @@ def extract_text(
 
     if settings.PARSER_SANDBOX_ENABLED:
         return extract_text_sandboxed(
-            file_path,
+            str(resolved_path),
             mime_type,
             filename,
+            owner_id=owner_id,
+            visibility=visibility,
             cancel_event=cancel_event,
             max_output_bytes=max_output_bytes,
         )
 
     # In-process parsing allowed ONLY when sandbox is explicitly disabled (test mode)
-    return extract_text_in_process(path, mime_type, filename)
+    return extract_text_in_process(resolved_path, mime_type, filename)
 
 
 def _extract_pdf(path: Path) -> str:
@@ -527,36 +613,45 @@ def extract_layout(
     mime_type: str,
     filename: str,
     *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
     cancel_event: Optional[threading.Event] = None,
+    include_images: bool = True,
 ) -> dict:
     """Text blocks and embedded images in reading order (see docker/parser/runner.py).
 
-    Runs in the same hardened sandbox as extract_text; images come back base64-encoded in
-    the JSON output, capped by the runner (40 images, 20 MB) and by
+    Runs in the same hardened sandbox as extract_text. When requested, images come back
+    base64-encoded in the JSON output, capped by the runner (40 images, 20 MB) and by
     PARSER_LAYOUT_MAX_OUTPUT_BYTES. Fails closed like extract_text.
     """
     import json
 
-    path = Path(file_path)
-    suffix = path.suffix.lower() or Path(filename).suffix.lower()
+    resolved_path, _ = _validate_parser_input_path(
+        file_path, filename, owner_id=owner_id, visibility=visibility
+    )
+    suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
     if not _is_supported_suffix(suffix, mime_type):
         raise UnsupportedDocumentError("Only PDF, DOCX, and TXT files can be indexed in this sprint")
 
     if settings.PARSER_SANDBOX_ENABLED:
         raw = extract_text_sandboxed(
-            file_path,
+            str(resolved_path),
             mime_type,
             filename,
+            owner_id=owner_id,
+            visibility=visibility,
             cancel_event=cancel_event,
             max_output_bytes=settings.PARSER_LAYOUT_MAX_OUTPUT_BYTES,
-            parser_mode="layout",
+            parser_mode="layout" if include_images else "structure",
         )
         try:
             layout = json.loads(raw)
         except ValueError as exc:
             raise ParserSandboxError("Parser returned an invalid layout") from exc
     else:
-        layout = _load_runner_module().extract_layout(path, mime_type)
+        layout = _load_runner_module().extract_layout(
+            resolved_path, mime_type, include_images=include_images
+        )
     if not isinstance(layout, dict) or layout.get("version") != 1:
         raise ParserSandboxError("Parser returned an unsupported layout version")
     return layout

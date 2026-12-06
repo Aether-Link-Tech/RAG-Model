@@ -32,6 +32,7 @@ import {
   Square,
 } from 'lucide-react';
 import ChatSidebar, { type SessionThread } from '../components/ChatSidebar';
+import EvidenceInspector from '../components/EvidenceInspector';
 import LatticeLoader, { type LatticeStatus } from '../components/LatticeLoader';
 import SourcesPanel, { SourceCard, formatSourcesText } from '../components/SourcesPanel';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -331,6 +332,9 @@ export default function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedSourceTurnId, setSelectedSourceTurnId] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<{ turn: string; marker: number } | null>(null);
+  // Citation open in the evidence inspector (FR-045).
+  const [inspected, setInspected] = useState<{ turn: string; marker: number } | null>(null);
+  const closeInspector = useCallback(() => setInspected(null), []);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
   const controller = useRef<AbortController | null>(null);
@@ -712,6 +716,7 @@ export default function ChatPage() {
   function cite(turnId: string, marker: number) {
     setSelectedSourceTurnId(turnId);
     setHighlight({ turn: turnId, marker });
+    setInspected({ turn: turnId, marker });
     requestAnimationFrame(() => {
       document
         .querySelector(`[data-turn-source="${turnId}-${marker}"]`)
@@ -1059,6 +1064,17 @@ export default function ChatPage() {
           }}
         />
       )}
+
+      <EvidenceInspector
+        source={
+          (inspected &&
+            turns
+              .find((t) => t.id === inspected.turn)
+              ?.answer?.sources.find((s) => s.marker === inspected.marker)) ??
+          null
+        }
+        onClose={closeInspector}
+      />
     </div>
   );
 }

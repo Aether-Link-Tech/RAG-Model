@@ -2,6 +2,7 @@
 
     python -m backend.evaluation.retrieval_eval            # needs Ollama with the embedding model
     python -m backend.evaluation.retrieval_eval --k 10
+    python -m backend.evaluation.retrieval_eval --rerank  # adds hybrid+rerank (FR-026 / AL-232)
 
 Reports Precision@K, Recall@K and MRR on the questions in `dataset.py`. A chunk is
 relevant when it belongs to the expected document and contains the first expected phrase.
@@ -13,6 +14,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import statistics
+import time
 import uuid
 from typing import Sequence
 
@@ -24,6 +27,7 @@ from backend.app.services.embedding import embed_query, embed_texts
 from backend.app.services.keyword_search import Bm25Index
 from backend.app.services.keyword_tokenizer import tokenize
 from backend.app.services.rank_fusion import reciprocal_rank_fusion
+from backend.app.services.reranker import score_passages
 from backend.app.services.vector_store import RetrievedChunk
 from backend.evaluation.dataset import DOCUMENTS, QUESTIONS
 
@@ -42,7 +46,7 @@ def reciprocal_rank(ranked: Sequence[str], relevant: set[str]) -> float:
     return next((1.0 / rank for rank, item in enumerate(ranked, start=1) if item in relevant), 0.0)
 
 
-async def evaluate(k: int = 5, documents=DOCUMENTS, questions=QUESTIONS) -> dict:
+async def evaluate(k: int = 5, documents=DOCUMENTS, questions=QUESTIONS, rerank: bool = False) -> dict:
     chunks: list[RetrievedChunk] = []
     for name, content in documents.items():
         for index, piece in enumerate(split_text(content)):
@@ -61,7 +65,10 @@ async def evaluate(k: int = 5, documents=DOCUMENTS, questions=QUESTIONS) -> dict
     bm25 = Bm25Index(chunks, k1=settings.BM25_K1, b=settings.BM25_B)
     candidates = min(len(chunks), max(k * settings.HYBRID_CANDIDATE_MULTIPLIER, 20))
 
-    scores = {mode: {"precision": 0.0, "recall": 0.0, "mrr": 0.0} for mode in MODES}
+    modes = MODES + (("hybrid+rerank",) if rerank else ())
+    texts = {c.chroma_id: c.document for c in chunks}
+    rerank_ms: list[float] = []
+    scores = {mode: {"precision": 0.0, "recall": 0.0, "mrr": 0.0} for mode in modes}
     evaluated = 0
     for question, document, expected in questions:
         relevant = {
@@ -77,12 +84,25 @@ async def evaluate(k: int = 5, documents=DOCUMENTS, questions=QUESTIONS) -> dict
         ranked["hybrid"] = [
             item for item, _ in reciprocal_rank_fusion([ranked["semantic"], ranked["keyword"]], k=settings.RRF_K)
         ]
-        for mode in MODES:
+        if rerank:
+            shortlist = ranked["hybrid"][: settings.RERANK_CANDIDATES]
+            started = time.perf_counter()
+            values = score_passages(question, [texts[item] for item in shortlist])
+            rerank_ms.append((time.perf_counter() - started) * 1000)
+            ranked["hybrid+rerank"] = [item for _, item in sorted(zip(values, shortlist), key=lambda p: -p[0])]
+        for mode in modes:
             scores[mode]["precision"] += precision_at_k(ranked[mode], relevant, k)
             scores[mode]["recall"] += recall_at_k(ranked[mode], relevant, k)
             scores[mode]["mrr"] += reciprocal_rank(ranked[mode], relevant)
 
+    timing = {}
+    if rerank_ms:
+        ordered = sorted(rerank_ms)
+        timing = {"rerank_ms_median": round(statistics.median(ordered), 1),
+                  "rerank_ms_p95": round(ordered[max(0, round(0.95 * (len(ordered) - 1)))], 1),
+                  "rerank_candidates": settings.RERANK_CANDIDATES}
     return {
+        **timing,
         "k": k,
         "questions": evaluated,
         "skipped": len(questions) - evaluated,
@@ -97,8 +117,9 @@ async def evaluate(k: int = 5, documents=DOCUMENTS, questions=QUESTIONS) -> dict
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare semantic, keyword and hybrid retrieval.")
     parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--rerank", action="store_true", help="also evaluate hybrid + cross-encoder re-ranking")
     args = parser.parse_args()
-    print(json.dumps(asyncio.run(evaluate(args.k)), indent=2))
+    print(json.dumps(asyncio.run(evaluate(args.k, rerank=args.rerank)), indent=2))
 
 
 if __name__ == "__main__":

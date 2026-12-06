@@ -15,6 +15,7 @@ from backend.app.services.answer_confidence import similarity
 from backend.app.services.embedding import EmbeddingError, embed_query
 from backend.app.services.hybrid_search import HybridHit, Thresholds, hybrid_search
 from backend.app.services.keyword_search import keyword_search
+from backend.app.services.reranker import RerankerError, rerank
 from backend.app.services.retrieval_filters import CollectionNotFoundError, resolve_document_ids
 from backend.app.services.vector_store import (
     DatabaseAuthorizationError,
@@ -112,6 +113,13 @@ async def _search(db, user_id, payload: RetrievalQuery) -> list[HybridHit]:
     ]
 
 
+async def _rerank(query: str, hits: list[HybridHit], top_k: int) -> tuple[list[HybridHit], dict[str, float]]:
+    """FR-026: re-order already authorized hits by cross-encoder score and keep top_k."""
+    scores = await rerank(query, [hit.chunk.document for hit in hits])
+    order = sorted(range(len(hits)), key=lambda i: (-scores[i], i))[:top_k]
+    return [hits[i] for i in order], {hits[i].chunk.chroma_id: scores[i] for i in order}
+
+
 @router.post("/query", response_model=RetrievalResponse)
 async def retrieve_for_current_user(
     payload: RetrievalQuery,
@@ -119,8 +127,23 @@ async def retrieve_for_current_user(
     db: DbSession,
 ) -> RetrievalResponse:
     started = time.perf_counter()
+    use_reranker = payload.rerank and settings.RERANKER_ENABLED
+    rerank_scores: dict[str, float] = {}
+    note = None
     try:
-        ranked = await _search(db, current_user.id, payload)
+        if use_reranker:
+            # Search more candidates than requested; the re-ranker picks the best top_k.
+            wider = payload.model_copy(update={"top_k": max(payload.top_k, settings.RERANK_CANDIDATES)})
+            candidates = await _search(db, current_user.id, wider)
+            try:
+                ranked, rerank_scores = await _rerank(payload.query, candidates, payload.top_k)
+            except RerankerError:
+                ranked = candidates[: payload.top_k]
+                note = "Re-ranking is unavailable right now; results are in search order."
+        else:
+            ranked = await _search(db, current_user.id, payload)
+            if payload.rerank:
+                note = "Re-ranking is turned off on this server; results are in search order."
     except CollectionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from exc
     except EmbeddingError as exc:
@@ -151,14 +174,17 @@ async def retrieve_for_current_user(
         took_ms=took_ms,
         private_collection_hit=any(hit.chunk.visibility == "private" for hit in ranked),
         no_relevant_results=not ranked,
-        message=None if ranked else "No relevant passages were found for this query.",
+        reranked=bool(rerank_scores),
+        message=note if ranked else "No relevant passages were found for this query.",
         results=[
             RetrievedChunkResponse(
                 chroma_id=hit.chunk.chroma_id,
                 document=hit.chunk.document,
                 distance=hit.distance,
                 # Rank fusion scores are small (about 0.03), so keep more decimals.
-                score=round(hit.score, 6),
+                score=round(rerank_scores.get(hit.chunk.chroma_id, hit.score), 6),
+                rerank_score=(round(rerank_scores[hit.chunk.chroma_id], 6)
+                              if hit.chunk.chroma_id in rerank_scores else None),
                 relevance=round(hit.relevance, 4),
                 rank=rank,
                 semantic_rank=hit.semantic_rank,

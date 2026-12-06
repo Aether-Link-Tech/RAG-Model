@@ -96,6 +96,12 @@ def no_relevance_threshold(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_query_rewrite(monkeypatch):
+    """FR-029 calls the LLM; tests that need it turn it on with a fake model."""
+    monkeypatch.setattr(settings, "REWRITE_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def fake_redis():
     """In-memory Redis for the lockout counter and token blacklist (CI has no Redis)."""
     import fakeredis

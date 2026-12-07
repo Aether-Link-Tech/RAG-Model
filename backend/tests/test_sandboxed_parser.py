@@ -261,6 +261,34 @@ def test_kill_and_remove_container_handles_already_removed():
         assert _kill_and_remove_container("stale-123") is True
 
 
+def test_kill_and_remove_container_waits_when_removal_already_in_progress():
+    """Docker's --rm can already be removing the container: wait for it instead of failing."""
+    in_progress = MagicMock(returncode=1, stderr="Error response from daemon: removal of container c1 is already in progress")
+    still_listed = MagicMock(returncode=0, stdout="c1\n", stderr="")
+    gone = MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("subprocess.run", side_effect=[in_progress, still_listed, gone]) as mock_run, \
+         patch("backend.app.services.document_parser.time.sleep"):
+        assert _kill_and_remove_container("c1", raise_on_failure=True) is True
+
+    assert mock_run.call_args_list[0].args[0] == ["docker", "rm", "-f", "c1"]
+    assert mock_run.call_args_list[1].args[0][:4] == ["docker", "ps", "-a", "--filter"]
+    assert mock_run.call_args_list[1].args[0][4] == "name=^/c1$"
+
+
+def test_kill_and_remove_container_reports_removal_that_never_finishes():
+    """If the container is still there after waiting, it is a real cleanup failure."""
+    in_progress = MagicMock(returncode=1, stderr="Error response from daemon: removal of container c2 is already in progress")
+    still_listed = MagicMock(returncode=0, stdout="c2\n", stderr="")
+
+    with patch("subprocess.run", side_effect=[in_progress, still_listed, in_progress, still_listed]), \
+         patch("backend.app.services.document_parser._REMOVAL_WAIT_SECONDS", 0), \
+         patch("backend.app.services.document_parser.time.sleep"):
+        assert _kill_and_remove_container("c2") is False
+        with pytest.raises(ContainerCleanupError, match="still present after waiting"):
+            _kill_and_remove_container("c2", raise_on_failure=True)
+
+
 # ---------------------------------------------------------------------------
 # Sandboxed Extraction (Mocked Subprocess & Logic)
 # ---------------------------------------------------------------------------

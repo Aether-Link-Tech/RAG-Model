@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Optional, Sequence
 
 import httpx
 
@@ -24,27 +24,42 @@ class LLMError(RuntimeError):
     """User-safe failure of the answer model."""
 
 
-def _payload(messages: Sequence[dict[str, str]], stream: bool) -> dict:
-    return {
+def _payload(
+    messages: Sequence[dict[str, str]],
+    stream: bool,
+    options: Optional[dict] = None,
+    keep_alive: Optional[str] = None,
+) -> dict:
+    payload = {
         "model": settings.LLM_MODEL,
         "messages": list(messages),
         "stream": stream,
         "think": False,  # qwen3: no hidden reasoning block, straight to the answer
-        "options": {"temperature": settings.LLM_TEMPERATURE},
+        "options": {"temperature": settings.LLM_TEMPERATURE, **(options or {})},
     }
+    if keep_alive is not None:
+        payload["keep_alive"] = keep_alive  # how long Ollama keeps the model loaded afterwards
+    return payload
 
 
 def _timeout() -> httpx.Timeout:
     return httpx.Timeout(settings.LLM_TIMEOUT_SECONDS, connect=10.0)
 
 
-async def complete(messages: Sequence[dict[str, str]], retries: int = 2) -> str:
-    """Whole answer in one response."""
+async def complete(
+    messages: Sequence[dict[str, str]],
+    retries: int = 2,
+    options: Optional[dict] = None,
+    keep_alive: Optional[str] = None,
+) -> str:
+    """Whole answer in one response. `options` are extra Ollama options (e.g. num_predict)."""
     url = f"{settings.OLLAMA_BASE_URL}/api/chat"
     for attempt in range(retries + 1):
         try:
             async with httpx.AsyncClient(timeout=_timeout()) as client:
-                response = await client.post(url, json=_payload(messages, stream=False))
+                response = await client.post(
+                    url, json=_payload(messages, stream=False, options=options, keep_alive=keep_alive)
+                )
             if response.status_code == 404:
                 logger.error("LLM model %s is not pulled in Ollama", settings.LLM_MODEL)
                 raise LLMError(UNAVAILABLE)

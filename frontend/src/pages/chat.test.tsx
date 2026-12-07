@@ -591,4 +591,117 @@ describe('chat page', () => {
     expect(await screen.findByText('Omar onboarding question')).toBeInTheDocument();
     expect(screen.queryByText('Sara private payroll notes')).not.toBeInTheDocument();
   });
+
+  it('renders separate clickable numeric citations for multi-source claims with tooltips and focus transfer', async () => {
+    vi.mocked(chat.ask).mockResolvedValueOnce(
+      answer({
+        answer: 'Leave is 20 days [1, 2] and notice is 2 weeks [1][99]. Unknown only [99].',
+        sources: [
+          {
+            marker: 1,
+            document_id: 'doc-1',
+            document_name: 'Handbook.pdf',
+            page: 3,
+            section: 'Leave',
+            source_type: 'text',
+            text: 'Employees get 20 days of annual leave and 2 weeks notice.',
+            score: 0.91,
+            highlight: 'Employees get 20 days of annual leave',
+          },
+          {
+            marker: 2,
+            document_id: 'doc-2',
+            document_name: 'Policy-2026.pdf',
+            page: 5,
+            section: 'PTO',
+            source_type: 'text',
+            text: 'Standard paid time off is 20 days per year.',
+            score: 0.87,
+            highlight: 'Standard paid time off is 20 days per year.',
+          },
+        ],
+      }),
+    );
+
+    renderChat();
+    await userEvent.type(screen.getByLabelText(/your question/i), 'Compare leave policies{Enter}');
+
+    const source1Buttons = await screen.findAllByRole('button', { name: /show source 1: handbook\.pdf/i });
+    const source2Btn = screen.getByRole('button', { name: /show source 2: policy-2026\.pdf/i });
+    expect(source1Buttons).toHaveLength(2);
+    expect(source1Buttons[0]).toHaveTextContent('1');
+    expect(source1Buttons[0]).toHaveAttribute('title', 'Handbook.pdf');
+    expect(source2Btn).toHaveTextContent('2');
+    expect(source2Btn).toHaveAttribute('title', 'Policy-2026.pdf');
+    expect(screen.queryByRole('button', { name: /show source 99/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Unknown only \[99\]\./)).toBeInTheDocument();
+
+    // Keyboard activation moves focus to the expanded SourceCard header button.
+    source2Btn.focus();
+    await userEvent.keyboard('{Enter}');
+    const sourcesPanel = screen.getByRole('complementary', { name: /retrieved sources/i });
+    const card2 = sourcesPanel.querySelector<HTMLElement>('#source-2');
+    expect(card2).toHaveClass('is-highlighted');
+    const card2Head = card2?.querySelector<HTMLButtonElement>('.source-card__head');
+    await waitFor(() => expect(card2Head).toHaveFocus());
+  });
+
+  it('renders clickable numeric citations inside multi-document ComparisonBlock quotes', async () => {
+    vi.mocked(chat.ask).mockResolvedValueOnce(
+      answer({
+        answer: 'Policy A and Policy B contradict each other [1][2].',
+        sources: [
+          {
+            marker: 1,
+            document_id: 'doc-a',
+            document_name: 'PolicyA.pdf',
+            page: 1,
+            section: null,
+            source_type: 'text',
+            text: 'Remote work is not permitted for staff.',
+            score: 0.92,
+            highlight: 'Remote work is not permitted for staff.',
+          },
+          {
+            marker: 2,
+            document_id: 'doc-b',
+            document_name: 'PolicyB.pdf',
+            page: 2,
+            section: null,
+            source_type: 'text',
+            text: 'Remote work is permitted two days per week.',
+            score: 0.89,
+            highlight: 'Remote work is permitted two days per week.',
+          },
+        ],
+        comparison: {
+          relation: 'contradict',
+          documents: ['PolicyA.pdf', 'PolicyB.pdf'],
+          pairs: [
+            {
+              relation: 'contradict',
+              document_a: 'PolicyA.pdf',
+              quote_a: 'Remote work is not permitted for staff.',
+              document_b: 'PolicyB.pdf',
+              quote_b: 'Remote work is permitted two days per week.',
+              similarity: 0.9,
+            },
+          ],
+        },
+      }),
+    );
+
+    renderChat();
+    await userEvent.type(screen.getByLabelText(/your question/i), 'Compare Policy A and Policy B{Enter}');
+
+    const comparisonRegion = (await screen.findByText(/Comparison:/i)).closest('.comparison') as HTMLElement;
+    const compBtnA = within(comparisonRegion).getByRole('button', { name: /show source 1: policya\.pdf/i });
+    const compBtnB = within(comparisonRegion).getByRole('button', { name: /show source 2: policyb\.pdf/i });
+    expect(compBtnA).toHaveTextContent('1');
+    expect(compBtnB).toHaveTextContent('2');
+
+    await userEvent.click(compBtnB);
+    const sourcesPanel = screen.getByRole('complementary', { name: /retrieved sources/i });
+    expect(sourcesPanel.querySelector('#source-2')).toHaveClass('is-highlighted');
+  });
 });

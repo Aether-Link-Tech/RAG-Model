@@ -106,6 +106,27 @@ class Settings(BaseConfig):
     RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
     RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
 
+    # Re-ranking (FR-026): cross-encoder applied when a request asks for rerank=true. It scores
+    # the best RERANK_CANDIDATES search results and keeps top_k of them.
+    RERANKER_ENABLED: bool = os.getenv("RERANKER_ENABLED", "True").lower() in ("true", "1")
+    RERANKER_MODEL: str = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+    RERANKER_ALLOW_DOWNLOAD: bool = os.getenv("RERANKER_ALLOW_DOWNLOAD", "True").lower() in ("true", "1")
+    RERANKER_MAX_LENGTH: int = int(os.getenv("RERANKER_MAX_LENGTH", "512"))
+    RERANK_CANDIDATES: int = int(os.getenv("RERANK_CANDIDATES", "20"))
+
+    # Query rewriting (FR-029): follow-ups are rewritten into standalone questions using the
+    # last REWRITE_HISTORY_TURNS turns. The LLM gets REWRITE_TIMEOUT_MS; after that, or on any
+    # error, the original question is used.
+    REWRITE_ENABLED: bool = os.getenv("REWRITE_ENABLED", "True").lower() in ("true", "1")
+    REWRITE_HISTORY_TURNS: int = int(os.getenv("REWRITE_HISTORY_TURNS", "3"))
+    REWRITE_TIMEOUT_MS: int = int(os.getenv("REWRITE_TIMEOUT_MS", "500"))
+    REWRITE_ANSWER_CHARS: int = int(os.getenv("REWRITE_ANSWER_CHARS", "400"))
+    REWRITE_MAX_CHARS: int = int(os.getenv("REWRITE_MAX_CHARS", "300"))
+    # Short output (a question is ~10-25 tokens) and a model that stays loaded between
+    # requests: both are needed to fit the 500 ms budget on a GPU (a cold start took 18 s).
+    REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
+    REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))

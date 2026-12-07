@@ -43,6 +43,8 @@ class RetrievalQuery(BaseModel):
     filters: Optional[RetrievalFilters] = None
     # FR-027 / AL-233: overrides the configured thresholds for this request; 0 turns them off.
     min_relevance: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    # FR-026 / AL-230: re-order the results with the cross-encoder (slower, more accurate).
+    rerank: bool = False
 
     @field_validator("query")
     @classmethod
@@ -71,7 +73,8 @@ class RetrievedChunkResponse(BaseModel):
     # Cosine distance; null when only keyword search found the chunk.
     distance: Optional[float] = None
     # Results are sorted by score, best first. Its scale depends on the mode: semantic =
-    # cosine similarity in [0, 1]; keyword = BM25 (unbounded); hybrid = rank fusion.
+    # cosine similarity in [0, 1]; keyword = BM25 (unbounded); hybrid = rank fusion. When
+    # the response says reranked=true, score is the re-ranker's score (0 to 1).
     score: float
     # FR-027 / AL-233: normalised to 0-1 in every mode; what the threshold is applied to.
     relevance: float
@@ -79,6 +82,8 @@ class RetrievedChunkResponse(BaseModel):
     # FR-024: position of the chunk in each underlying search, and the BM25 terms it matched.
     semantic_rank: Optional[int] = None
     keyword_rank: Optional[int] = None
+    # FR-026: the re-ranker's score, when re-ranking ran.
+    rerank_score: Optional[float] = None
     matched_terms: list[str] = Field(default_factory=list)
     visibility: Literal["private", "public"]
     metadata: dict[str, Any]
@@ -105,4 +110,6 @@ class RetrievalResponse(BaseModel):
     took_ms: float
     # FR-027 / AL-234: true when nothing relevant enough was found.
     no_relevant_results: bool = False
+    # FR-026: whether results were re-ordered by the re-ranker.
+    reranked: bool = False
     message: Optional[str] = None

@@ -36,7 +36,7 @@ from backend.app.schemas.chat import (
     ConversationDetail,
     ConversationSummary,
 )
-from backend.app.services import conversation_store, qa
+from backend.app.services import conversation_store, qa, query_rewriter
 from backend.app.services.conversation_store import (
     ConversationNotFoundError,
     ConversationPersistenceError,
@@ -83,6 +83,8 @@ async def _events(
     request: Request,
     prepared: qa.PreparedQuestion,
     *,
+    question: str,
+    rewritten_question: str | None,
     user_id: uuid.UUID,
     user_role: str,
     create_if_missing: bool,
@@ -94,6 +96,7 @@ async def _events(
                 yield _sse("token", {"text": value})
             else:
                 assert isinstance(value, ChatAnswer)
+                value = value.model_copy(update={"rewritten_question": rewritten_question})
                 async with _open_rls_session(request, user_id, user_role) as stream_db:
                     async with user_advisory_lock(
                         user_id, exclusive=False, bind=stream_db.get_bind()
@@ -109,7 +112,7 @@ async def _events(
                             stream_db,
                             user_id=user_id,
                             user_role=user_role,
-                            question=prepared.question,
+                            question=question,  # what the user typed, not the rewrite
                             answer=value,
                             create_if_missing=create_if_missing,
                         )
@@ -143,11 +146,17 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
         except ConversationNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+    # FR-029: turn a follow-up into a standalone question before retrieval.
+    rewrite = await query_rewriter.rewrite(db, current_user.id, payload.conversation_id, question)
+    rewritten_question = rewrite.query if rewrite.rewritten else None
+    if rewrite.reason not in ("no_history", "not_needed", "disabled"):
+        logger.info("Query rewrite: %s in %.0f ms", rewrite.reason, rewrite.took_ms)
+
     try:
         prepared = await qa.prepare(
             db,
             current_user.id,
-            question,
+            rewrite.query,
             conversation_id=payload.conversation_id,
             include_public=payload.include_public,
             include_private=payload.include_private,
@@ -163,6 +172,8 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
             _events(
                 request,
                 prepared,
+                question=question,
+                rewritten_question=rewritten_question,
                 user_id=current_user.id,
                 user_role=current_user.role,
                 create_if_missing=create_if_missing,
@@ -173,6 +184,7 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
         )
     try:
         result = await qa.answer(prepared)
+        result = result.model_copy(update={"rewritten_question": rewritten_question})
         async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
             await require_active_user_for_mutation(db, current_user)
             await conversation_store.save_turn(

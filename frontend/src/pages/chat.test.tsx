@@ -134,6 +134,23 @@ describe('chat page', () => {
     await waitFor(() => expect(vi.mocked(chat.ask).mock.calls[1][0].conversation_id).toBe('conv-1'));
   });
 
+  it('opens the evidence inspector from a citation and closes it again (FR-045)', async () => {
+    vi.mocked(chat.ask).mockResolvedValue(answer());
+    renderChat();
+    await userEvent.type(screen.getByLabelText(/your question/i), 'How much leave?{Enter}');
+
+    const citeBtn = await screen.findByRole('button', { name: /show source 1/i });
+    await userEvent.click(citeBtn);
+
+    const inspector = screen.getByRole('dialog', { name: /handbook\.pdf/i });
+    expect(within(inspector).getByText('Leave')).toBeInTheDocument();
+    expect(inspector.querySelector('mark.source-highlight')).toHaveTextContent('Employees get 20 days.');
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(citeBtn).toHaveFocus();
+  });
+
   it('respects the search scope toggles', async () => {
     vi.mocked(chat.ask).mockResolvedValue(answer());
     renderChat();

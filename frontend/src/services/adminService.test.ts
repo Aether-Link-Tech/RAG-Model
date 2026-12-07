@@ -3,16 +3,20 @@ import { AxiosError } from 'axios';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
 }));
 
 import api from './api';
-import { fetchUserHealth, toUserHealth } from './adminService';
+import { fetchUserHealth, toUserHealth, toWipeSummary, unquarantineUser, wipeUser } from './adminService';
 
 const get = vi.mocked(api.get);
+const post = vi.mocked(api.post);
 const httpError = (status: number) => Object.assign(new AxiosError('Request failed'), { response: { status } });
 
-beforeEach(() => get.mockReset());
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+});
 
 describe('toUserHealth', () => {
   it('maps the health endpoint row', () => {
@@ -72,5 +76,59 @@ describe('fetchUserHealth', () => {
     get.mockRejectedValueOnce(httpError(403));
     await expect(fetchUserHealth()).rejects.toBeInstanceOf(AxiosError);
     expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('toWipeSummary', () => {
+  it('maps the backend UserWipeResponse', () => {
+    expect(
+      toWipeSummary('u1', {
+        target_user_id: 'u1', correlation_id: 'c', status: 'active',
+        documents_deleted: 4, collections_deleted: 1, conversations_deleted: 2,
+        public_files_deleted: 1, public_vectors_deleted: 30, public_image_dirs_deleted: 0,
+        private_collection_deleted: true, private_storage_deleted: true, is_retry: false, already_clean: false,
+      }),
+    ).toEqual({
+      target_user_id: 'u1',
+      documents_deleted: 4,
+      collections_deleted: 1,
+      conversations_deleted: 2,
+      public_files_deleted: 1,
+      public_vectors_deleted: 30,
+      private_collection_deleted: true,
+      private_storage_deleted: true,
+      already_clean: false,
+      is_retry: false,
+    });
+  });
+
+  it('falls back to the requested id and zero counts when fields are missing', () => {
+    expect(toWipeSummary('u1', {})).toEqual(
+      expect.objectContaining({ target_user_id: 'u1', documents_deleted: 0, private_storage_deleted: false, already_clean: false }),
+    );
+  });
+});
+
+describe('wipeUser', () => {
+  it('posts confirm: true and returns the summary', async () => {
+    post.mockResolvedValueOnce({ data: { target_user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 } });
+
+    const summary = await wipeUser('u1');
+
+    expect(post).toHaveBeenCalledWith('/admin/users/u1/wipe', { confirm: true });
+    expect(summary).toEqual(expect.objectContaining({ target_user_id: 'u1', documents_deleted: 2, conversations_deleted: 1 }));
+  });
+
+  it('passes server errors through so the page can show them', async () => {
+    post.mockRejectedValueOnce(httpError(403));
+    await expect(wipeUser('u1')).rejects.toBeInstanceOf(AxiosError);
+  });
+});
+
+describe('unquarantineUser', () => {
+  it('posts to the un-quarantine endpoint', async () => {
+    post.mockResolvedValueOnce({ data: {} });
+    await unquarantineUser('u1');
+    expect(post).toHaveBeenCalledWith('/admin/users/u1/unquarantine');
   });
 });

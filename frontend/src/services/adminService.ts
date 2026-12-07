@@ -1,6 +1,6 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
 import api, { hasStatus } from './api';
-import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport } from '../types';
+import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 export interface AuditQuery {
   eventType?: AuditEventType | '';
@@ -93,4 +93,37 @@ export async function fetchUserHealth(): Promise<UserHealthReport> {
     const { data } = await api.get<User[]>('/admin/users');
     return { users: data.filter((user) => !user.is_deleted).map(fromAccount), metricsAvailable: false };
   }
+}
+
+// ---------- AL-274 admin actions: wipe (FR-073 / AL-262) and un-quarantine (FR-074 / AL-268) ----------
+
+// Maps the wipe response onto WipeSummary; missing counts become 0.
+export function toWipeSummary(userId: string, raw: RawHealth): WipeSummary {
+  const count = (value: unknown) => num(value) ?? 0;
+  return {
+    target_user_id: str(raw.target_user_id) ?? userId,
+    documents_deleted: count(raw.documents_deleted),
+    collections_deleted: count(raw.collections_deleted),
+    conversations_deleted: count(raw.conversations_deleted),
+    public_files_deleted: count(raw.public_files_deleted),
+    public_vectors_deleted: count(raw.public_vectors_deleted),
+    private_collection_deleted: raw.private_collection_deleted === true,
+    private_storage_deleted: raw.private_storage_deleted === true,
+    already_clean: raw.already_clean === true,
+    is_retry: raw.is_retry === true,
+  };
+}
+
+/**
+ * Deletes all of one user's data. The backend only needs `confirm: true`;
+ * typing the user's email is checked in the confirmation dialog before this runs.
+ */
+export async function wipeUser(userId: string): Promise<WipeSummary> {
+  const { data } = await api.post<RawHealth>(`/admin/users/${encodeURIComponent(userId)}/wipe`, { confirm: true });
+  return toWipeSummary(userId, data ?? {});
+}
+
+/** Lifts a quarantine after an admin has reviewed the account. */
+export async function unquarantineUser(userId: string): Promise<void> {
+  await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
 }

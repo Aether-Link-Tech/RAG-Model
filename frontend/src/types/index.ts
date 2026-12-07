@@ -81,5 +81,22 @@ export interface UserHealthReport {
   metricsAvailable: boolean;
 }
 
+// AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
+export type AdminUserAction = 'wipe' | 'unquarantine';
+
+// Result of POST /api/v1/admin/users/{id}/wipe (mirrors UserWipeResponse in backend/app/schemas/user.py).
+export interface WipeSummary {
+  target_user_id: string;
+  documents_deleted: number;
+  collections_deleted: number;
+  conversations_deleted: number;
+  public_files_deleted: number;
+  public_vectors_deleted: number;
+  private_collection_deleted: boolean;
+  private_storage_deleted: boolean;
+  already_clean: boolean;
+  is_retry: boolean;
+}
+
 export * from './document';
 export * from './chat';

@@ -75,6 +75,8 @@ class ChatAnswer(BaseModel):
     injection_detected: bool = False
     # EP-06 (additive): set when the question compares two or more documents.
     comparison: Optional[Comparison] = None
+    # FR-029 (additive): the standalone question used for search when a follow-up was rewritten.
+    rewritten_question: Optional[str] = None
 
 
 class PublicAskRequest(BaseModel):

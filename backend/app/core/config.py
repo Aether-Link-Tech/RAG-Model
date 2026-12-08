@@ -200,6 +200,14 @@ class Settings(BaseConfig):
     LOGIN_MAX_FAILED_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "5"))
     LOGIN_LOCKOUT_MINUTES: int = int(os.getenv("LOGIN_LOCKOUT_MINUTES", "15"))
 
+    # Automatic quarantine (FR-074 / AL-267). A quarantined account cannot sign in or
+    # change data, but its documents are kept for review until an admin decides.
+    AUTO_QUARANTINE_ON_MALWARE: bool = os.getenv("AUTO_QUARANTINE_ON_MALWARE", "True").lower() in ("true", "1")
+    # Suspicious upload rejections (bad extension, MIME or file signature, unsafe path)
+    # allowed within the window before the account is quarantined. 0 turns it off.
+    AUTO_QUARANTINE_REJECTION_LIMIT: int = int(os.getenv("AUTO_QUARANTINE_REJECTION_LIMIT", "5"))
+    AUTO_QUARANTINE_WINDOW_MINUTES: int = int(os.getenv("AUTO_QUARANTINE_WINDOW_MINUTES", "10"))
+
     # Google reCAPTCHA v2 (FR-001 / AL-118)
     RECAPTCHA_ENABLED: bool = os.getenv("RECAPTCHA_ENABLED", "True").lower() in ("true", "1")
     RECAPTCHA_SECRET_KEY: str = os.getenv("RECAPTCHA_SECRET_KEY", "")

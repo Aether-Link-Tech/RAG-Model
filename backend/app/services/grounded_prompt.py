@@ -37,7 +37,7 @@ Rules:
 
 # Tags / role words a document could use to break out of the data block or fake a new turn.
 _BREAKOUT = re.compile(r"</?\s*(context|system|assistant|user|instructions?)\s*>", re.IGNORECASE)
-_MARKER = re.compile(r"\[(\d{1,3})\]")
+MARKER_GROUP = re.compile(r"\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\]")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
@@ -110,15 +110,20 @@ def is_insufficient(answer: str) -> bool:
 
 
 def cited_markers(answer: str, n_passages: int) -> list[int]:
-    """Valid markers used in the answer, in first-use order."""
+    """Valid markers used in the answer (including [1, 2] groups), in first-use order."""
     seen: list[int] = []
-    for match in _MARKER.finditer(answer):
-        n = int(match.group(1))
-        if 1 <= n <= n_passages and n not in seen:
-            seen.append(n)
+    for match in MARKER_GROUP.finditer(answer):
+        for part in match.group(1).split(","):
+            n = int(part.strip())
+            if 1 <= n <= n_passages and n not in seen:
+                seen.append(n)
     return seen
 
 
 def drop_invalid_markers(answer: str, n_passages: int) -> str:
     """Remove markers that point to passages that were never given (fabricated citations)."""
-    return _MARKER.sub(lambda m: m.group(0) if 1 <= int(m.group(1)) <= n_passages else "", answer)
+    def _keep(match: re.Match[str]) -> str:
+        valid = [part.strip() for part in match.group(1).split(",") if 1 <= int(part.strip()) <= n_passages]
+        return f"[{', '.join(valid)}]" if valid else ""
+
+    return MARKER_GROUP.sub(_keep, answer)

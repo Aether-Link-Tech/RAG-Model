@@ -28,11 +28,11 @@ from typing import Sequence
 from backend.app.core.config import settings
 from backend.app.services import embedding
 from backend.app.services.context_window import Passage
+from backend.app.services.grounded_prompt import MARKER_GROUP
 
 logger = logging.getLogger(__name__)
 
-_MARKER = re.compile(r"\s*\[(\d{1,3})\]")
-_SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)(?:\s*\[\d{1,3}\])*", re.MULTILINE)
+_MARKER = re.compile(r"\s*" + MARKER_GROUP.pattern)
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 _NEGATION = re.compile(r"\b(not|no|never|cannot|can't|prohibited|forbidden|banned|disallowed)\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-zA-Z][a-zA-Z'-]{2,}")
@@ -69,8 +69,8 @@ class Verification:
 
 def split_sentences(text: str) -> list[str]:
     """Split at . ! ? followed by whitespace (keeps '2026.txt' and '2.5' intact), and at newlines.
-    A trailing [n] marker after the full stop stays with its sentence."""
-    text = re.sub(r"([.!?])\s*((?:\[\d{1,3}\])+)", r" \2\1", text).replace("  ", " ")  # "x. [1]" -> "x [1]."
+    A trailing [n] or [1, 2] marker after the full stop stays with its sentence."""
+    text = re.sub(r"([.!?])\s*((?:\[\d{1,3}(?:\s*,\s*\d{1,3})*\])+)", r" \2\1", text).replace("  ", " ")
     return [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
 
 
@@ -81,7 +81,11 @@ def split_claims(answer: str) -> list[tuple[str, list[int], str]]:
         sentence = raw.strip()
         if not sentence:
             continue
-        markers = [int(m) for m in re.findall(r"\[(\d{1,3})\]", sentence)]
+        markers = [
+            int(part.strip())
+            for group in MARKER_GROUP.findall(sentence)
+            for part in group.split(",")
+        ]
         text = _MARKER.sub("", sentence).strip()
         if text:
             out.append((text, markers, sentence))
@@ -240,10 +244,15 @@ async def verify(answer: str, passages: Sequence[Passage], relational_ok: bool =
         checks.append(ClaimCheck(text, out_markers, supported, round(sup.score, 3), chunk, reason))
         if supported:
             if corrected:
-                bare = re.sub(r"\s*\[\d{1,3}\]", "", sentence).rstrip()
+                bare = _MARKER.sub("", sentence).rstrip()
                 sentence = (f"{bare[:-1]} [{linked}]{bare[-1]}" if bare[-1:] in ".!?" else f"{bare} [{linked}]")
             elif not valid and linked:  # FR-044: show the linked source in the text
-                sentence = f"{sentence.rstrip()} [{linked}]"
+                stripped = sentence.rstrip()
+                sentence = (
+                    f"{stripped[:-1]} [{linked}]{stripped[-1]}"
+                    if stripped[-1:] in ".!?"
+                    else f"{stripped} [{linked}]"
+                )
             kept_sentences.append(sentence)
 
     removed = sum(1 for c in checks if not c.supported)

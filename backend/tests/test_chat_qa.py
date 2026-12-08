@@ -105,6 +105,15 @@ def test_fabricated_markers_are_removed_and_valid_ones_kept():
     assert grounded_prompt.cited_markers(cleaned, 2) == [1, 2]
 
 
+def test_comma_separated_markers_are_extracted_and_pruned():
+    answer = "Both policies agree [1, 2]. Partial [2, 99]. Invalid [99, 100]."
+    cleaned = grounded_prompt.drop_invalid_markers(answer, 2)
+    assert "[1, 2]" in cleaned
+    assert "[2]" in cleaned
+    assert "99" not in cleaned and "100" not in cleaned
+    assert grounded_prompt.cited_markers(cleaned, 2) == [1, 2]
+
+
 def test_reasoning_block_is_stripped():
     assert grounded_prompt.strip_reasoning("<think>hmm</think> Answer [1].") == "Answer [1]."
 
@@ -529,7 +538,7 @@ async def test_statement_combining_facts_of_one_passage_is_supported_and_cited()
     v = await answer_verification.verify(
         "Document A states that full-time staff receive 25 days of paid annual leave and that remote work "
         "is not permitted for any staff.", [passage])
-    assert v.claims[0].supported and v.answer.endswith("[1]")
+    assert v.claims[0].supported and v.answer.endswith("[1].")
 
 
 @pytest.mark.asyncio
@@ -621,6 +630,55 @@ async def test_declined_answer_stays_declined_without_a_close_sentence(monkeypat
     prepared = _prepared([_p(1, "Remote workers must connect through the university VPN, called FIU-Connect.")])
     prepared.question = "How much does lunch cost in the cafeteria"
     assert (await qa.complete_answer(prepared, grounded_prompt.INSUFFICIENT_MARKER)).insufficient
+
+
+def test_finalize_flags_uncited_answer_as_uncertain():
+    prepared = _prepared([_p(1, "Employees receive 22 days of paid leave.", distance=0.1)])
+    result = qa.finalize(prepared, "Employees receive 22 days of paid leave.")
+    assert not result.insufficient
+    assert result.uncertain
+    assert result.uncertain_reason == "The answer did not include explicit source citations."
+
+
+@pytest.mark.asyncio
+async def test_verify_supports_comma_separated_multi_source_markers():
+    passages = [
+        _p(1, "Employees must report data incidents within 24 hours."),
+        _p(2, "All security incidents must be reported to the desk within 24 hours."),
+    ]
+    v = await answer_verification.verify("Report data incidents within 24 hours [1, 2].", passages)
+    assert v.removed == 0
+    assert len(v.claims) == 1
+    assert v.claims[0].supported and v.claims[0].markers == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_uncited_claim_marker_placed_before_punctuation():
+    passages = [_p(1, "Full-time employees receive 22 days of paid annual leave.")]
+    v = await answer_verification.verify("Full-time employees receive 22 days of paid annual leave.", passages)
+    assert v.removed == 0
+    assert v.answer.endswith("[1].")
+
+
+def test_comparison_summary_cites_every_sentence():
+    passages = [
+        _pd("Remote 2026", 0, "Remote work is not permitted for staff."),
+        _pd("Remote 2025", 0, "Remote work is permitted for staff."),
+    ]
+    pair = multi_doc.Pair(
+        "contradict",
+        "Remote 2026.txt",
+        "Remote work is not permitted for staff.",
+        "Remote 2025.txt",
+        "Remote work is permitted for staff.",
+        0.91,
+    )
+    comp = multi_doc.Comparison("contradict", ["Remote 2026.txt", "Remote 2025.txt"], [pair])
+    text, used = multi_doc.summary(comp, passages)
+    assert used == [1, 2]
+    sentences = answer_verification.split_sentences(text)
+    assert len(sentences) == 2
+    assert all(grounded_prompt.cited_markers(s, len(passages)) for s in sentences)
 
 
 # ================================================================ Conversational greetings vs RAG routing

@@ -27,7 +27,7 @@ from backend.app.core.roles import UserRole
 from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
 from backend.app.models.document import Document
 from backend.app.schemas.document import DocumentResponse, PublishResponse, Visibility
-from backend.app.services import audit_log
+from backend.app.services import audit_log, quarantine
 from backend.app.services.document_ingest import (
     document_error_message,
     index_document,
@@ -72,6 +72,12 @@ async def log_security_event(
         reason=reason,
         ip_address=None if ip == "unknown" else ip,
     )
+
+
+async def _count_suspicious_rejection(user_id: uuid.UUID | str, ip: str) -> None:
+    """Suspicious rejections count toward automatic quarantine (FR-074 / AL-267)."""
+    await quarantine.record_suspicious_rejection(user_id, None if ip == "unknown" else ip)
+
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
@@ -325,18 +331,22 @@ async def upload_document(
         _validate_extension_chain(file.filename)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"Extension chain validation failed: {exc.detail}", client_ip)
+        await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
         suffix, mime_type = _resolve_mime(file.filename, file.content_type)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"MIME/Filename validation failed: {exc.detail}", client_ip)
+        await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
         await _validate_file_magic_bytes(file, suffix)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"Magic bytes validation failed: {exc.detail}", client_ip)
+        if file.size != 0:  # an empty file is an honest mistake, not an attack
+            await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
@@ -398,6 +408,7 @@ async def upload_document(
             )
         except UnsafeStoragePathError as exc:
             await log_security_event(user_id_str, filename_str, f"Upload rejected: {exc}", client_ip)
+            await _count_suspicious_rejection(current_user.id, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid filename.",
@@ -437,6 +448,9 @@ async def upload_document(
                     client_ip,
                     safe_filename,
                     exc.signature,
+                )
+                await quarantine.quarantine_for_malware(
+                    current_user.id, exc.signature, None if client_ip == "unknown" else client_ip
                 )
                 raise
 
@@ -869,6 +883,8 @@ async def update_document(
                 str(current_user.id), replacement_name, f"Replacement rejected: {exc.detail}", client_ip,
                 audit_log.REPLACE_REJECTED,
             )
+            if file.size != 0:  # an empty file is an honest mistake, not an attack
+                await _count_suspicious_rejection(current_user.id, client_ip)
             raise
         try:
             file_hash, file_size = await compute_sha256_and_size_stream(
@@ -939,6 +955,7 @@ async def update_document(
                 str(actor_id), replacement_name, f"Replacement rejected: {exc}", client_ip,
                 audit_log.REPLACE_REJECTED,
             )
+            await _count_suspicious_rejection(actor_id, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Document storage path is unsafe; replacement rejected.",
@@ -997,6 +1014,9 @@ async def update_document(
             await log_security_event(
                 str(actor_id), replacement_name, f"Malware detected in replacement: {exc.signature}", client_ip,
                 audit_log.REPLACE_REJECTED,
+            )
+            await quarantine.quarantine_for_malware(
+                actor_id, exc.signature, None if client_ip == "unknown" else client_ip
             )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

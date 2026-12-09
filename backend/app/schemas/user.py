@@ -23,6 +23,8 @@ class UserResponse(BaseModel):
     is_verified: bool
     created_at: datetime
     is_deleted: bool
+    # FR-074: "quarantined" accounts are locked until an admin lifts the quarantine.
+    status: Literal["active", "quarantined"] = "active"
 
     model_config = ConfigDict(from_attributes=True)
 

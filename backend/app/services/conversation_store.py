@@ -16,7 +16,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.rls import configure_rls_context
-from backend.app.models.conversation import Conversation, Message
+from backend.app.models.conversation import Citation, Conversation, Message
 from backend.app.schemas.chat import (
     ChatAnswer,
     ChatSource,
@@ -51,6 +51,57 @@ def derive_title(first_message: str) -> str:
     if len(collapsed) <= MAX_TITLE_LENGTH:
         return collapsed
     return collapsed[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
+
+
+def format_citation_label(source: ChatSource) -> str:
+    """Format a source citation as `[Doc Name, p. X, §Section]` (FR-043 / AL-316)."""
+    parts = [source.document_name]
+    if source.page is not None:
+        parts.append(f"p. {source.page}")
+    if source.section:
+        parts.append(f"§{source.section}")
+    return f"[{', '.join(parts)}]"
+
+
+def build_citation_rows(
+    message_id: uuid.UUID,
+    user_id: uuid.UUID,
+    answer: ChatAnswer,
+    *,
+    created_at: datetime | None = None,
+) -> list[Citation]:
+    """Build normalized `Citation` ORM rows from a completed `ChatAnswer` (FR-043 / AL-316)."""
+    chunk_by_marker: dict[int, str] = {}
+    for claim in answer.claims:
+        if claim.supported and claim.chunk_id:
+            for m in claim.markers:
+                chunk_by_marker.setdefault(m, claim.chunk_id[:128])
+
+    rows: list[Citation] = []
+    seen_markers: set[int] = set()
+    for source in answer.sources:
+        if source.marker < 1 or source.marker in seen_markers:
+            continue
+        try:
+            doc_uuid = uuid.UUID(str(source.document_id))
+        except (ValueError, TypeError):
+            logger.debug("Skipping citation with non-UUID document_id: %r", source.document_id)
+            continue
+        seen_markers.add(source.marker)
+        rows.append(
+            Citation(
+                id=uuid.uuid4(),
+                message_id=message_id,
+                user_id=user_id,
+                marker=source.marker,
+                document_id=doc_uuid,
+                chunk_id=chunk_by_marker.get(source.marker),
+                page=source.page,
+                section=source.section[:255] if source.section else None,
+                created_at=created_at or datetime.now(timezone.utc),
+            )
+        )
+    return rows
 
 
 def serialize_answer_metadata(answer: ChatAnswer) -> dict[str, Any]:
@@ -294,6 +345,15 @@ async def save_turn(
         )
         db.add(user_message)
         db.add(assistant_message)
+        await db.flush()
+        citation_rows = build_citation_rows(
+            assistant_message.id,
+            user_id,
+            answer,
+            created_at=assistant_ts,
+        )
+        if citation_rows:
+            db.add_all(citation_rows)
         await db.commit()
         return conversation, user_message, assistant_message
     except ConversationNotFoundError:

@@ -172,13 +172,19 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
         return [fake_embed(t) for t in texts]
 
     monkeypatch.setattr(qa, "embed_query", embed_query)
-    monkeypatch.setattr(answer_verification.embedding, "embed_texts", embed_texts)
-    state = {"rewrite": "the Aurora X200 laptop", "delay": 0.0, "fail": False, "rewrite_calls": 0}
+    state = {
+        "rewrite": "the Aurora X200 laptop",
+        "delay": 0.0,
+        "fail": False,
+        "rewrite_calls": 0,
+        "rewrite_prompts": [],
+    }
 
     async def complete(messages, retries=2, **kwargs):
         user = messages[1]["content"]
         if "Follow-up question:" in user:
             state["rewrite_calls"] += 1
+            state["rewrite_prompts"].append(user)
             if state["fail"]:
                 raise llm.LLMError("down")
             await asyncio.sleep(state["delay"])
@@ -234,6 +240,77 @@ async def test_its_price_is_resolved_to_the_entity(chat, async_client, test_user
     assert answer["sources"][0]["document_name"] == "Laptops.txt"
 
 
+async def test_follow_up_uses_last_three_turns_in_chronological_order(
+    chat, async_client, test_user: User
+):
+    conversation = await _conversation(async_client, test_user)
+
+    # Add two more standalone turns to build a three-turn history.
+    second = await _ask(
+        async_client, test_user,
+        "How many pages per minute does the Nimbus P5 printer print?",
+        conversation,
+    )
+    third = await _ask(
+        async_client, test_user,
+        "What screen size does the Aurora X200 laptop have?",
+        conversation,
+    )
+
+    assert second["rewritten_question"] is None
+    assert third["rewritten_question"] is None
+
+    # This follow-up refers to the laptop introduced in an earlier turn.
+    answer = await _ask(async_client, test_user, "And its weight?", conversation)
+
+    assert answer["rewritten_question"] == "And the Aurora X200 laptop's weight?"
+    assert chat["rewrite_calls"] == 1
+
+    prompt = chat["rewrite_prompts"][-1]
+
+    # All three previous turns must be present.
+    assert "Which laptop is the Aurora X200" in prompt
+    assert "How many pages per minute does the Nimbus P5 printer print?" in prompt
+    assert "What screen size does the Aurora X200 laptop have?" in prompt
+
+    # They must appear in chronological order.
+    first_pos = prompt.index("Which laptop is the Aurora X200")
+    second_pos = prompt.index("How many pages per minute does the Nimbus P5 printer print?")
+    third_pos = prompt.index("What screen size does the Aurora X200 laptop have?")
+
+    assert first_pos < second_pos < third_pos
+
+    # The context should retain the cited document names.
+    assert "Laptops.txt" in prompt
+    assert "Printers.txt" in prompt
+
+
+async def test_recent_turns_respects_limit_and_returns_oldest_first(
+    chat, async_client, test_user: User
+):
+    conversation = await _conversation(async_client, test_user)
+
+    questions = [
+        "How many pages per minute does the Nimbus P5 printer print?",
+        "What screen size does the Aurora X200 laptop have?",
+    ]
+
+    for question in questions:
+        await _ask(async_client, test_user, question, conversation)
+
+    from backend.tests.conftest import TestingSessionLocal
+    from backend.app.db.rls import configure_rls_context
+
+    async with TestingSessionLocal() as session:
+        await configure_rls_context(session, test_user.id, test_user.role)
+        turns = await query_rewriter.recent_turns(
+            session, test_user.id, uuid.UUID(conversation), 2
+        )
+
+    assert len(turns) == 2
+    assert [turn.question for turn in turns] == questions
+
+
 async def test_standalone_question_skips_the_llm(chat, async_client, test_user: User):
     conversation = await _conversation(async_client, test_user)
     answer = await _ask(async_client, test_user, "How much does the Nimbus P5 printer cost?", conversation)
@@ -249,7 +326,8 @@ async def test_slow_rewrite_is_cut_off_and_original_used(chat, async_client, tes
     started = time.perf_counter()
     answer = await _ask(async_client, test_user, "Tell me about it", conversation)
     assert answer["rewritten_question"] is None
-    assert time.perf_counter() - started < 3.0  # the 5 s model reply was not awaited
+    assert chat["rewrite_calls"] == 1
+    assert time.perf_counter() - started < 3.0
 
 
 async def test_rewrite_budget_is_under_500_ms(chat, test_user: User, monkeypatch, async_client):

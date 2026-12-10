@@ -1,5 +1,5 @@
 // Public landing page (/): overview, theme-aware DotGrid, architecture, LogoLoop stack, connected pipeline, and team.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDown,
@@ -14,7 +14,9 @@ import {
   Menu,
   MessageSquareText,
   ScanText,
+  Send,
   ShieldCheck,
+  TriangleAlert,
   Users,
   X,
 } from 'lucide-react';
@@ -23,11 +25,22 @@ import Logo from '../components/Logo';
 import LogoLoop from '../components/LogoLoop';
 import Magnet from '../components/Magnet';
 import PillNav, { type PillNavItem } from '../components/PillNav';
+import { HighlightedExcerpt } from '../components/SourcesPanel';
 import { AETHER_TECH_LOGOS } from '../components/TechLogos';
 import ThemeSwitch from '../components/ThemeSwitch';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSession } from '../hooks/useSession';
 import { useTheme } from '../hooks/useTheme';
+import { getErrorMessage, hasStatus } from '../services/api';
+import {
+  askPublic,
+  getFreeQuestions,
+  listShowcase,
+  PUBLIC_QUESTION_MAX,
+  type FreeQuestions,
+  type PublicAnswer,
+  type PublicSource,
+} from '../services/publicService';
 
 const FEATURES = [
   {
@@ -112,6 +125,7 @@ const TEAM = [
 
 const LANDING_NAV: PillNavItem[] = [
   { id: 'overview', label: 'Overview', href: '#overview' },
+  { id: 'guest-qa', label: 'Ask', href: '#guest-qa' },
   { id: 'capabilities', label: 'Architecture', href: '#capabilities' },
   { id: 'stack', label: 'Stack', href: '#stack' },
   { id: 'how', label: 'How It Works', href: '#how' },
@@ -124,6 +138,227 @@ const initials = (name: string) =>
     .map((p) => p[0])
     .slice(0, 2)
     .join('');
+
+function AnswerText({ text, onCite }: { text: string; onCite: (marker: number) => void }) {
+  const parts: ReactNode[] = [];
+  const citation = /\[(\d{1,3})\]/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = citation.exec(text))) {
+    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
+    const marker = Number(match[1]);
+    parts.push(
+      <button
+        key={match.index}
+        type="button"
+        className="landing-qa__cite"
+        onClick={() => onCite(marker)}
+        aria-label={`Source ${marker}`}
+      >
+        {marker}
+      </button>,
+    );
+    lastIndex = match.index + match[0].length;
+  }
+
+  parts.push(text.slice(lastIndex));
+  return <p className="landing-qa__answer-text">{parts}</p>;
+}
+
+function SourceCard({
+  source,
+  active,
+}: {
+  source: PublicSource;
+  active: boolean;
+}) {
+  return (
+    <li
+      id={`guest-source-${source.marker}`}
+      className={`landing-qa__source${active ? ' is-active' : ''}`}
+      data-testid="source-card"
+    >
+      <div className="landing-qa__source-head">
+        <span className="landing-qa__source-marker">{source.marker}</span>
+        <strong>{source.document_name}</strong>
+        {source.page !== null && <span>Page {source.page}</span>}
+        {source.section && <span>{source.section}</span>}
+        {source.source_type === 'ocr' && <span>Text from an image</span>}
+      </div>
+      <blockquote>
+        <HighlightedExcerpt text={source.text} highlight={source.highlight} />
+      </blockquote>
+    </li>
+  );
+}
+
+function GuestAskBox() {
+  const [documents, setDocuments] = useState<string[] | null>(null);
+  const [documentsError, setDocumentsError] = useState('');
+  const [quota, setQuota] = useState<FreeQuestions | null>(null);
+  const [quotaError, setQuotaError] = useState('');
+  const [question, setQuestion] = useState('');
+  const [asked, setAsked] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<PublicAnswer | null>(null);
+  const [activeSource, setActiveSource] = useState<number | null>(null);
+  const sourcesRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    listShowcase()
+      .then(setDocuments)
+      .catch((cause: unknown) => setDocumentsError(getErrorMessage(cause, 'Could not load published documents.')));
+    getFreeQuestions()
+      .then(setQuota)
+      .catch((cause: unknown) => setQuotaError(getErrorMessage(cause, 'Could not load the free-question count.')));
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedQuestion = question.trim();
+    if (!trimmedQuestion || loading || documents === null || documents.length === 0 || usedUp) return;
+
+    setLoading(true);
+    setError('');
+    setResult(null);
+    setActiveSource(null);
+    setAsked(trimmedQuestion);
+
+    try {
+      const answer = await askPublic(trimmedQuestion);
+      setResult(answer);
+      setQuota({
+        free_questions_left: answer.free_questions_left,
+        free_questions_limit: answer.free_questions_limit,
+      });
+      setQuotaError('');
+    } catch (cause: unknown) {
+      const message = getErrorMessage(cause, 'The assistant is unavailable right now. Please try again shortly.');
+      if (hasStatus(cause, 429) && /free questions/i.test(message)) {
+        setQuota((current) => ({
+          free_questions_left: 0,
+          free_questions_limit: current?.free_questions_limit ?? 0,
+        }));
+      }
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function focusSource(marker: number) {
+    setActiveSource(marker);
+    sourcesRef.current
+      ?.querySelector<HTMLElement>(`#guest-source-${marker}`)
+      ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  const noDocuments = documents !== null && documents.length === 0;
+  const usedUp = quota !== null && quota.free_questions_left <= 0;
+
+  return (
+    <div className="landing-qa">
+      <div className="landing-qa__documents">
+        <span className="landing-qa__label">Ask about published documents</span>
+        {documents === null && !documentsError && <span>Loading documents…</span>}
+        {documentsError && <p className="landing-qa__error" role="alert">{documentsError}</p>}
+        {noDocuments && <span>No public documents are available yet.</span>}
+        {documents?.map((name) => (
+          <span key={name} className="landing-qa__document">
+            <FileText size={14} aria-hidden="true" /> {name}
+          </span>
+        ))}
+      </div>
+
+      <form className="landing-qa__form" onSubmit={submit}>
+        <MessageSquareText size={19} aria-hidden="true" />
+        <input
+          aria-label="Ask a question"
+          placeholder={
+            noDocuments
+              ? 'Questions open once documents are published'
+              : documentsError
+                ? 'Published documents are unavailable'
+                : 'Ask a question about these documents…'
+          }
+          value={question}
+          maxLength={PUBLIC_QUESTION_MAX}
+          disabled={documents === null || noDocuments || Boolean(documentsError) || usedUp}
+          onChange={(event) => setQuestion(event.target.value)}
+        />
+        <button
+          type="submit"
+          className="button button--primary"
+          disabled={!question.trim() || loading || documents === null || noDocuments || Boolean(documentsError) || usedUp}
+        >
+          {loading ? 'Thinking…' : 'Ask'} <Send size={15} aria-hidden="true" />
+        </button>
+      </form>
+
+      {quota && !noDocuments && !usedUp && (
+        <p className="landing-qa__quota" data-testid="free-questions">
+          <strong>{quota.free_questions_left}</strong> of {quota.free_questions_limit} free questions left today
+          <span>
+            {' · '}
+            <Link to="/signup">Create a free account</Link> or <Link to="/login">sign in</Link> for unlimited questions
+          </span>
+        </p>
+      )}
+      {quotaError && (
+        <p className="landing-qa__quota-error" role="status">
+          Free-question count unavailable. {quotaError}
+        </p>
+      )}
+
+      {usedUp && (
+        <div className="landing-qa__limit" data-testid="sign-in-prompt">
+          <LockKeyhole size={20} aria-hidden="true" />
+          <div>
+            <strong>You have used today&rsquo;s free questions</strong>
+            <p>Sign in to keep asking and save your answers.</p>
+          </div>
+          <Link to="/signup" className="button button--primary">Create account</Link>
+          <Link to="/login" className="button button--ghost">Sign in</Link>
+        </div>
+      )}
+
+      {loading && (
+        <div className="landing-qa__notice" aria-live="polite">
+          Searching the documents and checking every statement…
+        </div>
+      )}
+      {error && !usedUp && <div className="landing-qa__notice is-error" role="alert">{error}</div>}
+      {result && (
+        <div className="landing-qa__result" aria-live="polite" data-testid="public-answer">
+          <p className="landing-qa__question">{asked}</p>
+          {result.insufficient ? (
+            <p className="landing-qa__answer-text">The published documents do not contain enough information to answer this question.</p>
+          ) : (
+            <AnswerText text={result.answer} onCite={focusSource} />
+          )}
+          {result.uncertain && !result.insufficient && (
+            <p className="landing-qa__uncertain">
+              <TriangleAlert size={14} aria-hidden="true" />
+              {result.uncertain_reason || 'Please check the sources: this answer is less certain.'}
+            </p>
+          )}
+          {result.sources.length > 0 && (
+            <ul className="landing-qa__sources" ref={sourcesRef} aria-label="Answer sources">
+              {result.sources.map((source) => (
+                <SourceCard key={source.marker} source={source} active={activeSource === source.marker} />
+              ))}
+            </ul>
+          )}
+          <p className="landing-qa__note">
+            Answers come only from the published documents. Only cited passages are shown; documents cannot be downloaded.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function LandingPage() {
   const { isAuthenticated } = useSession();
@@ -316,6 +551,9 @@ export default function LandingPage() {
                 </>
               ) : (
                 <>
+                  <a href="#guest-qa" className="button button--ghost button--pill button--lg">
+                    Try guest Q&amp;A
+                  </a>
                   <Magnet padding={100} magnetStrength={2}>
                     <Link to="/signup" className="button button--primary button--pill button--lg">
                       Create account <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
@@ -353,6 +591,19 @@ export default function LandingPage() {
             >
               Explore architecture <ArrowDown size={14} aria-hidden="true" />
             </a>
+          </div>
+        </section>
+
+        <section id="guest-qa" className="landing-band landing-band--surface" aria-labelledby="guest-qa-heading">
+          <div className="landing-section">
+            <div className="landing-section__head">
+              <span className="eyebrow">Guest questions</span>
+              <h2 id="guest-qa-heading">Ask the published documents</h2>
+              <p>
+                No account needed. Get a few free questions each day, with cited excerpts from documents selected for public access.
+              </p>
+            </div>
+            <GuestAskBox />
           </div>
         </section>
 

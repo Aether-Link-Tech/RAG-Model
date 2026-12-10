@@ -24,12 +24,13 @@ from backend.app.models.user import User
 from backend.app.schemas.chat import ShowcaseUpdate
 from backend.app.schemas.user import (
     RoleResponse,
+    UserHealthPage,
     UserResponse,
     UserRoleUpdate,
     UserWipeRequest,
     UserWipeResponse,
 )
-from backend.app.services import audit_log
+from backend.app.services import audit_log, user_health
 from backend.app.services.audit_log import EVENT_TYPES
 from backend.app.services.user_wipe import wipe_user_data
 
@@ -45,6 +46,20 @@ router = APIRouter(
 @router.get("/users", response_model=list[UserResponse])
 async def admin_list_users(current_admin: AdminUser, db: DbSession) -> list[User]:
     return await users_api.list_users(current_admin, db)
+
+
+@router.get("/users/health", response_model=UserHealthPage)
+async def admin_user_health(
+    current_admin: AdminUser,
+    db: DbSession,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> UserHealthPage:
+    """Admin-only: status, document count, storage and last activity per user (FR-076 / AL-272).
+
+    Paginated with limit/offset, newest accounts first. Deleted accounts are left out.
+    """
+    return await user_health.list_user_health(db, limit=limit, offset=offset)
 
 
 @router.patch("/users/{user_id}/role", response_model=UserResponse)

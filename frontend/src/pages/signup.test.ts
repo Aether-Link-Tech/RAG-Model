@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validate } from './signup';
 import { precheck } from '../components/UploadPanel';
+import { fileKind } from '../utils/format';
 
 const form = (password: string, confirm = password) => ({ fullName: 'Alex', email: 'alex@example.com', password, confirm });
 
@@ -31,6 +32,19 @@ describe('upload precheck', () => {
   it('allows pdf/docx/txt', () => {
     expect(precheck(file('a.pdf', 10))).toBeNull();
     expect(precheck(file('a.DOCX', 10))).toBeNull();
+  });
+
+  it('allows png/jpg/jpeg images for OCR (FR-084)', () => {
+    expect(precheck(file('scan.png', 10))).toBeNull();
+    expect(precheck(file('photo.JPG', 10))).toBeNull();
+    expect(precheck(file('photo.jpeg', 10))).toBeNull();
+    expect(precheck(file('anim.gif', 10))?.reason).toBe('Only PDF, DOCX, TXT, PNG and JPG files are allowed.');
+  });
+
+  it('shows images with their own file icon kind', () => {
+    expect(fileKind('scan.PNG')).toBe('img');
+    expect(fileKind('photo.jpeg')).toBe('img');
+    expect(fileKind('report.pdf')).toBe('pdf');
   });
 
   it('rejects other types, empty and oversized files', () => {

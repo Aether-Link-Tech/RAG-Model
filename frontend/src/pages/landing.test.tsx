@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,6 +6,15 @@ import { AppRoutes } from '../App';
 import { ToastProvider } from '../components/Toast';
 import { session } from '../services/session';
 import { themeStore } from '../services/theme';
+
+vi.mock('../services/publicService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/publicService')>()),
+  listShowcase: vi.fn(),
+  getFreeQuestions: vi.fn(),
+  askPublic: vi.fn(),
+}));
+
+import * as publicService from '../services/publicService';
 
 function renderAt(path: string) {
   return render(
@@ -18,18 +27,26 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   session.clear();
   localStorage.removeItem('aether.theme');
   themeStore.setPreference('system');
+  vi.mocked(publicService.listShowcase).mockResolvedValue(['library.txt']);
+  vi.mocked(publicService.getFreeQuestions).mockResolvedValue({
+    free_questions_left: 5,
+    free_questions_limit: 5,
+  });
 });
 
 describe('landing page', () => {
-  it('renders hero CTAs, removes public Q&A, and preserves section structure', () => {
+  it('renders the redesigned hero and public guest question box', async () => {
     renderAt('/');
 
     expect(screen.getByRole('heading', { name: /ask your documents/i })).toBeInTheDocument();
-    expect(screen.queryByText(/ask the public documents/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/ask a question/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /ask the published documents/i })).toBeInTheDocument();
+    expect(await screen.findByText('library.txt')).toBeInTheDocument();
+    expect(await screen.findByTestId('free-questions')).toHaveTextContent('5 of 5 free questions left today');
+    expect(screen.getByLabelText(/ask a question/i)).toBeEnabled();
 
     const signInLinks = screen.getAllByRole('link', { name: /^sign in$/i });
     expect(signInLinks.length).toBeGreaterThanOrEqual(1);
@@ -40,6 +57,97 @@ describe('landing page', () => {
     signUpLinks.forEach((link) => expect(link).toHaveAttribute('href', '/signup'));
 
     expect(screen.getByRole('link', { name: /explore architecture/i })).toHaveAttribute('href', '#capabilities');
+    expect(screen.getByRole('link', { name: /try guest q&a/i })).toHaveAttribute('href', '#guest-qa');
+  });
+
+  it('answers a guest question with highlighted source excerpts and no download option', async () => {
+    vi.mocked(publicService.askPublic).mockResolvedValue({
+      answer: 'The library opens at 10 am on weekends [1].',
+      sources: [{
+        marker: 1,
+        document_name: 'library.txt',
+        page: 2,
+        section: 'Opening hours',
+        source_type: 'text',
+        score: 0.8,
+        text: 'On weekends the library opens at 10 am.',
+        highlight: 'the library opens at 10 am',
+      }],
+      insufficient: false,
+      uncertain: false,
+      uncertain_reason: null,
+      free_questions_left: 4,
+      free_questions_limit: 5,
+    });
+
+    renderAt('/');
+    await screen.findByText('library.txt');
+    await userEvent.type(screen.getByLabelText(/ask a question/i), 'When does the library open on weekends?');
+    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
+
+    const answer = await screen.findByTestId('public-answer');
+    expect(publicService.askPublic).toHaveBeenCalledWith('When does the library open on weekends?');
+    expect(within(answer).getByRole('button', { name: 'Source 1' })).toBeInTheDocument();
+    expect(answer.querySelector('mark')).toHaveTextContent('the library opens at 10 am');
+    expect(within(answer).getByText('library.txt')).toBeInTheDocument();
+    expect(within(answer).getByText('Page 2')).toBeInTheDocument();
+    expect(within(answer).getByText('Opening hours')).toBeInTheDocument();
+    expect(within(answer).queryByRole('link', { name: /download/i })).not.toBeInTheDocument();
+    expect(within(answer).queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
+    expect(within(answer).getByText(/cannot be downloaded/i)).toBeInTheDocument();
+    expect(screen.getByTestId('free-questions')).toHaveTextContent('4 of 5 free questions left today');
+  });
+
+  it('prompts guests to sign in or create an account when the free limit is reached', async () => {
+    vi.mocked(publicService.getFreeQuestions).mockResolvedValue({
+      free_questions_left: 0,
+      free_questions_limit: 5,
+    });
+    renderAt('/');
+
+    const prompt = await screen.findByTestId('sign-in-prompt');
+    expect(within(prompt).getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/signup');
+    expect(within(prompt).getByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
+    expect(screen.getByLabelText(/ask a question/i)).toBeDisabled();
+  });
+
+  it('shows the free-limit prompt when the server rejects an over-quota question', async () => {
+    vi.mocked(publicService.askPublic).mockRejectedValue(
+      Object.assign(new Error('x'), {
+        isAxiosError: true,
+        response: {
+          status: 429,
+          data: { detail: 'You have used your 5 free questions for today. Sign in to keep asking.' },
+        },
+      }),
+    );
+    renderAt('/');
+    await screen.findByText('library.txt');
+    await userEvent.type(screen.getByLabelText(/ask a question/i), 'When does it open?');
+    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
+
+    expect(await screen.findByTestId('sign-in-prompt')).toBeInTheDocument();
+    expect(screen.getByLabelText(/ask a question/i)).toBeDisabled();
+  });
+
+  it('shows the server message for a temporary burst limit without marking the daily quota used', async () => {
+    vi.mocked(publicService.askPublic).mockRejectedValue(
+      Object.assign(new Error('x'), {
+        isAxiosError: true,
+        response: {
+          status: 429,
+          data: { detail: 'You are asking very quickly. Please wait a moment, or sign in to keep asking.' },
+        },
+      }),
+    );
+    renderAt('/');
+    await screen.findByText('library.txt');
+    await userEvent.type(screen.getByLabelText(/ask a question/i), 'When does it open?');
+    await userEvent.click(screen.getByRole('button', { name: /^ask/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/please wait a moment/i);
+    expect(screen.queryByTestId('sign-in-prompt')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/ask a question/i)).toBeEnabled();
   });
 
   it('displays the technology stack LogoLoop with genuine project technologies', () => {
@@ -99,16 +207,21 @@ describe('landing page', () => {
     expect(screen.getByRole('link', { name: /open q&a workspace/i })).toHaveAttribute('href', '/chat');
   });
 
-  it('switches and persists Light, Dark, and System appearance modes', async () => {
+  it('keeps guest Q&A available in light and dark appearance modes', async () => {
     renderAt('/');
+    await screen.findByText('library.txt');
+    const askBox = document.querySelector('.landing-qa');
+    expect(askBox).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: /dark appearance/i }));
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(localStorage.getItem('aether.theme')).toBe('dark');
+    expect(askBox).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: /light appearance/i }));
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(localStorage.getItem('aether.theme')).toBe('light');
+    expect(askBox).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: /system appearance/i }));
     expect(localStorage.getItem('aether.theme')).toBe('system');

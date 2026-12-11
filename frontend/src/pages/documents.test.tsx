@@ -187,6 +187,28 @@ describe('documents page', () => {
     expect(within(dialog).getByTestId('rejection-reason')).toHaveTextContent(/virus detected/i);
   });
 
+  it('shows why an owned document failed in its row', async () => {
+    renderAt('/documents');
+    const errors = await screen.findAllByTestId('doc-error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toHaveTextContent('No extractable text found in document');
+  });
+
+  it('uploads an image and explains when it has no readable text (FR-084)', async () => {
+    const message = "This image doesn't contain enough readable text to search. Try a clearer image or upload the document instead.";
+    vi.mocked(docs.uploadDocument).mockResolvedValue(
+      doc({ id: 'img', filename: 'blank.png', mime_type: 'image/png', status: 'failed', error_message: message }),
+    );
+    renderAt('/documents');
+    await screen.findAllByTestId('doc-row');
+    await userEvent.upload(screen.getByTestId('file-input'), new File(['png'], 'blank.png', { type: 'image/png' }));
+    await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
+    await waitFor(() => expect(screen.getAllByTestId('doc-row')).toHaveLength(4));
+    expect(await screen.findByText(/could not process blank\.png/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^uploaded$/i)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('doc-error').some((el) => el.textContent === message)).toBe(true);
+  });
+
   it('uploads with the chosen visibility and shows the new document', async () => {
     vi.mocked(docs.uploadDocument).mockResolvedValue(doc({ id: 'n', filename: 'New.txt', visibility: 'public' }));
     renderAt('/documents');

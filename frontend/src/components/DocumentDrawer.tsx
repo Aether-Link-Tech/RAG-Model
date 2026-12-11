@@ -21,6 +21,7 @@ import {
 } from '../services/documentService';
 import { moveDocument } from '../services/collectionService';
 import { setShowcase } from '../services/adminService';
+import { ALLOWED_EXTENSIONS } from '../services/config';
 import { useSession } from '../hooks/useSession';
 import { getErrorMessage, hasStatus } from '../services/api';
 import { describeUploadError, type UploadRejection } from '../utils/uploadErrors';
@@ -358,7 +359,7 @@ export default function DocumentDrawer({
           ref={replaceInput}
           type="file"
           hidden
-          accept=".pdf,.docx,.txt"
+          accept={ALLOWED_EXTENSIONS.join(',')}
           data-testid="replace-input"
           onChange={(e) => {
             void replace(e.target.files?.[0]);

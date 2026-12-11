@@ -159,6 +159,28 @@ def build_docker_run_command(
     return cmd
 
 
+_REMOVAL_WAIT_SECONDS = 10.0
+
+
+def _wait_until_removed(container_name: str) -> bool:
+    """Poll until Docker no longer lists the container; True once it is gone."""
+    deadline = time.monotonic() + _REMOVAL_WAIT_SECONDS
+    while True:
+        res = subprocess.run(
+            ["docker", "ps", "-a", "--filter", f"name=^/{container_name}$", "--format", "{{.Names}}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode == 0 and not res.stdout.strip():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
 def _kill_and_remove_container(container_name: str, *, raise_on_failure: bool = False) -> bool:
     """Explicitly terminate and remove the sandbox container if still running.
 
@@ -182,6 +204,13 @@ def _kill_and_remove_container(container_name: str, *, raise_on_failure: bool = 
         # If already removed by --rm or prior call, that counts as clean
         if "no such container" in err.lower():
             return True
+        # Docker's --rm auto-removal can start at the same moment as this call (for example
+        # when the container stops right after an output-limit kill). That is not a failure:
+        # wait until the container is really gone instead of reporting a false one.
+        if "already in progress" in err.lower():
+            if _wait_until_removed(container_name):
+                return True
+            err = f"{err} (container still present after waiting {_REMOVAL_WAIT_SECONDS:g}s)"
 
         logger.critical(
             "OPERATIONAL FAILURE: Failed to force-remove container %s (exit %d): %s",

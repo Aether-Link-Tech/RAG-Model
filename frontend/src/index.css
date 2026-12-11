@@ -20,6 +20,8 @@
   --glass-border: rgb(203 213 225 / 85%);
   --glass-drawer-bg: rgb(255 255 255 / 96%);
   --backdrop: rgb(17 24 39 / 42%);
+  --highlight-bg: #fef08a;
+  --highlight-text: #111827;
   --tooltip-bg: #1e293b;
   --tooltip-text: #f8fafc;
   --highlight-bg: #fef08a;
@@ -127,6 +129,8 @@
   --glass-border: rgb(51 65 85 / 85%);
   --glass-drawer-bg: rgb(22 30 46 / 96%);
   --backdrop: rgb(2 6 23 / 68%);
+  --highlight-bg: rgb(250 204 21 / 30%);
+  --highlight-text: #fef9c3;
   --tooltip-bg: #1e293b;
   --tooltip-text: #f8fafc;
   --highlight-bg: rgb(250 204 21 / 24%);

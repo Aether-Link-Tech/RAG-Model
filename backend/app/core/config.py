@@ -114,6 +114,19 @@ class Settings(BaseConfig):
     RERANKER_MAX_LENGTH: int = int(os.getenv("RERANKER_MAX_LENGTH", "512"))
     RERANK_CANDIDATES: int = int(os.getenv("RERANK_CANDIDATES", "20"))
 
+    # Query rewriting (FR-029): follow-ups are rewritten into standalone questions using the
+    # last REWRITE_HISTORY_TURNS turns. The LLM gets REWRITE_TIMEOUT_MS; after that, or on any
+    # error, the original question is used.
+    REWRITE_ENABLED: bool = os.getenv("REWRITE_ENABLED", "True").lower() in ("true", "1")
+    REWRITE_HISTORY_TURNS: int = int(os.getenv("REWRITE_HISTORY_TURNS", "3"))
+    REWRITE_TIMEOUT_MS: int = int(os.getenv("REWRITE_TIMEOUT_MS", "500"))
+    REWRITE_ANSWER_CHARS: int = int(os.getenv("REWRITE_ANSWER_CHARS", "400"))
+    REWRITE_MAX_CHARS: int = int(os.getenv("REWRITE_MAX_CHARS", "300"))
+    # Short output (a question is ~10-25 tokens) and a model that stays loaded between
+    # requests: both are needed to fit the 500 ms budget on a GPU (a cold start took 18 s).
+    REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
+    REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
@@ -186,6 +199,14 @@ class Settings(BaseConfig):
     LOGIN_CAPTCHA_AFTER_FAILURES: int = int(os.getenv("LOGIN_CAPTCHA_AFTER_FAILURES", "3"))
     LOGIN_MAX_FAILED_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "5"))
     LOGIN_LOCKOUT_MINUTES: int = int(os.getenv("LOGIN_LOCKOUT_MINUTES", "15"))
+
+    # Automatic quarantine (FR-074 / AL-267). A quarantined account cannot sign in or
+    # change data, but its documents are kept for review until an admin decides.
+    AUTO_QUARANTINE_ON_MALWARE: bool = os.getenv("AUTO_QUARANTINE_ON_MALWARE", "True").lower() in ("true", "1")
+    # Suspicious upload rejections (bad extension, MIME or file signature, unsafe path)
+    # allowed within the window before the account is quarantined. 0 turns it off.
+    AUTO_QUARANTINE_REJECTION_LIMIT: int = int(os.getenv("AUTO_QUARANTINE_REJECTION_LIMIT", "5"))
+    AUTO_QUARANTINE_WINDOW_MINUTES: int = int(os.getenv("AUTO_QUARANTINE_WINDOW_MINUTES", "10"))
 
     # Google reCAPTCHA v2 (FR-001 / AL-118)
     RECAPTCHA_ENABLED: bool = os.getenv("RECAPTCHA_ENABLED", "True").lower() in ("true", "1")

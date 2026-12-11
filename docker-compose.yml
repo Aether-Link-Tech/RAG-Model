@@ -83,8 +83,10 @@ services:
       - path: .env
         required: false
     # Loopback only (API docs / local tools); browsers use https://localhost via Caddy.
+    # BACKEND_PORT changes only the laptop-side port (default 8000), e.g. when another
+    # project already uses 8000; containers still talk to the backend on 8000.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy

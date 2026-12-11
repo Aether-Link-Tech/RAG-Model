@@ -30,6 +30,8 @@ USER_WIPE_STARTED = "user_wipe_started"
 USER_WIPE_DATA_DELETED = "user_wipe_data_deleted"
 USER_WIPE_COMPLETED = "user_wipe_completed"
 USER_WIPE_FAILED = "user_wipe_failed"
+USER_UNQUARANTINED = "user_unquarantined"  # FR-074 / AL-268: an admin lifted a quarantine
+USER_QUARANTINED = "user_quarantined"  # FR-074 / AL-267: account locked automatically
 
 EVENT_TYPES = (
     UPLOAD_REJECTED,
@@ -42,6 +44,8 @@ EVENT_TYPES = (
     USER_WIPE_DATA_DELETED,
     USER_WIPE_COMPLETED,
     USER_WIPE_FAILED,
+    USER_UNQUARANTINED,
+    USER_QUARANTINED,
 )
 
 _session_factory: async_sessionmaker[AsyncSession] | None = None

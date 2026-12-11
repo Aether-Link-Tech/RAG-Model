@@ -96,14 +96,19 @@ def summary(comparison: "Comparison", passages: Sequence[Passage]) -> tuple[str,
 
     docs = " and ".join(comparison.documents[:2])
     verb = {"agree": "agree", "contradict": "contradict each other", "differ": "differ"}[comparison.relation]
-    lines, used = [f"{docs} {verb}."], []
+    pair_lines: list[str] = []
+    used: list[int] = []
     for pair in comparison.pairs[:3]:
         a, b = marker(pair.quote_a, pair.document_a), marker(pair.quote_b, pair.document_b)
         used += [m for m in (a, b) if m not in used]
         joiner = "and" if pair.relation == "agree" else "while"
-        lines.append(f'{pair.document_a} says "{pair.quote_a.rstrip(".")}" [{a}], {joiner} '
-                     f'{pair.document_b} says "{pair.quote_b.rstrip(".")}" [{b}].')
-    return " ".join(lines), used
+        pair_lines.append(
+            f'{pair.document_a} says "{pair.quote_a.rstrip(".")}" [{a}], {joiner} '
+            f'{pair.document_b} says "{pair.quote_b.rstrip(".")}" [{b}].'
+        )
+    header_tags = "".join(f"[{m}]" for m in used)
+    header = f"{docs} {verb} {header_tags}." if header_tags else f"{docs} {verb}."
+    return " ".join([header, *pair_lines]), used
 
 
 def is_comparison(question: str) -> bool:

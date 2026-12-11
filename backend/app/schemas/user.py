@@ -72,3 +72,27 @@ class UserWipeResponse(BaseModel):
     already_clean: bool
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserHealthItem(BaseModel):
+    """One row of the admin user health dashboard (FR-076 / AL-272)."""
+
+    id: uuid.UUID
+    email: str
+    full_name: str | None = None
+    role: UserRole
+    status: Literal["active", "quarantined"]
+    quarantined: bool
+    document_count: int
+    storage_bytes: int
+    # Latest document or chat activity; null when the user has done neither yet.
+    last_activity: datetime | None = None
+
+
+class UserHealthPage(BaseModel):
+    """A page of GET /api/v1/admin/users/health, newest accounts first."""
+
+    items: list[UserHealthItem]
+    total: int
+    limit: int
+    offset: int

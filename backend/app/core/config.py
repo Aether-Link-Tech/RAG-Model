@@ -262,6 +262,9 @@ class Settings(BaseConfig):
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
+    # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text
+    # to be indexed; below it the upload fails with "not enough readable text".
+    IMAGE_MIN_TEXT_CHARS: int = int(os.getenv("IMAGE_MIN_TEXT_CHARS", "20"))
 
     @property
     def migration_database_url(self) -> str:

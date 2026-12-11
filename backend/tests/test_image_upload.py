@@ -187,7 +187,8 @@ async def test_image_without_enough_text_fails_with_a_clear_message(
     assert body["status"] == "failed"
     assert body["error_message"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
     assert await chunks_of(test_user, body["id"]) == []
-    assert get_private_collection(test_user.id).get(where={"document_id": body["id"]})["ids"] == []
+    collection = get_private_collection(test_user.id)  # None: nothing was ever indexed for this user
+    assert collection is None or collection.get(where={"document_id": body["id"]})["ids"] == []
 
     shown = (await async_client.get(f"/api/v1/documents/{body['id']}", headers=bearer(test_user))).json()
     assert shown["error_message"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE

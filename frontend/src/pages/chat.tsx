@@ -857,7 +857,7 @@ export default function ChatPage() {
                     </span>
                     <h2>No documents loaded</h2>
                     <p className="muted">
-                      Upload a PDF, DOCX, or TXT file to index your knowledge base and ask grounded questions with source citations.
+                      Upload a PDF, DOCX, TXT, PNG or JPG file to index your knowledge base and ask grounded questions with source citations.
                     </p>
                     <Link to="/documents" className="button button--primary">
                       <FileUp size={16} aria-hidden="true" /> Upload documents

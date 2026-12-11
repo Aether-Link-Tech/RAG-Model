@@ -238,7 +238,7 @@ export default function DocumentsPage() {
               <h2>{docs.length === 0 ? 'No documents yet' : 'No documents match'}</h2>
               <span className="muted">
                 {docs.length === 0
-                  ? 'Upload a PDF, DOCX, or TXT file using the upload panel to get started.'
+                  ? 'Upload a PDF, DOCX, TXT, PNG or JPG file using the upload panel to get started.'
                   : 'Try adjusting your search or filter.'}
               </span>
             </div>
@@ -263,6 +263,9 @@ export default function DocumentsPage() {
                           {ext} · {formatBytes(doc.file_size)} · {relativeTime(doc.created_at)}
                           {!doc.is_owner && ' · shared'}
                         </span>
+                        {doc.status === 'failed' && doc.is_owner && doc.error_message && (
+                          <span className="doc-row__error" data-testid="doc-error">{doc.error_message}</span>
+                        )}
                       </span>
                       <span className="doc-row__badges">
                         <VisibilityBadge visibility={doc.visibility} isOwner={doc.is_owner} />

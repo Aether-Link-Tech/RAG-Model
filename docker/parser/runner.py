@@ -283,8 +283,94 @@ def layout_txt(path: Path) -> dict:
     return {"version": 1, "pages": [{"page": 1, "blocks": blocks}], "images": [], "skipped_images": 0}
 
 
+# --- Standalone images (FR-084 / AL-344) ------------------------------------------------
+# A PNG/JPEG upload is decoded only here, inside the sandbox. The pixel count is read from the
+# file header first so an image bomb is refused before any decoding; the picture is then
+# shrunk to OCR size and re-encoded as a clean PNG, which is all the backend ever decodes.
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
+IMAGE_MIME_TYPES = {"image/png", "image/jpeg"}
+MAX_IMAGE_PIXELS = 50_000_000  # about 7000 x 7000
+OCR_MAX_SIDE = 2048  # the OCR models read at most this many pixels per side
+
+
+class ImageRejectedError(ValueError):
+    pass
+
+
+def _png_size(data: bytes):
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and len(data) >= 24:
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    return None
+
+
+def _jpeg_size(data: bytes):
+    if data[:3] != b"\xff\xd8\xff":
+        return None
+    pos = 2
+    while pos + 9 < len(data):
+        if data[pos] != 0xFF:
+            return None
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:  # markers without a length
+            pos += 2
+            continue
+        length = int.from_bytes(data[pos + 2:pos + 4], "big")
+        if length < 2:
+            return None
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):  # start of frame
+            return int.from_bytes(data[pos + 7:pos + 9], "big"), int.from_bytes(data[pos + 5:pos + 7], "big")
+        pos += 2 + length
+    return None
+
+
+def image_header_size(data: bytes):
+    """(width, height) from a PNG or JPEG header without decoding the picture, else None."""
+    return _png_size(data) or _jpeg_size(data)
+
+
+def layout_image(path: Path, include_images: bool = True) -> dict:
+    data = path.read_bytes()
+    size = image_header_size(data)
+    if size is None:
+        raise ImageRejectedError("Not a readable PNG or JPEG image")
+    width, height = size
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise ImageRejectedError(f"Image dimensions {width}x{height} are over the limit")
+    blocks: list[dict] = []
+    collector = _ImageCollector()
+    if include_images:
+        import fitz  # type: ignore  # PyMuPDF
+
+        pix = fitz.Pixmap(data)
+        if (pix.width, pix.height) != (width, height):
+            raise ImageRejectedError("Image header does not match its content")
+        if pix.alpha:
+            pix = fitz.Pixmap(pix, 0)  # drop transparency
+        if pix.colorspace is None or pix.colorspace.n != 3:
+            pix = fitz.Pixmap(fitz.csRGB, pix)
+        while max(pix.width, pix.height) > OCR_MAX_SIDE:
+            pix.shrink(1)  # halves both sides
+        clean, ext = pix.tobytes("png"), "png"
+        if len(clean) > MAX_IMAGE_BYTES:  # photos compress badly as PNG
+            clean, ext = pix.tobytes("jpg", jpg_quality=90), "jpg"
+        index = collector.add(clean, ext, 1, None, pix.width, pix.height)
+        if index is not None:
+            blocks.append({"type": "image", "bbox": None, "image": index})
+    return {"version": 1, "pages": [{"page": 1, "blocks": blocks}], "images": collector.images,
+            "skipped_images": collector.skipped}
+
+
+def _is_image(suffix: str, mime_type: str) -> bool:
+    return suffix in IMAGE_SUFFIXES or mime_type in IMAGE_MIME_TYPES
+
+
 def extract_layout(path: Path, mime_type: str = "", include_images: bool = True) -> dict:
     suffix = path.suffix.lower()
+    if _is_image(suffix, mime_type):
+        return layout_image(path, include_images=include_images)
     if mime_type == "application/pdf" or suffix == ".pdf":
         return layout_pdf(path, include_images=include_images)
     if suffix == ".docx" or mime_type.endswith("wordprocessingml.document"):
@@ -295,7 +381,7 @@ def extract_layout(path: Path, mime_type: str = "", include_images: bool = True)
 
 
 MAX_STDIN_BYTES = 30 * 1024 * 1024  # above the 25 MB upload limit
-STDIN_SUFFIXES = {".txt", ".pdf", ".docx"}
+STDIN_SUFFIXES = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
 
 
 def _read_stdin_to_tmp(suffix: str) -> Path | None:
@@ -347,7 +433,9 @@ def main() -> int:
             return 1
 
     try:
-        if mime_type == "text/plain" or suffix == ".txt":
+        if _is_image(suffix, mime_type):
+            text = ""  # images have no text layer; their text comes from OCR in layout mode
+        elif mime_type == "text/plain" or suffix == ".txt":
             text = extract_txt(file_path)
         elif mime_type == "application/pdf" or suffix == ".pdf":
             text = extract_pdf(file_path)

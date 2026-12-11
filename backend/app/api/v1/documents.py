@@ -104,6 +104,10 @@ ALLOWED_MIME_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".txt": "text/plain",
+    # FR-084 / AL-344: images are read with OCR inside the parser sandbox.
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
 }
 
 STREAM_CHUNK_SIZE = 65536
@@ -140,7 +144,7 @@ def _resolve_mime(filename: str | None, declared: str | None) -> tuple[str, str]
     if suffix not in ALLOWED_MIME_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Only PDF, DOCX, and TXT files are allowed.",
+            detail="Invalid file type. Only PDF, DOCX, TXT, PNG and JPG files are allowed.",
         )
     return suffix, ALLOWED_MIME_TYPES[suffix]
 
@@ -209,6 +213,10 @@ async def _validate_file_magic_bytes(file: UploadFile, suffix: str) -> None:
         # production installs use python-magic for fuller signature detection.
         if header.startswith(b"%PDF-"):
             detected_mime = "application/pdf"
+        elif header.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
+        elif header.startswith(b"\xff\xd8\xff"):
+            detected_mime = "image/jpeg"
         elif header.startswith(b"PK\x03\x04"):
             detected_mime = "application/zip"
         elif b"\x00" in header:

@@ -34,8 +34,9 @@ export function relativeTime(iso: string, now = Date.now()): string {
   return formatDate(iso);
 }
 
-export function fileKind(filename: string): 'pdf' | 'docx' | 'txt' | 'file' {
+export function fileKind(filename: string): 'pdf' | 'docx' | 'txt' | 'img' | 'file' {
   const ext = filename.split('.').pop()?.toLowerCase();
+  if (ext === 'png' || ext === 'jpg' || ext === 'jpeg') return 'img';
   return ext === 'pdf' || ext === 'docx' || ext === 'txt' ? ext : 'file';
 }
 

@@ -48,11 +48,11 @@ def _text(size: int) -> bytes:
 
 
 async def _upload(client: httpx.AsyncClient, user: User, body: bytes, name: str | None = None,
-                  mime: str = "text/plain") -> httpx.Response:
+                  mime: str = "text/plain", visibility: str = "private") -> httpx.Response:
     return await client.post(
         "/api/v1/documents",
         headers=bearer(user),
-        data={"visibility": "private"},
+        data={"visibility": visibility},
         files={"file": (name or f"notes-{uuid.uuid4().hex[:8]}.txt", io.BytesIO(body), mime)},
     )
 
@@ -337,6 +337,37 @@ async def test_upload_fails_closed_when_the_rate_limit_cannot_be_checked(async_c
     assert response.json()["detail"] == upload_limits.RATE_UNAVAILABLE
     assert await _document_sizes(test_user.id) == []
     assert _stored_files() == []
+
+
+# --- per user --------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_another_users_documents_do_not_use_up_your_storage(
+    async_client, test_user, test_user_2, monkeypatch
+):
+    # Public, so RLS lets User A see it: only the owner filter keeps it out of A's total.
+    monkeypatch.setattr(settings, "MAX_USER_STORAGE_BYTES", 1000)
+    assert (await _upload(async_client, test_user_2, _text(900), visibility="public")).status_code == 201
+
+    assert (await _upload(async_client, test_user, _text(600))).status_code == 201
+
+    check = await _check(async_client, test_user, [])
+    assert check.json()["storage_used"] == 600
+    assert check.json()["storage_left"] == 400
+
+
+@pytest.mark.asyncio
+async def test_one_users_upload_rate_does_not_limit_another_user(
+    async_client, test_user, test_user_2, fake_redis, monkeypatch
+):
+    monkeypatch.setattr(settings, "UPLOAD_RATE_MAX_FILES", 1)
+    assert (await _upload(async_client, test_user, _text(200))).status_code == 201
+    assert (await _upload(async_client, test_user, _text(200))).status_code == 429
+
+    assert (await _upload(async_client, test_user_2, _text(200))).status_code == 201
+    assert await fake_redis.get(f"upload_rate:files:{test_user.id}") == "1"
+    assert await fake_redis.get(f"upload_rate:files:{test_user_2.id}") == "1"
 
 
 # --- mixed batch -----------------------------------------------------------------------------

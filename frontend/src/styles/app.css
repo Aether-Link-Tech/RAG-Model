@@ -511,6 +511,7 @@
 }
 
 .badge--processing,
+.badge--queued,
 .badge--pending {
   border-color: var(--accent-border);
   background: var(--accent-soft);

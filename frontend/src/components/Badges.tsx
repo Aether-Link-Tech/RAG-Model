@@ -3,6 +3,7 @@ import type { DocumentStatus, DocumentVisibility } from '../types';
 
 const STATUS = {
   pending: { label: 'Queued', Icon: Clock },
+  queued: { label: 'Queued', Icon: Clock },
   processing: { label: 'Processing', Icon: null },
   indexed: { label: 'Ready', Icon: CircleCheck },
   failed: { label: 'Failed', Icon: CircleAlert },

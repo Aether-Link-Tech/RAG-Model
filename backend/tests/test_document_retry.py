@@ -81,7 +81,7 @@ async def test_owner_retries_failed_document_and_queues_existing_file(
     )
 
     assert response.status_code == 202, response.text
-    assert response.json()["status"] == "processing"
+    assert response.json()["status"] == "queued"
     assert response.json()["error_message"] is None
     assert dispatches == [(str(document.id), str(test_user.id), test_user.role)]
     assert file_path.read_text(encoding="utf-8") == "already uploaded file"

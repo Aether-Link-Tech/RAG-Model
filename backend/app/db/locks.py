@@ -191,3 +191,23 @@ async def require_active_user_for_mutation(
             detail="User account is quarantined or inactive",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+def user_processing_lock_key(user_id: uuid.UUID | str) -> int:
+    """Key of the per-user processing-slot lock (FR-087), separate from the wipe lock key."""
+    normalized = uuid.UUID(str(user_id))
+    digest = hashlib.sha256(f"user_processing:{normalized}".encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], byteorder="big", signed=True)
+
+
+async def lock_user_processing(db: AsyncSession, user_id: uuid.UUID | str) -> None:
+    """Hold the user's processing-slot lock until the current transaction ends (FR-087).
+
+    A worker counts the user's documents in 'processing' and claims a slot in the same
+    transaction, so two workers can never take the same last free slot.
+    """
+    if not isinstance(db, AsyncSession) or db.get_bind().dialect.name != "postgresql":
+        return
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": user_processing_lock_key(user_id)}
+    )

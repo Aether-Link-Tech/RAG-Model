@@ -64,6 +64,7 @@ from backend.app.services.hash_service import (
     FileSizeLimitExceededError,
     compute_sha256_and_size_stream,
 )
+from backend.app.services.processing_queue import fail_stuck_documents, start_processing
 from backend.app.services.vector_store import delete_document_chunks, rename_document_chunks
 
 logger = logging.getLogger(__name__)
@@ -514,7 +515,7 @@ async def upload_document(
                 mime_type=mime_type,
                 file_size=written_bytes,
                 file_hash=file_hash,
-                status="pending",
+                status="queued",  # FR-087: waits for one of the owner's processing slots
                 visibility=visibility,
                 collection_id=target_collection_id,
             )
@@ -706,6 +707,12 @@ async def _resolve_collection_field(
     return True, collection.id
 
 
+async def _fail_stuck_documents(db: DbSession, user_id: uuid.UUID) -> None:
+    """FR-087: the caller's documents stuck in processing past their deadline become failed."""
+    if await fail_stuck_documents(db, user_id):
+        await db.commit()
+
+
 @router.get("", response_model=list[DocumentResponse])
 async def list_documents(
     db: DbSession,
@@ -714,6 +721,7 @@ async def list_documents(
 ) -> list[DocumentResponse]:
     """List own and public documents. With `collection_id` (a UUID or
     "uncategorized"), list only the caller's own documents in that collection."""
+    await _fail_stuck_documents(db, current_user.id)
     query = select(Document).where(
         or_(
             Document.user_id == current_user.id,
@@ -736,6 +744,7 @@ async def get_document(
     db: DbSession,
     current_user: CurrentUser,
 ) -> DocumentResponse:
+    await _fail_stuck_documents(db, current_user.id)
     return _to_response(
         await _accessible_document(db, current_user.id, document_id), current_user.id
     )
@@ -754,6 +763,8 @@ async def retry_document(
     """Queue processing again for one of the caller's own failed documents."""
     async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
         await require_active_user_for_mutation(db, current_user)
+        # FR-087: a document stuck in processing past its deadline can be retried at once.
+        await _fail_stuck_documents(db, current_user.id)
         document = await _accessible_document(db, current_user.id, document_id)
         if document.user_id != current_user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -763,7 +774,7 @@ async def retry_document(
                 detail="Only failed documents can be retried.",
             )
 
-        document.status = "processing"
+        document.status = "queued"
         document.error_message = None
         await db.commit()
         try:
@@ -1135,7 +1146,7 @@ async def update_document(
             document.mime_type = mime_type
             document.file_size = written_bytes
             document.file_hash = file_hash
-            document.status = "processing"
+            document.status = "queued"
             document.error_message = None
             if move_collection:
                 document.collection_id = target_collection_id
@@ -1316,6 +1327,7 @@ async def delete_document(
             try:
                 restored_document = await db.get(Document, document_id)
                 if restored_document is not None:
+                    start_processing(restored_document)  # FR-087: a fresh deadline for this run
                     await index_document(db, restored_document)
             except Exception:
                 logger.exception("Could not restore document index after delete failure")

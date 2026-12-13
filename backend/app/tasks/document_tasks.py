@@ -17,6 +17,7 @@ from backend.app.services.document_ingest import (
 from backend.app.services.document_images import remove_image_files
 from backend.app.services.embedding import EmbeddingError
 from backend.app.services.near_duplicate import NearDuplicateError
+from backend.app.services.processing_queue import claim_processing_slot, time_limit_message
 from backend.app.services.storage_paths import resolve_document_file_path
 from backend.app.services.vector_store import delete_document_chunks
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -40,20 +41,40 @@ WorkerSessionLocal = async_sessionmaker(
 )
 
 
+class ProcessingTimeLimitExceeded(Exception):
+    """The document took longer than its size-based time limit (FR-087)."""
+
+
+async def _index_within_time_limit(db: AsyncSession, document: Document, limit: int) -> None:
+    """Index `document`, cancelling the work after `limit` seconds.
+
+    On cancel the indexer marks the document failed and stops the parser sandbox. Only this
+    time limit becomes ProcessingTimeLimitExceeded; other timeouts keep their own handling.
+    """
+    timeout = asyncio.timeout(limit)
+    try:
+        async with timeout:
+            await index_document(db, document)
+    except TimeoutError:
+        if timeout.expired():
+            raise ProcessingTimeLimitExceeded() from None
+        raise
+
+
 async def _process_document(
     document_id: uuid.UUID,
     user_id: uuid.UUID,
     user_role: str,
-) -> None:
+) -> bool:
+    """Process one document. Returns True when it must wait for a free processing slot."""
     async with WorkerSessionLocal() as db:
         try:
             await configure_rls_context(db, user_id, user_role)
             bind = db.get_bind() if hasattr(db, "get_bind") else None
             if bind is not None:
                 async with user_advisory_lock(user_id, exclusive=False, bind=bind):
-                    await _process_document_locked(db, document_id, user_id)
-            else:
-                await _process_document_locked(db, document_id, user_id)
+                    return await _process_document_locked(db, document_id, user_id)
+            return await _process_document_locked(db, document_id, user_id)
         finally:
             clear_rls_context(db)
 
@@ -62,14 +83,14 @@ async def _process_document_locked(
     db: AsyncSession,
     document_id: uuid.UUID,
     user_id: uuid.UUID,
-) -> None:
+) -> bool:
     if not await is_user_active_for_indexing(db, user_id):
         logger.info(
             "Indexing aborted: user %s is quarantined or deleted (document %s)",
             user_id,
             document_id,
         )
-        return
+        return False
 
     document = await db.get(Document, document_id)
     if document is None:
@@ -78,10 +99,16 @@ async def _process_document_locked(
             document_id,
             user_id,
         )
-        return
+        return False
+
+    # FR-087: at most MAX_PROCESSING_PER_USER documents of a user process at once.
+    limit = await claim_processing_slot(db, document)
+    if limit is None:
+        logger.info("No free processing slot for user %s; document %s stays queued", user_id, document_id)
+        return True
 
     try:
-        await index_document(db, document)
+        await _index_within_time_limit(db, document, limit)
     except UserQuarantinedError:
         await db.rollback()
         logger.info(
@@ -89,12 +116,22 @@ async def _process_document_locked(
             user_id,
             document_id,
         )
-        return
+        return False
+    except ProcessingTimeLimitExceeded:
+        logger.warning("Processing of document %s passed its %s s time limit", document_id, limit)
+        await db.rollback()
+        if not await is_user_active_for_indexing(db, user_id):
+            return False
+        document = await db.get(Document, document_id)
+        if document is not None:
+            document.status = "failed"
+            document.error_message = time_limit_message(document.file_size)
+            await db.commit()
     except NearDuplicateError as exc:
         logger.exception("Indexing of %s rejected as near-duplicate", document_id)
         if not await is_user_active_for_indexing(db, user_id):
             await db.rollback()
-            return
+            return False
         owner_id = document.user_id
         document.status = "failed"
         document.error_message = document_error_message(exc)
@@ -150,12 +187,13 @@ async def _process_document_locked(
         logger.exception("Unexpected indexing failure for document %s", document_id)
         await db.rollback()
         if not await is_user_active_for_indexing(db, user_id):
-            return
+            return False
         document = await db.get(Document, document_id)
         if document is not None:
             document.status = "failed"
             document.error_message = document_error_message(exc)
             await db.commit()
+    return False
 
 
 GAVE_UP_MESSAGE = "Processing failed after several attempts. Please upload the document again."
@@ -202,11 +240,16 @@ async def _process_and_dispose(
     document_id: uuid.UUID,
     user_id: uuid.UUID,
     user_role: str,
-) -> None:
+) -> bool:
     try:
-        await _process_document(document_id, user_id, user_role)
+        return await _process_document(document_id, user_id, user_role)
     finally:
         await worker_engine.dispose()
+
+
+# Celery kills a job after this long: a backstop for work the size-based time limit (at most
+# PROCESSING_TIME_LIMIT_MAX_SECONDS) cannot interrupt. Its document is then failed as stuck.
+HARD_TIME_LIMIT_SECONDS = settings.PROCESSING_TIME_LIMIT_MAX_SECONDS + 300
 
 
 @celery_app.task(
@@ -219,16 +262,27 @@ async def _process_and_dispose(
     retry_backoff_max=300,
     retry_jitter=True,
     max_retries=3,
+    time_limit=HARD_TIME_LIMIT_SECONDS,
 )
 def process_document(
     document_id: str,
     user_id: str,
     user_role: str = "user",
 ) -> None:
-    asyncio.run(
+    must_wait = asyncio.run(
         _process_and_dispose(
             uuid.UUID(document_id),
             uuid.UUID(user_id),
             user_role,
         )
+    )
+    if must_wait:
+        requeue_processing(document_id, user_id, user_role)
+
+
+def requeue_processing(document_id: str, user_id: str, user_role: str) -> None:
+    """No processing slot is free: the document stays queued and its job runs again later."""
+    process_document.apply_async(
+        args=[document_id, user_id, user_role],
+        countdown=settings.PROCESSING_QUEUE_RETRY_SECONDS,
     )

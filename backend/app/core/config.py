@@ -59,6 +59,16 @@ class Settings(BaseConfig):
     CELERY_TASK_ALWAYS_EAGER: bool = os.getenv(
         "CELERY_TASK_ALWAYS_EAGER", "False"
     ).lower() in ("true", "1")
+    # Processing queue (FR-087 / AL-358): documents processing at once per user (the rest
+    # wait 'queued' and try again every PROCESSING_QUEUE_RETRY_SECONDS), and the processing
+    # time limit: base + per 100 MB of file, at most PROCESSING_TIME_LIMIT_MAX_SECONDS.
+    MAX_PROCESSING_PER_USER: int = int(os.getenv("MAX_PROCESSING_PER_USER", "2"))
+    PROCESSING_QUEUE_RETRY_SECONDS: int = int(os.getenv("PROCESSING_QUEUE_RETRY_SECONDS", "15"))
+    PROCESSING_TIME_LIMIT_BASE_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_BASE_SECONDS", "300"))
+    PROCESSING_TIME_LIMIT_PER_100MB_SECONDS: int = int(
+        os.getenv("PROCESSING_TIME_LIMIT_PER_100MB_SECONDS", "60")
+    )
+    PROCESSING_TIME_LIMIT_MAX_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_MAX_SECONDS", "1800"))
 
     # ChromaDB
     CHROMA_HOST: str = os.getenv("CHROMA_HOST", "localhost")

@@ -67,7 +67,7 @@ export default function DocumentsPage() {
   }, [load, loadCollections]);
 
   // Keep polling while anything is still being processed.
-  const busyCount = docs?.filter((d) => d.status === 'pending' || d.status === 'processing').length ?? 0;
+  const busyCount = docs?.filter((d) => d.status === 'pending' || d.status === 'queued' || d.status === 'processing').length ?? 0;
   useEffect(() => {
     if (!busyCount) return;
     const timer = setInterval(() => void load(true), 3000);
@@ -321,7 +321,7 @@ export default function DocumentsPage() {
         }}
         onChanged={(doc) => {
           upsert(doc);
-          if (doc.status === 'processing') toast.info('Re-indexing', 'The document will be searchable again shortly.');
+          if (doc.status === 'queued' || doc.status === 'processing') toast.info('Re-indexing', 'The document will be searchable again shortly.');
         }}
         onPublished={(oldId, doc) => {
           setDocs((list) => [doc, ...(list ?? []).filter((d) => d.id !== oldId && d.id !== doc.id)]);

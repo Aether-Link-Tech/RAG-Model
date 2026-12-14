@@ -134,6 +134,9 @@ def isolate_storage(tmp_path, monkeypatch):
 def stub_rag_indexing(monkeypatch):
     """Decouple upload/deduplication tests from external Ollama/Chroma inference."""
     async def _noop_index_document(db: AsyncSession, document: Document) -> Document:
+        # Ends like a successful run, so the document frees its processing slot (FR-087).
+        document.status = "indexed"
+        await db.commit()
         return document
 
     def _noop_delete_document_chunks(*args, **kwargs) -> None:

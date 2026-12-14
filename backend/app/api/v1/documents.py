@@ -24,10 +24,21 @@ from backend.app.api.deps import CurrentUser, DbSession
 from backend.app.api.v1.collections import get_owned_collection
 from backend.app.core.config import settings
 from backend.app.core.roles import UserRole
-from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
+from backend.app.db.locks import (
+    lock_user_storage,
+    require_active_user_for_mutation,
+    user_advisory_lock,
+)
 from backend.app.models.document import Document
-from backend.app.schemas.document import DocumentResponse, PublishResponse, Visibility
-from backend.app.services import audit_log, quarantine
+from backend.app.schemas.document import (
+    DocumentResponse,
+    PublishResponse,
+    UploadCheckFileResult,
+    UploadCheckRequest,
+    UploadCheckResponse,
+    Visibility,
+)
+from backend.app.services import audit_log, quarantine, upload_limits
 from backend.app.services.document_ingest import (
     document_error_message,
     index_document,
@@ -53,6 +64,7 @@ from backend.app.services.hash_service import (
     FileSizeLimitExceededError,
     compute_sha256_and_size_stream,
 )
+from backend.app.services.processing_queue import fail_stuck_documents, start_processing
 from backend.app.services.vector_store import delete_document_chunks, rename_document_chunks
 
 logger = logging.getLogger(__name__)
@@ -132,6 +144,17 @@ def _max_size_message() -> str:
     max_mb = settings.MAX_UPLOAD_BYTES / (1024 * 1024)
     label = f"{int(max_mb)}MB" if max_mb.is_integer() else f"{max_mb:.1f}MB"
     return f"File size exceeds maximum limit of {label}."
+
+
+def _upload_size(file: UploadFile) -> int:
+    """Size of a received upload (Starlette sets ``file.size``; measured if it did not)."""
+    if file.size is not None:
+        return file.size
+    position = file.file.tell()
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(position)
+    return size
 
 
 def _resolve_mime(filename: str | None, declared: str | None) -> tuple[str, str]:
@@ -337,6 +360,10 @@ async def upload_document(
             detail=_max_size_message(),
         )
 
+    # FR-087: the rate limit runs before the file checks below, so a refused (429) upload
+    # never reaches the suspicious-rejection counter of automatic quarantine.
+    await upload_limits.count_upload(current_user.id, _upload_size(file))
+
     try:
         _validate_extension_chain(file.filename)
     except HTTPException as exc:
@@ -403,6 +430,13 @@ async def upload_document(
                 detail=_duplicate_conflict_detail(visibility),
             )
 
+        # FR-087: fail fast before the file is stored and scanned; checked again under the lock.
+        try:
+            await upload_limits.check_storage(db, current_user.id, file_size)
+        except HTTPException:
+            await log_security_event(user_id_str, filename_str, "Storage limit exceeded", client_ip)
+            raise
+
         document_id = uuid.uuid4()
         safe_filename = Path(file.filename or f"{document_id}{suffix}").name
         try:
@@ -464,6 +498,15 @@ async def upload_document(
                 )
                 raise
 
+            # FR-087: final storage check under the per-user storage lock, which is held
+            # until the commit below, so a simultaneous upload cannot use the same free space.
+            await lock_user_storage(db, current_user.id)
+            try:
+                await upload_limits.check_storage(db, current_user.id, written_bytes)
+            except HTTPException:
+                await log_security_event(user_id_str, filename_str, "Storage limit exceeded", client_ip)
+                raise
+
             os.replace(tmp_path, file_path)
 
             document = Document(
@@ -474,7 +517,7 @@ async def upload_document(
                 mime_type=mime_type,
                 file_size=written_bytes,
                 file_hash=file_hash,
-                status="pending",
+                status="queued",  # FR-087: waits for one of the owner's processing slots
                 visibility=visibility,
                 collection_id=target_collection_id,
             )
@@ -556,6 +599,74 @@ async def upload_document(
         return _to_response(document, current_user.id)
 
 
+def _check_planned_file(name: str, size: int) -> str | None:
+    """Why a chosen file would be refused (name, type, size), or None if it may be sent."""
+    try:
+        _validate_extension_chain(name)
+        _resolve_mime(name, None)
+    except HTTPException as exc:
+        return str(exc.detail)
+    if size == 0:
+        return "Uploaded file is empty (0 bytes)."
+    if size > settings.MAX_UPLOAD_BYTES:
+        return _max_size_message()
+    return None
+
+
+@router.post("/upload-check", response_model=UploadCheckResponse)
+async def check_upload_batch(
+    payload: UploadCheckRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UploadCheckResponse:
+    """Check a planned batch before any file is sent (FR-087 / AL-357).
+
+    The whole batch is refused when it has too many files (400), does not fit into the
+    storage left (413) or into the current upload rate windows (429 with Retry-After).
+    Files with a bad name, type or size are reported one by one, so the others can still be
+    uploaded. Only names and sizes are checked here: every upload is checked again in full.
+    Nothing is counted, and an empty list just returns the limits and what is left.
+    """
+    max_files = settings.UPLOAD_BATCH_MAX_FILES
+    if len(payload.files) > max_files:
+        extra = len(payload.files) - max_files
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"You can upload up to {max_files} files at a time. "
+                f"Remove {extra} file{'' if extra == 1 else 's'} and try again."
+            ),
+        )
+
+    results = []
+    for planned in payload.files:
+        reason = _check_planned_file(planned.name, planned.size)
+        results.append(
+            UploadCheckFileResult(name=planned.name, size=planned.size, ok=reason is None, reason=reason)
+        )
+    accepted = [r for r in results if r.ok]
+    needed = sum(r.size for r in accepted)
+
+    used = await upload_limits.storage_used(db, current_user.id)
+    left = upload_limits.storage_left(used)
+    if left is not None and needed > left:
+        raise upload_limits.storage_refusal(needed, used, files=len(accepted))
+
+    room = await upload_limits.rate_room(current_user.id)
+    upload_limits.check_batch_rate(room, len(accepted), needed)
+
+    return UploadCheckResponse(
+        max_files_per_batch=max_files,
+        max_file_size=settings.MAX_UPLOAD_BYTES,
+        storage_limit=max(0, settings.MAX_USER_STORAGE_BYTES),
+        storage_used=used,
+        storage_left=left,
+        uploads_left=room.uploads_left,
+        upload_bytes_left=room.bytes_left,
+        files=results,
+    )
+
+
 def _to_response(document: Document, caller_id: uuid.UUID) -> DocumentResponse:
     """Serialize a document for `caller_id`, hiding the uploader of documents they don't own."""
     owned = document.user_id == caller_id
@@ -598,6 +709,12 @@ async def _resolve_collection_field(
     return True, collection.id
 
 
+async def _fail_stuck_documents(db: DbSession, user_id: uuid.UUID) -> None:
+    """FR-087: the caller's documents stuck in processing past their deadline become failed."""
+    if await fail_stuck_documents(db, user_id):
+        await db.commit()
+
+
 @router.get("", response_model=list[DocumentResponse])
 async def list_documents(
     db: DbSession,
@@ -606,6 +723,7 @@ async def list_documents(
 ) -> list[DocumentResponse]:
     """List own and public documents. With `collection_id` (a UUID or
     "uncategorized"), list only the caller's own documents in that collection."""
+    await _fail_stuck_documents(db, current_user.id)
     query = select(Document).where(
         or_(
             Document.user_id == current_user.id,
@@ -628,6 +746,7 @@ async def get_document(
     db: DbSession,
     current_user: CurrentUser,
 ) -> DocumentResponse:
+    await _fail_stuck_documents(db, current_user.id)
     return _to_response(
         await _accessible_document(db, current_user.id, document_id), current_user.id
     )
@@ -646,6 +765,8 @@ async def retry_document(
     """Queue processing again for one of the caller's own failed documents."""
     async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
         await require_active_user_for_mutation(db, current_user)
+        # FR-087: a document stuck in processing past its deadline can be retried at once.
+        await _fail_stuck_documents(db, current_user.id)
         document = await _accessible_document(db, current_user.id, document_id)
         if document.user_id != current_user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -655,7 +776,7 @@ async def retry_document(
                 detail="Only failed documents can be retried.",
             )
 
-        document.status = "processing"
+        document.status = "queued"
         document.error_message = None
         await db.commit()
         try:
@@ -883,6 +1004,17 @@ async def update_document(
 
         replacement_name = filename or Path(file.filename or document.filename).name
         replacement_name = Path(replacement_name).name
+        old_size = document.file_size
+        # FR-087: same size check and upload rate limit as a new upload, before the
+        # suspicious-file checks, so a refused (429) replacement never counts toward quarantine.
+        upload_size = _upload_size(file)
+        if upload_size > settings.MAX_UPLOAD_BYTES:
+            await log_security_event(
+                str(actor_id), replacement_name, "Replacement exceeds the size limit", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_max_size_message())
+        await upload_limits.count_upload(actor_id, upload_size)
         # A replacement goes through the same validation chain as a new upload.
         try:
             _validate_extension_chain(replacement_name)
@@ -938,6 +1070,16 @@ async def update_document(
                 ),
             )
 
+        # FR-087: the replaced file's space is freed, so only the difference must fit.
+        try:
+            await upload_limits.check_storage(db, actor_id, file_size, replacing=old_size)
+        except HTTPException:
+            await log_security_event(
+                str(actor_id), replacement_name, "Storage limit exceeded", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise
+
         visibility: Visibility = "public" if document.visibility == "public" else "private"
         old_path = document.file_path
         try:
@@ -989,6 +1131,16 @@ async def update_document(
                 doc_id,
                 visibility=visibility,
             )
+            # FR-087: final storage check under the per-user lock, held until the commit below.
+            await lock_user_storage(db, actor_id)
+            try:
+                await upload_limits.check_storage(db, actor_id, written_bytes, replacing=old_size)
+            except HTTPException:
+                await log_security_event(
+                    str(actor_id), replacement_name, "Storage limit exceeded", client_ip,
+                    audit_log.REPLACE_REJECTED,
+                )
+                raise
             os.replace(temporary_path, replacement_path)
 
             document.filename = replacement_name
@@ -996,7 +1148,7 @@ async def update_document(
             document.mime_type = mime_type
             document.file_size = written_bytes
             document.file_hash = file_hash
-            document.status = "processing"
+            document.status = "queued"
             document.error_message = None
             if move_collection:
                 document.collection_id = target_collection_id
@@ -1177,6 +1329,7 @@ async def delete_document(
             try:
                 restored_document = await db.get(Document, document_id)
                 if restored_document is not None:
+                    start_processing(restored_document)  # FR-087: a fresh deadline for this run
                     await index_document(db, restored_document)
             except Exception:
                 logger.exception("Could not restore document index after delete failure")

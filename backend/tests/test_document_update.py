@@ -90,7 +90,7 @@ async def test_replace_swaps_file_and_queues_reindex_as_owner(async_client, test
 
     assert r.status_code == 202, r.text
     stored = await _load(test_user, doc["id"])
-    assert stored.status == "processing"
+    assert stored.status == "queued"
     assert stored.file_hash == hashlib.sha256(b"version two, longer").hexdigest()
     assert Path(stored.file_path).read_bytes() == b"version two, longer"
     assert not old_path.exists(), "old file must be removed after a successful replace"
@@ -145,7 +145,7 @@ async def test_infected_replacement_is_blocked_and_original_kept(async_client, t
     assert r.status_code == 422
     stored = await _load(test_user, doc["id"])
     assert Path(stored.file_path).read_bytes() == b"clean original"
-    assert stored.status != "processing"
+    assert stored.status not in ("queued", "processing")
     assert reindex_calls == []
 
 

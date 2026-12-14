@@ -96,7 +96,7 @@ describe('documents page', () => {
   });
 
   it('retries an owned failed document and refreshes its status', async () => {
-    const retried = doc({ id: 'c', filename: 'Notes.txt', status: 'processing', error_message: null });
+    const retried = doc({ id: 'c', filename: 'Notes.txt', status: 'queued', error_message: null });
     vi.mocked(docs.listDocuments)
       .mockResolvedValueOnce([...DOCS])
       .mockResolvedValueOnce([DOCS[0], DOCS[1], retried]);
@@ -109,7 +109,7 @@ describe('documents page', () => {
     await waitFor(() => expect(docs.retryDocument).toHaveBeenCalledWith('c'));
     await waitFor(() => {
       const rows = screen.getAllByTestId('doc-row');
-      expect(within(rows.find((row) => row.textContent?.includes('Notes.txt'))!).getByText('Processing')).toBeInTheDocument();
+      expect(within(rows.find((row) => row.textContent?.includes('Notes.txt'))!).getByText('Queued')).toBeInTheDocument();
     });
     expect(docs.listDocuments).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: /retry processing notes\.txt/i })).not.toBeInTheDocument();

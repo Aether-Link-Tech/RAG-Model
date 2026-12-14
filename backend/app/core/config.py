@@ -59,6 +59,16 @@ class Settings(BaseConfig):
     CELERY_TASK_ALWAYS_EAGER: bool = os.getenv(
         "CELERY_TASK_ALWAYS_EAGER", "False"
     ).lower() in ("true", "1")
+    # Processing queue (FR-087 / AL-358): documents processing at once per user (the rest
+    # wait 'queued' and try again every PROCESSING_QUEUE_RETRY_SECONDS), and the processing
+    # time limit: base + per 100 MB of file, at most PROCESSING_TIME_LIMIT_MAX_SECONDS.
+    MAX_PROCESSING_PER_USER: int = int(os.getenv("MAX_PROCESSING_PER_USER", "2"))
+    PROCESSING_QUEUE_RETRY_SECONDS: int = int(os.getenv("PROCESSING_QUEUE_RETRY_SECONDS", "15"))
+    PROCESSING_TIME_LIMIT_BASE_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_BASE_SECONDS", "300"))
+    PROCESSING_TIME_LIMIT_PER_100MB_SECONDS: int = int(
+        os.getenv("PROCESSING_TIME_LIMIT_PER_100MB_SECONDS", "60")
+    )
+    PROCESSING_TIME_LIMIT_MAX_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_MAX_SECONDS", "1800"))
 
     # ChromaDB
     CHROMA_HOST: str = os.getenv("CHROMA_HOST", "localhost")
@@ -232,6 +242,15 @@ class Settings(BaseConfig):
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
     MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+    # Multi-file uploads (FR-087 / AL-357). Files allowed in one batch pre-check, and the
+    # total size of a user's documents (0 = no storage limit).
+    UPLOAD_BATCH_MAX_FILES: int = int(os.getenv("UPLOAD_BATCH_MAX_FILES", "10"))
+    MAX_USER_STORAGE_BYTES: int = int(os.getenv("MAX_USER_STORAGE_BYTES", str(1024 * 1024 * 1024)))
+    # Per-user upload rate limits, answered with HTTP 429 + Retry-After (0 turns a limit off).
+    UPLOAD_RATE_MAX_FILES: int = int(os.getenv("UPLOAD_RATE_MAX_FILES", "20"))
+    UPLOAD_RATE_FILES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_FILES_WINDOW_MINUTES", "10"))
+    UPLOAD_RATE_MAX_BYTES: int = int(os.getenv("UPLOAD_RATE_MAX_BYTES", str(2 * 1024 * 1024 * 1024)))
+    UPLOAD_RATE_BYTES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_BYTES_WINDOW_MINUTES", "60"))
     CLAMAV_HOST: str = os.getenv("CLAMAV_HOST", "localhost")
     CLAMAV_PORT: int = int(os.getenv("CLAMAV_PORT", "3310"))
     CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "25"))

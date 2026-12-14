@@ -36,6 +36,7 @@ from backend.app.services.document_images import (
     process_document_images,
 )
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
+from backend.app.services.processing_queue import start_processing
 from backend.app.services.vector_store import (
     Visibility,
     cleanup_stale_document_chunks,
@@ -405,6 +406,8 @@ async def reindex_document_in_background(
             if document is None:
                 logger.warning("Re-index skipped: document %s not visible to user %s", document_id, user_id)
                 return
+            # FR-087: a fresh deadline, so the stuck-document sweep leaves this run alone.
+            start_processing(document)
             try:
                 await index_document(db, document)
             except NearDuplicateError:

@@ -1,5 +1,6 @@
 // Mirrors DocumentResponse in backend/app/schemas/document.py
-export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
+// 'queued' waits for a processing slot (FR-087); 'pending' is the older name for it.
+export type DocumentStatus = 'pending' | 'queued' | 'processing' | 'indexed' | 'failed';
 
 export type DocumentVisibility = 'private' | 'public';
 

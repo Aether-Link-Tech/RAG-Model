@@ -869,7 +869,7 @@ export default function ChatPage() {
                       <BookOpen size={22} />
                     </span>
                     <h2>
-                      {docs.some((d) => d.status === 'pending' || d.status === 'processing')
+                      {docs.some((d) => d.status === 'pending' || d.status === 'queued' || d.status === 'processing')
                         ? 'Documents are still processing'
                         : 'No indexed documents in this scope'}
                     </h2>

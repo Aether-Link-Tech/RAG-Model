@@ -244,6 +244,8 @@ async def _validate_file_magic_bytes(file: UploadFile, suffix: str) -> None:
             detected_mime = "application/zip"
         elif b"\x00" in header:
             detected_mime = "application/octet-stream"
+        elif header.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
         else:
             try:
                 header.decode("utf-8")

@@ -244,7 +244,7 @@ def _filter_sources_and_claims(
     for claim in claims:
         if claim.markers and not any(m in kept_markers for m in claim.markers):
             continue
-        kept_claims.append(ClaimCheck.model_validate(claim.model_dump()))
+        kept_claims.append(claim.model_copy())
     return kept_sources, kept_claims
 
 

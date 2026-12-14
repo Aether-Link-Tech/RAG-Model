@@ -44,7 +44,7 @@ class ClaimCheck(BaseModel):
     markers: list[int] = []
     supported: bool
     score: float
-    chunk_id: Optional[str] = None
+    chunk_id: Optional[str] = Field(default=None, exclude=True)
     reason: Optional[str] = None
 
 

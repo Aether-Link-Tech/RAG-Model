@@ -256,6 +256,15 @@ async def test_tc_iso_04_internal_fields_stripped_from_citations(test_user):
                 "collection_name": "private_user_x",
             }
         ],
+        claims=[
+            {
+                "text": "Clean claim [1].",
+                "markers": [1],
+                "supported": True,
+                "score": 0.95,
+                "chunk_id": f"{doc_id}:0",
+            }
+        ],
     )
 
     async with TestingSessionLocal() as session:
@@ -263,6 +272,20 @@ async def test_tc_iso_04_internal_fields_stripped_from_citations(test_user):
         dumped = detail.messages[0].sources[0].model_dump(mode="json")
         for forbidden in ("user_id", "owner_id", "storage_path", "collection_name"):
             assert forbidden not in dumped
+        dumped_claim = detail.messages[0].claims[0].model_dump(mode="json")
+        assert "chunk_id" not in dumped_claim
+
+        live_answer = ChatAnswer(
+            conversation_id=conv_id,
+            message_id=uuid.uuid4(),
+            answer="Clean [1].",
+            sources=[ChatSource(marker=1, document_id=str(doc_id), document_name="clean.pdf", text="Clean", score=0.95)],
+            claims=[ClaimCheck(text="Clean claim [1].", markers=[1], supported=True, score=0.95, chunk_id=f"{doc_id}:0")],
+        )
+        filtered = await conversation_store.sanitize_answer_citations(session, test_user.id, live_answer)
+        assert "chunk_id" not in filtered.model_dump(mode="json")["claims"][0]
+        rows = conversation_store.build_citation_rows(live_answer.message_id, test_user.id, filtered)
+        assert rows[0].chunk_id == f"{doc_id}:0"
 
 
 @pytest.mark.asyncio

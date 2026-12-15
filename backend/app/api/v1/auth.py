@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.app.api.deps import CurrentUser, DbSession, bearer_scheme
 from backend.app.core.config import settings
-from backend.app.core.crypto import email_index
+from backend.app.core.crypto import normalize_email
 from backend.app.core.roles import UserRole
 from backend.app.core.security import (
     TokenValidationError,
@@ -108,7 +108,7 @@ def _issue_tokens(user: User) -> TokenResponse:
 
 async def _active_user_by_email(db: DbSession, email: str) -> User | None:
     result = await db.execute(
-        select(User).where(User.email_hash == email_index(email), User.is_deleted.is_(False))
+        select(User).where(User.email == normalize_email(email), User.is_deleted.is_(False))
     )
     return result.scalar_one_or_none()
 

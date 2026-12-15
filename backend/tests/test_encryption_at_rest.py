@@ -68,10 +68,11 @@ def test_blind_index_is_keyed_and_normalised():
 
 
 @pytest.mark.asyncio
-async def test_email_and_full_name_are_ciphertext_in_postgres():
-    email = f"pii-{uuid.uuid4().hex[:8]}@example.com"
+async def test_email_and_full_name_are_plaintext_and_normalized_in_postgres():
+    raw_email = f"PII-{uuid.uuid4().hex[:8]}@Example.COM "
+    normalised = crypto.normalize_email(raw_email)
     async with TestingSessionLocal() as session:
-        user = User(email=email, full_name="Marie Curie", hashed_password=hash_password("Str0ng!Passw0rd"))
+        user = User(email=raw_email, full_name="Marie Curie", hashed_password=hash_password("Str0ng!Passw0rd"))
         session.add(user)
         await session.commit()
         uid = user.id
@@ -79,22 +80,34 @@ async def test_email_and_full_name_are_ciphertext_in_postgres():
         async with _CleanupSessionLocal() as raw:
             row = (
                 await raw.execute(
-                    text("SELECT email, full_name, email_hash, hashed_password FROM users WHERE id = :id"),
+                    text("SELECT email, full_name, hashed_password FROM users WHERE id = :id"),
                     {"id": uid},
                 )
             ).one()
-        assert email not in row.email and row.email.startswith("v1:")
-        assert "Marie" not in row.full_name and row.full_name.startswith("v1:")
-        assert row.email_hash == crypto.email_index(email)
+            cols = {
+                r[0]
+                for r in (
+                    await raw.execute(
+                        text(
+                            "SELECT column_name FROM information_schema.columns "
+                            "WHERE table_schema = 'public' AND table_name = 'users'"
+                        )
+                    )
+                ).all()
+            }
+        assert row.email == normalised
+        assert not row.email.startswith("v1:")
+        assert row.full_name == "Marie Curie"
+        assert "email_hash" not in cols
         assert row.hashed_password.startswith("$2b$")
         assert verify_password("Str0ng!Passw0rd", row.hashed_password)
 
-        # The ORM decrypts transparently and looks users up through the blind index
+        # ORM looks users up directly by normalized plaintext email
         async with TestingSessionLocal() as session:
             found = (
-                await session.execute(select(User).where(User.email_hash == crypto.email_index(email.upper())))
+                await session.execute(select(User).where(User.email == crypto.normalize_email(raw_email.upper())))
             ).scalar_one()
-            assert found.email == email and found.full_name == "Marie Curie"
+            assert found.email == normalised and found.full_name == "Marie Curie"
     finally:
         await purge_test_users(uid)
 

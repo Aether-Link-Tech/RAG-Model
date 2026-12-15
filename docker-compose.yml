@@ -126,6 +126,8 @@ services:
       APP_DB_USER: ${APP_DB_USER:-rag_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-rag_app_dev_password}
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
       CHROMA_HOST: chromadb
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav
@@ -193,6 +195,8 @@ services:
       APP_DB_USER: ${APP_DB_USER:-rag_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-rag_app_dev_password}
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
       CHROMA_HOST: chromadb
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav

@@ -26,10 +26,9 @@ erDiagram
 
     users {
         uuid id PK
-        text email "encrypted"
-        varchar email_hash UK "for lookup"
+        varchar email UK
         varchar hashed_password
-        text full_name
+        varchar full_name
         bool is_verified
         varchar role "user / admin"
         varchar status "active / quarantined"
@@ -167,8 +166,7 @@ erDiagram
 - **Row-level security is enabled on every table** except `alembic_version`. Queries run as the
   non-superuser `rag_app` role with `app.user_id` / `app.user_role` set per transaction
   (`backend/app/db/rls.py`), so PostgreSQL itself refuses other users' rows.
-- `users.email` and `security_audit_log.ip_address` are encrypted at rest; `email_hash` allows lookup
-  without decrypting.
+- `security_audit_log.ip_address` is encrypted at rest with AES-256-GCM (`EncryptedText`).
 - A document can be `showcase` (offered to guests on the landing page) only if it is public: a CHECK
   constraint enforces it, and only an admin can change the flag (database trigger).
 - Duplicate uploads are detected by `documents.file_hash` (exact, SHA-256) and by the MinHash tables

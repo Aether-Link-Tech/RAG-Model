@@ -20,3 +20,22 @@ export interface Document {
   created_at: string;
   updated_at: string | null;
 }
+
+// Mirrors UploadCheckResponse in backend/app/schemas/document.py
+export interface UploadCheckFileResult {
+  name: string;
+  size: number;
+  ok: boolean;
+  reason: string | null;
+}
+
+export interface UploadCheckResponse {
+  max_files_per_batch: number;
+  max_file_size: number;
+  storage_limit: number;
+  storage_used: number;
+  storage_left: number | null;
+  uploads_left: number | null;
+  upload_bytes_left: number | null;
+  files: UploadCheckFileResult[];
+}

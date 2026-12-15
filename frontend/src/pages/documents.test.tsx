@@ -16,6 +16,7 @@ vi.mock('../services/documentService', () => ({
   replaceDocument: vi.fn(),
   retryDocument: vi.fn(),
   publishDocument: vi.fn(),
+  uploadCheck: vi.fn(async () => null),
 }));
 vi.mock('../services/authService', () => ({
   login: vi.fn(),
@@ -60,8 +61,9 @@ describe('routing & auth', () => {
     expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
   });
 
-  it('logs out from the app bar', async () => {
+  it('logs out from the sidebar user menu', async () => {
     renderAt('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: /account menu/i }));
     await userEvent.click(await screen.findByRole('button', { name: /log out/i }));
     expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
     expect(session.isAuthenticated()).toBe(false);

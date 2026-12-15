@@ -1,7 +1,9 @@
 // Documents workspace (/documents): list + detail (FR-009), upload (FR-008/077),
 // rename/replace (FR-010), delete (FR-011), rejection UX (FR-068).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleAlert, FileStack, Globe, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { CircleAlert, FileStack, Globe, Lock, PanelLeft, RefreshCw, Search, Trash2 } from 'lucide-react';
+import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import UploadPanel from '../components/UploadPanel';
 import DocumentDrawer from '../components/DocumentDrawer';
 import CollectionsBar, { type CollectionFilter } from '../components/CollectionsBar';
@@ -27,6 +29,8 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export default function DocumentsPage() {
+  const outlet = useOutletContext<WorkspaceContextValue | null>();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const { user } = useSession();
   const [docs, setDocs] = useState<Document[] | null>(null);
@@ -60,6 +64,13 @@ export default function DocumentsPage() {
       setRefreshing(false);
     }
   }, []);
+
+  useEffect(() => {
+    const col = searchParams.get('collection');
+    if (col === 'uncategorized') setCollection('none');
+    else if (col) setCollection(col);
+    else setCollection('all');
+  }, [searchParams]);
 
   useEffect(() => {
     void load();
@@ -140,11 +151,22 @@ export default function DocumentsPage() {
   }
 
   return (
+    <div className="ws-main__scroll">
     <div className="documents-page">
       <section className="page-hero">
-        <div>
-          <h1>Your documents</h1>
-          <p className="muted">Upload files to index them for search. Private files are visible only to you.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            className="ws-icon-btn ws-mobile-only"
+            aria-label="Open sidebar"
+            onClick={() => outlet?.openMobileSidebar()}
+          >
+            <PanelLeft size={16} />
+          </button>
+          <div>
+            <h1>Your documents</h1>
+            <p className="muted">Upload files to index them for search. Private files are visible only to you.</p>
+          </div>
         </div>
         <button type="button" className="button button--ghost" onClick={() => void load()} disabled={refreshing}>
           <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
@@ -180,6 +202,7 @@ export default function DocumentsPage() {
             onChanged={() => {
               void loadCollections();
               void load(true);
+              void outlet?.refreshSidebar();
             }}
           />
           <div className="list-toolbar">
@@ -357,6 +380,7 @@ export default function DocumentsPage() {
           <p>This cannot be undone. The file, its search index, and all related data will be removed.</p>
         </Modal>
       )}
+    </div>
     </div>
   );
 }

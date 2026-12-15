@@ -79,7 +79,7 @@ export function AppRoutes() {
           />
         </Route>
 
-        <Route path="*" element={<Navigate to="/documents" replace />} />
+        <Route path="*" element={<Navigate to="/chat" replace />} />
       </Routes>
     </>
   );

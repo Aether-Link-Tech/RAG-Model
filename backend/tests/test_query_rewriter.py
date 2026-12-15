@@ -175,16 +175,27 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
     monkeypatch.setattr(answer_verification.embedding, "embed_texts", embed_texts)
     state = {"rewrite": "the Aurora X200 laptop", "delay": 0.0, "fail": False, "rewrite_calls": 0}
 
+
     async def complete(messages, retries=2, **kwargs):
-        user = messages[1]["content"]
+        user = next(
+            message["content"]
+            for message in reversed(messages)
+            if message["role"] == "user"
+        )
+
         if "Follow-up question:" in user:
             state["rewrite_calls"] += 1
             if state["fail"]:
                 raise llm.LLMError("down")
             await asyncio.sleep(state["delay"])
             follow_up = re.search(r"Follow-up question: (.*)", user).group(1)
-            return re.sub(r"\bits\b", f"{state['rewrite']}'s", re.sub(r"\bit\b", state["rewrite"], follow_up))
-        return f"{user.split(chr(10))[2].rstrip('.')} [1]."  # answer from the first passage
+            return re.sub(
+                r"\bits\b",
+                f"{state['rewrite']}'s",
+                re.sub(r"\bit\b", state["rewrite"], follow_up),
+            )
+
+        return f"{user.split(chr(10))[2].rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", complete)
     return state

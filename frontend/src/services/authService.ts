@@ -89,3 +89,22 @@ export async function resendVerification(email: string): Promise<string> {
   });
   return data.message;
 }
+
+export async function getMe(): Promise<User> {
+  if (USE_MOCK) return { ...mockUser };
+  const { data } = await api.get<User>('/users/me');
+  return data;
+}
+
+export async function deletePrivateCollection(): Promise<{ private_collection_deleted: boolean }> {
+  if (USE_MOCK) return { private_collection_deleted: true };
+  const { data } = await api.delete<{ private_collection_deleted: boolean }>('/users/me/private-collection');
+  return data;
+}
+
+export async function deleteMyAccount(): Promise<void> {
+  if (!USE_MOCK) {
+    await api.delete('/users/me');
+  }
+  session.clear();
+}

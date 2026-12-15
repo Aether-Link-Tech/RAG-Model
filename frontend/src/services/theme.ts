@@ -13,9 +13,9 @@ function isPreference(value: string | null): value is ThemePreference {
 function readStoredPreference(): ThemePreference {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return isPreference(raw) ? raw : 'system';
+    return isPreference(raw) ? raw : 'dark';
   } catch {
-    return 'system';
+    return 'dark';
   }
 }
 

@@ -26,7 +26,7 @@ export default function LoginPage() {
   const [captchaReset, setCaptchaReset] = useState(0);
   const [unverifiedEmail, setUnverifiedEmail] = useState('');
 
-  const from = (location.state as { from?: string } | null)?.from ?? '/documents';
+  const from = (location.state as { from?: string } | null)?.from ?? '/chat';
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();

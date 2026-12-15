@@ -1,0 +1,409 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  LogOut,
+  MessageSquare,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Settings,
+  ShieldAlert,
+  Trash2,
+  User as UserIcon,
+} from 'lucide-react';
+import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
+import { formatBytes } from '../utils/format';
+
+const RING_COLORS = ['#3b82f6', '#a855f7', '#22c55e', '#f59e0b', '#ef4444'];
+
+interface WorkspaceSidebarProps {
+  user: User | null;
+  collections: Collection[];
+  conversations: ConversationSummary[];
+  activeConversationId: string | null;
+  quota: UploadCheckResponse | null;
+  busyDocsCount: number;
+  failedDocsCount: number;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onNewChat: () => void;
+  onSelectConversation: (id: string) => void;
+  onDeleteConversation: (id: string) => void;
+  onOpenAccount: (tab: 'account' | 'settings') => void;
+  onLogout: () => void;
+}
+
+export default function WorkspaceSidebar({
+  user,
+  collections,
+  conversations,
+  activeConversationId,
+  quota,
+  busyDocsCount,
+  failedDocsCount,
+  mobileOpen,
+  onCloseMobile,
+  onNewChat,
+  onSelectConversation,
+  onDeleteConversation,
+  onOpenAccount,
+  onLogout,
+}: WorkspaceSidebarProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [collectionsOpen, setCollectionsOpen] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // `/` shortcut focuses sidebar search when not typing in another input
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const filteredConversations = q
+    ? conversations.filter((c) => c.title.toLowerCase().includes(q))
+    : conversations;
+  const filteredCollections = q
+    ? collections.filter((c) => c.name.toLowerCase().includes(q))
+    : collections;
+
+  const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
+  const storagePct =
+    quota && quota.storage_limit > 0
+      ? Math.min(100, Math.round((quota.storage_used / quota.storage_limit) * 100))
+      : 0;
+
+  return (
+    <>
+      {mobileOpen && <div className="ws-backdrop" onClick={onCloseMobile} aria-hidden="true" />}
+      <aside className={`ws-sidebar${mobileOpen ? ' ws-sidebar--open' : ''}`} aria-label="Workspace navigation">
+        {/* Header */}
+        <div className="ws-sidebar__header">
+          <Link to="/chat" className="ws-sidebar__brand" onClick={onCloseMobile}>
+            <span className="ws-sidebar__mark" aria-hidden="true">A</span>
+            <span>Aether Link</span>
+          </Link>
+          <button
+            type="button"
+            className="ws-icon-btn"
+            title={
+              failedDocsCount > 0
+                ? `${failedDocsCount} document(s) failed`
+                : busyDocsCount > 0
+                  ? `${busyDocsCount} document(s) processing`
+                  : 'All documents healthy'
+            }
+            onClick={() => {
+              navigate('/documents');
+              onCloseMobile();
+            }}
+          >
+            <Bell size={16} aria-hidden="true" />
+            {(busyDocsCount > 0 || failedDocsCount > 0) && <span className="ws-icon-btn__dot" />}
+          </button>
+        </div>
+
+        {/* Search */}
+        <label className="ws-search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search..."
+            aria-label="Search conversations and collections"
+          />
+          <kbd>/</kbd>
+        </label>
+
+        {/* Scrollable Navigation */}
+        <div className="ws-sidebar__scroll">
+          <div className="ws-nav-group">
+            <div className="ws-nav-label">Workspace</div>
+
+            <button
+              type="button"
+              className="ws-nav-item ws-nav-item--accent"
+              onClick={() => {
+                onNewChat();
+                onCloseMobile();
+              }}
+            >
+              <span className="ws-nav-item__left">
+                <Plus size={16} aria-hidden="true" />
+                <span className="ws-nav-item__text">New Chat</span>
+              </span>
+            </button>
+
+            <Link
+              to="/documents"
+              className={`ws-nav-item${location.pathname === '/documents' ? ' ws-nav-item--active' : ''}`}
+              onClick={onCloseMobile}
+            >
+              <span className="ws-nav-item__left">
+                <FileText size={16} aria-hidden="true" />
+                <span className="ws-nav-item__text">My Documents</span>
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </Link>
+
+            <button
+              type="button"
+              className="ws-nav-item"
+              onClick={() => setHistoryOpen((v) => !v)}
+              aria-expanded={historyOpen}
+            >
+              <span className="ws-nav-item__left">
+                <MessageSquare size={16} aria-hidden="true" />
+                <span className="ws-nav-item__text">Chat History</span>
+              </span>
+              {historyOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+
+            {historyOpen && (
+              <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {filteredConversations.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--ws-muted)', padding: '4px 8px' }}>
+                    {q ? 'No matching chats' : 'No past conversations'}
+                  </div>
+                ) : (
+                  filteredConversations.slice(0, 20).map((c) => {
+                    const active = location.pathname === '/chat' && activeConversationId === c.id;
+                    return (
+                      <div key={c.id} className={`ws-thread-row${active ? ' ws-thread-row--active' : ''}`}>
+                        <button
+                          type="button"
+                          className="ws-thread-row__btn"
+                          title={c.title}
+                          onClick={() => {
+                            onSelectConversation(c.id);
+                            onCloseMobile();
+                          }}
+                        >
+                          {c.title}
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-thread-row__del"
+                          aria-label={`Delete ${c.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteConversation(c.id);
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="ws-nav-item"
+              onClick={() => {
+                onOpenAccount('account');
+                onCloseMobile();
+              }}
+            >
+              <span className="ws-nav-item__left">
+                <UserIcon size={16} aria-hidden="true" />
+                <span className="ws-nav-item__text">Account</span>
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className="ws-nav-item"
+              onClick={() => {
+                onOpenAccount('settings');
+                onCloseMobile();
+              }}
+            >
+              <span className="ws-nav-item__left">
+                <Settings size={16} aria-hidden="true" />
+                <span className="ws-nav-item__text">Settings</span>
+              </span>
+            </button>
+
+            {user?.role === 'admin' && (
+              <>
+                <Link
+                  to="/admin/users"
+                  className={`ws-nav-item${location.pathname === '/admin/users' ? ' ws-nav-item--active' : ''}`}
+                  onClick={onCloseMobile}
+                >
+                  <span className="ws-nav-item__left">
+                    <Activity size={16} aria-hidden="true" />
+                    <span className="ws-nav-item__text">User Health</span>
+                  </span>
+                </Link>
+                <Link
+                  to="/admin/audit"
+                  className={`ws-nav-item${location.pathname === '/admin/audit' ? ' ws-nav-item--active' : ''}`}
+                  onClick={onCloseMobile}
+                >
+                  <span className="ws-nav-item__left">
+                    <ShieldAlert size={16} aria-hidden="true" />
+                    <span className="ws-nav-item__text">Audit Log</span>
+                  </span>
+                </Link>
+              </>
+            )}
+          </div>
+
+          {/* Collections (Folders) */}
+          {collections.length > 0 && (
+            <div className="ws-nav-group">
+              <button
+                type="button"
+                className="ws-nav-label"
+                onClick={() => setCollectionsOpen((v) => !v)}
+                aria-expanded={collectionsOpen}
+              >
+                <span>Collections</span>
+                {collectionsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </button>
+              {collectionsOpen &&
+                filteredCollections.map((col, idx) => (
+                  <button
+                    key={col.id ?? 'uncategorized'}
+                    type="button"
+                    className="ws-nav-item"
+                    onClick={() => {
+                      const target = col.id ? `/documents?collection=${col.id}` : '/documents?collection=uncategorized';
+                      navigate(target);
+                      onCloseMobile();
+                    }}
+                  >
+                    <span className="ws-nav-item__left">
+                      <span
+                        className="ws-ring"
+                        style={{ color: RING_COLORS[idx % RING_COLORS.length] }}
+                        aria-hidden="true"
+                      />
+                      <span className="ws-nav-item__text">{col.name}</span>
+                    </span>
+                    <span className="ws-nav-item__meta">{col.document_count}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+
+        {/* Real Storage & Upload Quota Card (from POST /api/v1/documents/upload-check) */}
+        {quota && (
+          <div className="ws-quota-card">
+            <div className="ws-quota-card__title">Storage Limit</div>
+            <div className="ws-quota-card__desc">
+              {quota.storage_limit > 0
+                ? `${formatBytes(quota.storage_used)} of ${formatBytes(quota.storage_limit)} used`
+                : `${formatBytes(quota.storage_used)} used`}
+              {quota.uploads_left !== null ? ` · ${quota.uploads_left} uploads left` : ''}
+            </div>
+            {quota.storage_limit > 0 && (
+              <div className="ws-quota-bar" role="progressbar" aria-valuenow={storagePct} aria-valuemin={0} aria-valuemax={100}>
+                <div
+                  className={`ws-quota-bar__fill${
+                    storagePct >= 90 ? ' ws-quota-bar__fill--danger' : storagePct >= 75 ? ' ws-quota-bar__fill--warn' : ''
+                  }`}
+                  style={{ width: `${storagePct}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* User Footer */}
+        <div className="ws-user-footer" style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className="ws-user-footer__btn"
+            onClick={() => onOpenAccount('account')}
+          >
+            <span className="ws-avatar" aria-hidden="true">{initials}</span>
+            <span className="ws-user-meta">
+              <span className="ws-user-name">{user?.full_name?.trim() || user?.email}</span>
+              <span className="ws-user-role">
+                <span className="ws-user-role__dot" aria-hidden="true" />
+                <span>{user?.role === 'admin' ? 'Admin' : 'Member'}</span>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="ws-icon-btn"
+            aria-label="Account menu"
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+          {menuOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: '48px',
+                right: '4px',
+                background: 'var(--ws-surface)',
+                border: '1px solid var(--ws-border-strong)',
+                borderRadius: 10,
+                padding: 4,
+                minWidth: 160,
+                boxShadow: 'var(--shadow-float)',
+                zIndex: 50,
+              }}
+            >
+              <button
+                type="button"
+                className="ws-nav-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAccount('settings');
+                }}
+              >
+                <span className="ws-nav-item__left">
+                  <Settings size={14} />
+                  <span>Settings</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ws-nav-item"
+                style={{ color: 'var(--ws-red)' }}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+              >
+                <span className="ws-nav-item__left">
+                  <LogOut size={14} />
+                  <span>Log out</span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}

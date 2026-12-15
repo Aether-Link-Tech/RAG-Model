@@ -2,7 +2,7 @@
 import api from './api';
 import { USE_MOCK } from './config';
 import { mockDocuments, wait } from './mockData';
-import type { Document, DocumentVisibility } from '../types';
+import type { Document, DocumentVisibility, UploadCheckResponse } from '../types';
 
 export async function listDocuments(): Promise<Document[]> {
   if (USE_MOCK) {
@@ -23,10 +23,30 @@ export async function getDocument(id: string): Promise<Document> {
   return data;
 }
 
+export async function uploadCheck(files: { name: string; size: number }[] = []): Promise<UploadCheckResponse> {
+  if (USE_MOCK) {
+    const used = mockDocuments.reduce((sum, d) => sum + d.file_size, 0);
+    const limit = 1024 * 1024 * 1024;
+    return {
+      max_files_per_batch: 10,
+      max_file_size: 25 * 1024 * 1024,
+      storage_limit: limit,
+      storage_used: used,
+      storage_left: Math.max(0, limit - used),
+      uploads_left: 20,
+      upload_bytes_left: 2 * 1024 * 1024 * 1024,
+      files: files.map((f) => ({ name: f.name, size: f.size, ok: true, reason: null })),
+    };
+  }
+  const { data } = await api.post<UploadCheckResponse>('/documents/upload-check', { files });
+  return data;
+}
+
 export async function uploadDocument(
   file: File,
   visibility: DocumentVisibility,
   onProgress?: (percent: number) => void,
+  collectionId?: string | null,
 ): Promise<Document> {
   if (USE_MOCK) {
     for (let p = 0; p <= 100; p += 20) {
@@ -54,6 +74,7 @@ export async function uploadDocument(
   const form = new FormData();
   form.append('file', file);
   form.append('visibility', visibility);
+  if (collectionId) form.append('collection_id', collectionId);
   const { data } = await api.post<Document>('/documents', form, {
     onUploadProgress: (event) => {
       if (event.total) onProgress?.(Math.round((event.loaded / event.total) * 100));

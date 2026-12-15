@@ -13,13 +13,13 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 // Login / signup are skipped when already signed in.
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useSession();
-  if (isAuthenticated) return <Navigate to="/documents" replace />;
+  if (isAuthenticated) return <Navigate to="/chat" replace />;
   return <>{children}</>;
 }
 
 // Admin-only pages (FR-004). The API enforces this too; this only hides the page.
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const { user } = useSession();
-  if (user?.role !== 'admin') return <Navigate to="/documents" replace />;
+  if (user?.role !== 'admin') return <Navigate to="/chat" replace />;
   return <>{children}</>;
 }

@@ -63,6 +63,26 @@ services:
     environment:
       - CLAMD_CONF_StreamMaxLength=30M
 
+  ollama:
+    build:
+      context: docker/ollama
+      dockerfile: Dockerfile
+    image: rag-ollama:latest
+    container_name: rag_ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    environment:
+      OLLAMA_MODELS: "${LLM_MODEL:-qwen2.5:3b} ${EMBEDDING_MODEL:-nomic-embed-text}"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11434/api/tags"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   backend:
     build:
       context: .
@@ -96,6 +116,8 @@ services:
         condition: service_started
       clamav:
         condition: service_started
+      ollama:
+        condition: service_started
     environment:
       ENV: development
       DEBUG: "false"
@@ -108,8 +130,8 @@ services:
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      # Ollama runs on the host machine (Windows/macOS app).
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      # Ollama runs in the `ollama` container by default; set OLLAMA_BASE_URL_DOCKER=http://host.docker.internal:11434 in .env to use host Ollama.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://ollama:11434}
       UPLOAD_DIR: /data/uploads
       CLAMAV_QUARANTINE_DIR: /data/quarantine
       # The backend's file paths don't exist on the Docker host, so stream files
@@ -159,6 +181,8 @@ services:
         condition: service_healthy
       chromadb:
         condition: service_started
+      ollama:
+        condition: service_started
     env_file:
       - path: .env
         required: false
@@ -173,7 +197,7 @@ services:
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://ollama:11434}
       UPLOAD_DIR: /data/uploads
       CLAMAV_QUARANTINE_DIR: /data/quarantine
       PARSER_INPUT_MODE: stdin
@@ -258,6 +282,8 @@ services:
         condition: service_healthy
       chromadb:
         condition: service_started
+      ollama:
+        condition: service_started
     env_file:
       - path: .env
         required: false
@@ -275,6 +301,7 @@ volumes:
   postgres_data:
   redis_data:
   chroma_data:
+  ollama_data:
   clamav_data:
   uploads_data:
   quarantine_data:

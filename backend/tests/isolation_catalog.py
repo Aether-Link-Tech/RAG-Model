@@ -40,7 +40,13 @@ CATALOG: dict[str, dict] = {
     },
     "TC-ISO-04": {
         "title": "Citations and messages never cross users",
-        "tests": ["test_conversation_isolation.py::test_tc_iso_04_messages_and_citations_cannot_cross_users"],
+        "tests": [
+            "test_conversation_isolation.py::test_tc_iso_04_messages_and_citations_cannot_cross_users",
+            "test_conversation_isolation.py::test_tc_iso_04_stored_citation_dropped_when_document_deleted",
+            "test_conversation_isolation.py::test_tc_iso_04_stored_citation_dropped_when_other_user_unpublishes_document",
+            "test_conversation_isolation.py::test_tc_iso_04_live_answer_drops_foreign_private_citation",
+            "test_conversation_isolation.py::test_tc_iso_04_internal_fields_stripped_from_citations",
+        ],
     },
     "TC-ISO-05": {
         "title": "Chunk authorization discards foreign, stale and mis-stamped chunks",

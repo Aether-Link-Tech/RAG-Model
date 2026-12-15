@@ -24,7 +24,6 @@ export interface ClaimCheck {
   markers: number[];
   supported: boolean;
   score: number;
-  chunk_id: string | null;
   reason: string | null;
 }
 

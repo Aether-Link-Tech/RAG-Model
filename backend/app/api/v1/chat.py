@@ -108,6 +108,12 @@ async def _events(
                         ):
                             yield _sse("error", {"detail": "User account is quarantined or inactive"})
                             return
+                        value = await conversation_store.sanitize_answer_citations(
+                            stream_db,
+                            user_id,
+                            value,
+                            user_role=user_role,
+                        )
                         await conversation_store.save_turn(
                             stream_db,
                             user_id=user_id,
@@ -187,6 +193,12 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
         result = result.model_copy(update={"rewritten_question": rewritten_question})
         async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
             await require_active_user_for_mutation(db, current_user)
+            result = await conversation_store.sanitize_answer_citations(
+                db,
+                current_user.id,
+                result,
+                user_role=current_user.role,
+            )
             await conversation_store.save_turn(
                 db,
                 user_id=current_user.id,

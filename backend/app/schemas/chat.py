@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatAskRequest(BaseModel):
@@ -21,6 +21,8 @@ class ChatAskRequest(BaseModel):
 
 
 class ChatSource(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     marker: int = Field(..., ge=1, description="The [n] marker used in the answer")
     document_id: str
     document_name: str
@@ -36,11 +38,13 @@ class ChatSource(BaseModel):
 class ClaimCheck(BaseModel):
     """FR-049 / FR-044: one statement of the answer and the source that supports it."""
 
+    model_config = ConfigDict(extra="ignore")
+
     text: str
     markers: list[int] = []
     supported: bool
     score: float
-    chunk_id: Optional[str] = None
+    chunk_id: Optional[str] = Field(default=None, exclude=True)
     reason: Optional[str] = None
 
 

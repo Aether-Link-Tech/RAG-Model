@@ -1,123 +1,117 @@
-// Login page (/login) — AL-122. Flow by Faisal (PR #16), styled with the shared auth design.
-import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, LockKeyhole, LogIn, Mail } from 'lucide-react';
-import InputField from '../components/InputField';
-import Button from '../components/Button';
+// Login page (/login) — Google-only authentication via Firebase + backend JWT exchange
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import Alert from '../components/Alert';
-import CheckEmail from '../components/CheckEmail';
-import RobotCheck from '../components/RobotCheck';
-import { useToast } from '../components/Toast';
-import { login } from '../services/authService';
-import { captchaRequired, getErrorMessage, hasStatus } from '../services/api';
-import { EMAIL_MAX, PASSWORD_MAX, PASSWORD_MIN } from '../services/config';
+import { getGoogleSignInErrorMessage, loginWithGoogle } from '../services/authService';
+import { isFirebaseConfigured } from '../services/config';
+import { getFirebaseAuth } from '../services/firebase';
+
+function GoogleMark() {
+  return (
+    <svg
+      className="google-auth-btn__icon"
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const toast = useToast();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const from = (location.state as { from?: string } | null)?.from || '/chat';
+
+  const configured = isFirebaseConfigured();
+  const [configError, setConfigError] = useState(
+    configured
+      ? ''
+      : 'Firebase authentication is not configured. Set the VITE_FIREBASE_* environment variables to enable Google sign-in.',
+  );
+  const [authError, setAuthError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  // FR-002: after 3 failed attempts the server requires a captcha with every attempt.
-  const [needsCaptcha, setNeedsCaptcha] = useState(false);
-  const [captcha, setCaptcha] = useState<string | null>(null);
-  const [captchaReset, setCaptchaReset] = useState(0);
-  const [unverifiedEmail, setUnverifiedEmail] = useState('');
 
-  const from = (location.state as { from?: string } | null)?.from ?? '/chat';
+  useEffect(() => {
+    if (!configured) return;
+    try {
+      const auth = getFirebaseAuth();
+      if (!auth) {
+        setConfigError('Unable to initialize Firebase authentication.');
+      }
+    } catch {
+      setConfigError('Unable to initialize Firebase authentication. Check your VITE_FIREBASE_* configuration.');
+    }
+  }, [configured]);
 
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!email.trim() || !password) {
-      setError('Please enter your email and password.');
-      return;
-    }
-    if (needsCaptcha && !captcha) {
-      setError('Please confirm that you are not a robot.');
-      return;
-    }
-    setError('');
+  async function handleGoogleSignIn() {
+    if (!configured || configError || loading) return;
+    setAuthError('');
     setLoading(true);
     try {
-      const user = await login(email, password, captcha ?? undefined);
-      toast.success('Welcome back', user.full_name || user.email);
+      await loginWithGoogle();
       navigate(from, { replace: true });
     } catch (err) {
-      if (captchaRequired(err)) setNeedsCaptcha(true);
-      setCaptchaReset((n) => n + 1); // a captcha solution can only be used once
-      if (hasStatus(err, 401)) setError('Invalid email or password.');
-      else if (hasStatus(err, 403)) setUnverifiedEmail(email.trim().toLowerCase());
-      else if (hasStatus(err, 423)) setError('Too many failed attempts. Sign-in is locked for 15 minutes.');
-      else if (hasStatus(err, 429)) setError('Too many requests. Please wait a moment and try again.');
-      else if (hasStatus(err, 400) && captchaRequired(err)) setError('Please complete the robot check to continue.');
-      else setError(getErrorMessage(err, 'Unable to sign in. Please check your connection and try again.'));
+      setAuthError(getGoogleSignInErrorMessage(err));
     } finally {
       setLoading(false);
     }
   }
 
-  if (unverifiedEmail) {
-    return (
-      <CheckEmail
-        email={unverifiedEmail}
-        title="Verify your email first"
-        intro="Your account isn’t active yet. We sent a verification link to"
-      />
-    );
-  }
+  const isDisabled = !configured || Boolean(configError) || loading;
+  const errorMessage = configError || authError;
 
   return (
-    <>
-      <div className="auth-form-panel__head">
-        <span className="auth-form-panel__icon" aria-hidden="true">
-          <LogIn size={20} />
-        </span>
+    <div className="auth-card__body">
+      <div className="auth-card__header">
+        <h2>Welcome back</h2>
+        <p className="auth-card__subtitle">
+          Continue with your Google account to access your private and shared documents.
+        </p>
       </div>
 
-      <h2>Welcome back</h2>
-      <p className="auth-card__subtitle">Sign in to access your documents and ask questions.</p>
+      <Alert message={errorMessage} />
 
-      <form onSubmit={handleSubmit} noValidate>
-        <InputField
-          label="Email address"
-          icon={Mail}
-          type="email"
-          autoComplete="email"
-          placeholder="name@company.com"
-          maxLength={EMAIL_MAX}
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <InputField
-          label="Password"
-          icon={LockKeyhole}
-          type="password"
-          autoComplete="current-password"
-          placeholder={`${PASSWORD_MIN}+ characters`}
-          maxLength={PASSWORD_MAX}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
+      <div className="auth-card__action">
+        <button
+          type="button"
+          className="google-auth-btn"
+          onClick={handleGoogleSignIn}
+          disabled={isDisabled}
+          aria-disabled={isDisabled}
+          aria-busy={loading}
+          aria-describedby="google-auth-status"
+        >
+          <GoogleMark />
+          <span>{loading ? 'Signing in...' : 'Continue with Google'}</span>
+        </button>
+      </div>
 
-        <div className="form-options">
-          {needsCaptcha && (
-            <div className="captcha-reveal">
-              <RobotCheck resetKey={captchaReset} onSolved={setCaptcha} />
-            </div>
-          )}
-        </div>
-        <Alert message={error} />
+      <div className="auth-divider" aria-hidden="true" />
 
-        <Button type="submit" wide loading={loading} loadingText="Signing in">
-          Sign in <ArrowRight size={18} className="button__arrow" />
-        </Button>
-      </form>
-
-      <p className="auth-alternate">
-        New here? <Link to="/signup">Create an account</Link>
+      <p id="google-auth-status" className="auth-status-note">
+        <ShieldCheck size={15} aria-hidden="true" />
+        <span>Google is the sole sign-in provider for Aether Link.</span>
       </p>
-    </>
+    </div>
   );
 }

@@ -115,13 +115,6 @@ def fake_redis():
 
 
 @pytest.fixture(autouse=True)
-def auth_test_settings(monkeypatch):
-    """Captcha off and no real SMTP by default; captcha tests switch it back on."""
-    monkeypatch.setattr(settings, "RECAPTCHA_ENABLED", False)
-    monkeypatch.setattr(settings, "SMTP_HOST", "")
-
-
-@pytest.fixture(autouse=True)
 def isolate_storage(tmp_path, monkeypatch):
     """Isolate file storage per test using a temporary directory."""
     test_storage = tmp_path / "test_uploads"

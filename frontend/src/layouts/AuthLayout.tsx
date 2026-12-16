@@ -1,69 +1,70 @@
-// Shared frame for auth pages: calm split architectural layout
-import { Link, Outlet, useLocation } from 'react-router-dom';
-import { ArrowRight, BookOpenCheck, Lock, Server } from 'lucide-react';
+// Shared frame for authentication: ambient split layout aligned with Aether-Link tokens
+import { Link, Outlet } from 'react-router-dom';
+import { ArrowLeft, BookOpenCheck, Lock, Server } from 'lucide-react';
 import Logo from '../components/Logo';
 import ThemeSwitch from '../components/ThemeSwitch';
 
 export default function AuthLayout() {
-  const location = useLocation();
-  const isLogin = location.pathname === '/login';
-
   return (
-    <div className="auth-page">
-      <aside className="auth-aside">
-        <Link to="/" className="auth-aside__brand" aria-label="Aether Link home">
-          <Logo />
-        </Link>
+    <div className="auth-shell">
+      <div className="auth-backdrop" aria-hidden="true" />
 
-        <div className="auth-aside__body">
-          <span className="eyebrow">Document intelligence</span>
-          <h1>Grounded answers from your own knowledge base.</h1>
-          <p>
-            Search private and shared documents in plain language. Every statement is verified against
-            retrieved passages with direct citations.
+      <header className="auth-topbar">
+        <Link to="/" className="auth-topbar__brand" aria-label="Aether Link home">
+          <Logo showSubtitle={false} />
+        </Link>
+        <div className="auth-topbar__actions">
+          <ThemeSwitch variant="segmented" />
+          <Link to="/" className="button button--ghost button--sm auth-topbar__home">
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>Home</span>
+          </Link>
+        </div>
+      </header>
+
+      <main className="auth-grid">
+        <div className="auth-hero">
+          <span className="auth-pill">
+            <span className="auth-pill__dot" aria-hidden="true" />
+            <span>Private document intelligence</span>
+          </span>
+
+          <h1 className="auth-headline">
+            The knowledge layer for your{' '}
+            <span className="auth-headline__accent">documents.</span>
+          </h1>
+
+          <p className="auth-hero__sub">
+            Query private and shared collections in plain language. Every answer is grounded in
+            retrieved passages with direct citations and strict row-level isolation.
           </p>
-          <ul className="auth-points">
+
+          <ul className="auth-hero__points">
             <li>
-              <Server size={16} aria-hidden="true" />
-              <span>Local embeddings, OCR, and generation on your infrastructure</span>
+              <Server size={15} aria-hidden="true" />
+              <span>Local embeddings, OCR &amp; generation</span>
             </li>
             <li>
-              <Lock size={16} aria-hidden="true" />
-              <span>Per-user private collections enforced with row-level security</span>
+              <Lock size={15} aria-hidden="true" />
+              <span>Row-level private collections</span>
             </li>
             <li>
-              <BookOpenCheck size={16} aria-hidden="true" />
-              <span>Passage-level citations with source excerpts and page numbers</span>
+              <BookOpenCheck size={15} aria-hidden="true" />
+              <span>Verifiable passage citations</span>
             </li>
           </ul>
         </div>
 
-        <footer className="auth-aside__footer">
-          <span>© {new Date().getFullYear()} Aether Link Tech</span>
-          <span>Local inference · Row-level isolation</span>
-        </footer>
-      </aside>
-
-      <main className="auth-main">
-        <header className="auth-main__top">
-          <Link to="/" className="auth-main__mobile-brand" aria-label="Aether Link home">
-            <Logo />
-          </Link>
-          <div className="auth-main__actions">
-            <ThemeSwitch variant="segmented" />
-            <Link to={isLogin ? '/signup' : '/login'} className="button button--ghost">
-              {isLogin ? 'Create account' : 'Sign in'}
-              <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
-            </Link>
-          </div>
-        </header>
-
-        <div className="auth-main__content">
-          <section key={location.pathname} className="auth-form-panel">
-            <Outlet />
-          </section>
-        </div>
+        <section className="auth-card" aria-label="Sign in">
+          <Outlet />
+        </section>
       </main>
+
+      <footer className="auth-footer">
+        <span>© {new Date().getFullYear()} Aether Link Tech</span>
+        <span className="auth-footer__sep" aria-hidden="true">·</span>
+        <span>Local inference &amp; row-level isolation</span>
+      </footer>
     </div>
   );
 }

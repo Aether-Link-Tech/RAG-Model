@@ -50,20 +50,17 @@ tunnel. The address changes every time the tunnel is restarted.
 `--no-tls-verify` is needed because Caddy uses its local certificate for `localhost`; the connection from
 cloudflared to Caddy never leaves the laptop.
 
-## 4. Make verification emails point to the public address
+## 4. Authorize the public tunnel domain in Firebase
 
-In `.env`, then recreate the backend:
+Aether Link uses **Firebase Google Sign-In** as its sole authentication method. For the Google sign-in popup to work over a public tunnel:
 
-```bash
-EMAIL_VERIFICATION_URL_DOCKER=https://random-words.trycloudflare.com/verify-email
-```
+1. Open **Firebase Console → Authentication → Settings → Authorized domains**.
+2. Add your tunnel hostname (for example `random-words.trycloudflare.com` for a quick tunnel, or `aether.<your-domain>` for a named tunnel).
+3. Ensure `.env` contains the public `VITE_FIREBASE_*` values (baked into the frontend build) and the server-side `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` values (read by the backend). If you change any `VITE_FIREBASE_*` variable, rebuild the frontend:
 
 ```powershell
-docker compose up -d --no-build --force-recreate backend
+docker compose up -d --build frontend
 ```
-
-Emails still go to Mailpit (http://localhost:8025) until a real SMTP service (for example Brevo or Resend) is
-set in `SMTP_HOST` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM`.
 
 ## 5. Keep the laptop online
 

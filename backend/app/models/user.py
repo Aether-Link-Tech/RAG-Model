@@ -20,9 +20,15 @@ class User(Base):
         default=uuid.uuid4
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(
+    firebase_uid: Mapped[str | None] = mapped_column(
         String(255),
-        nullable=False
+        unique=True,
+        index=True,
+        nullable=True,
+    )
+    hashed_password: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
     )
     full_name: Mapped[str | None] = mapped_column(
         String(255),

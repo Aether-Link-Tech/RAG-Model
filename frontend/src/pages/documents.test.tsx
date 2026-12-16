@@ -7,20 +7,25 @@ import { ToastProvider } from '../components/Toast';
 import { session } from '../services/session';
 import type { Document, User } from '../types';
 
-vi.mock('../services/documentService', () => ({
-  listDocuments: vi.fn(),
-  uploadDocument: vi.fn(),
-  deleteDocument: vi.fn(),
-  downloadDocument: vi.fn(),
-  renameDocument: vi.fn(),
-  replaceDocument: vi.fn(),
-  retryDocument: vi.fn(),
-  publishDocument: vi.fn(),
-  uploadCheck: vi.fn(async () => null),
-}));
+vi.mock('../services/documentService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/documentService')>();
+  return {
+    ...actual,
+    listDocuments: vi.fn(),
+    getDocument: vi.fn(),
+    fetchDocumentContent: vi.fn(),
+    uploadDocument: vi.fn(),
+    deleteDocument: vi.fn(),
+    downloadDocument: vi.fn(),
+    renameDocument: vi.fn(),
+    replaceDocument: vi.fn(),
+    retryDocument: vi.fn(),
+    publishDocument: vi.fn(),
+    uploadCheck: vi.fn(async () => null),
+  };
+});
 vi.mock('../services/authService', () => ({
-  login: vi.fn(),
-  signup: vi.fn(),
+  loginWithGoogle: vi.fn(),
   logout: vi.fn(async () => session.clear()),
 }));
 
@@ -240,5 +245,30 @@ describe('documents page', () => {
     await userEvent.click((await screen.findAllByTestId('doc-row'))[2]);
     const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
     expect(within(drawer).getByRole('button', { name: /publish to everyone/i })).toBeDisabled();
+  });
+
+  it('offers View document only for owned PDF and TXT files, not shared public or DOCX files', async () => {
+    vi.mocked(docs.getDocument).mockResolvedValue(DOCS[2]);
+    vi.mocked(docs.fetchDocumentContent).mockResolvedValue({
+      data: new TextEncoder().encode('Hello from Notes.txt').buffer,
+      mimeType: 'text/plain',
+    });
+
+    renderAt('/documents');
+    const rows = await screen.findAllByTestId('doc-row');
+
+    // Non-owner shared public document: no View button
+    await userEvent.click(rows[1]);
+    const sharedDrawer = await screen.findByRole('dialog', { name: /handbook\.docx/i });
+    expect(within(sharedDrawer).queryByRole('button', { name: /view document/i })).not.toBeInTheDocument();
+    await userEvent.click(within(sharedDrawer).getByRole('button', { name: /close details/i }));
+
+    // Owned TXT document: View button opens the shared Document Viewer
+    await userEvent.click(rows[2]);
+    const ownedDrawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
+    await userEvent.click(within(ownedDrawer).getByRole('button', { name: /view document/i }));
+
+    expect(await screen.findByTestId('document-viewer')).toBeInTheDocument();
+    expect(await screen.findByText('Hello from Notes.txt')).toBeInTheDocument();
   });
 });

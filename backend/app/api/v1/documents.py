@@ -122,6 +122,8 @@ ALLOWED_MIME_TYPES = {
     ".jpeg": "image/jpeg",
 }
 
+VIEWABLE_MIME_TYPES = frozenset({"application/pdf", "text/plain"})
+
 STREAM_CHUNK_SIZE = 65536
 DANGEROUS_INTERMEDIATE_EXTENSIONS = {
     ".exe",
@@ -798,15 +800,15 @@ async def retry_document(
         return _to_response(document, current_user.id)
 
 
-def _content_disposition(filename: str) -> str:
-    """Build an attachment Content-Disposition header matching Starlette FileResponse."""
+def _content_disposition(filename: str, *, disposition: str = "attachment") -> str:
+    """Build an attachment or inline Content-Disposition header matching Starlette FileResponse."""
     clean = filename.replace("\r", "").replace("\n", "")
     try:
         clean.encode("latin-1")
     except UnicodeEncodeError:
-        return f"attachment; filename*=utf-8''{quote(clean)}"
+        return f"{disposition}; filename*=utf-8''{quote(clean)}"
     escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
-    return f'attachment; filename="{escaped}"'
+    return f'{disposition}; filename="{escaped}"'
 
 
 async def _stream_user_file(file_obj):
@@ -876,6 +878,83 @@ async def download_document(
     return StreamingResponse(
         _stream_user_file(file_obj),
         media_type=document.mime_type,
+        headers=headers,
+        background=BackgroundTask(file_obj.close),
+    )
+
+
+@router.get("/{document_id}/content")
+async def stream_document_content(
+    request: Request,
+    document_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> StreamingResponse:
+    """Stream an owned PDF or TXT document inline for the authenticated Document Viewer.
+
+    Enforces the exact same owner-only rule as `/download` before checking the MIME type,
+    so non-owners (including admins and callers viewing public Ask-only documents) always
+    receive a uniform 404 and never learn whether the document exists or what type it is.
+    """
+    document = await _accessible_document(db, current_user.id, document_id)
+    if document.user_id != current_user.id:
+        await log_security_event(
+            str(current_user.id),
+            document.filename,
+            "Inline view blocked: only the owner can view",
+            request.client.host if request.client else "unknown",
+            audit_log.ACCESS_DENIED,
+        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    if document.mime_type not in VIEWABLE_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Inline viewing is currently supported only for PDF and TXT files.",
+        )
+
+    doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
+    try:
+        file_obj = open_document_file_no_follow(
+            document.user_id, document.file_path, visibility=doc_visibility
+        )
+    except (UnsafeStoragePathError, FileNotFoundError) as exc:
+        reason = (
+            "Inline view blocked: stored path outside the owner's namespace"
+            if isinstance(exc, UnsafeStoragePathError)
+            else "Inline view blocked: file missing from storage"
+        )
+        await log_security_event(
+            str(current_user.id),
+            document.filename,
+            reason,
+            request.client.host if request.client else "unknown",
+            audit_log.ACCESS_DENIED,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="File not found on storage server.",
+        ) from exc
+
+    try:
+        file_size = os.fstat(file_obj.fileno()).st_size
+        headers = {
+            "Content-Disposition": _content_disposition(document.filename, disposition="inline"),
+            "Content-Length": str(file_size),
+            "Cache-Control": "private, no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        }
+    except BaseException:
+        file_obj.close()
+        raise
+
+    media_type = "text/plain; charset=utf-8" if document.mime_type == "text/plain" else document.mime_type
+    logger.info("Document %s streamed inline by user %s", document.id, current_user.id)
+
+    return StreamingResponse(
+        _stream_user_file(file_obj),
+        media_type=media_type,
         headers=headers,
         background=BackgroundTask(file_obj.close),
     )

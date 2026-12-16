@@ -84,7 +84,7 @@ export default function AccountModal({ open, initialTab, user, onClose }: Accoun
             </div>
             <div style={{ fontSize: 13, color: 'var(--ws-text-secondary)' }}>{active?.email}</div>
             <div style={{ fontSize: 12, color: 'var(--ws-muted)' }}>
-              Email verified: {active?.is_verified ? 'Yes' : 'Pending'} · Member since{' '}
+              Signed in with Google · Member since{' '}
               {active?.created_at ? new Date(active.created_at).toLocaleDateString() : '—'}
             </div>
           </div>
@@ -127,7 +127,7 @@ export default function AccountModal({ open, initialTab, user, onClose }: Accoun
             <ThemeSwitch variant="segmented" />
           </div>
           <div style={{ fontSize: 12, color: 'var(--ws-muted)' }}>
-            Password and email updates are not enabled on this server. Contact an administrator if you need account changes.
+            Account authentication is managed through Google Sign-In. Contact an administrator if you need role or account changes.
           </div>
         </div>
       )}

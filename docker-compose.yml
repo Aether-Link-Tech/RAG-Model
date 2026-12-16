@@ -140,13 +140,6 @@ services:
       # into the parser sandbox instead of bind-mounting them (FR-067).
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
-      # Verification emails go to Mailpit; links point at the HTTPS entry point (Caddy).
-      # A Docker-only variable: EMAIL_VERIFICATION_URL in .env is for `npm run dev` (:3000),
-      # a port the Docker stack does not publish.
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-      SMTP_USE_TLS: "false"
-      EMAIL_VERIFICATION_URL: ${EMAIL_VERIFICATION_URL_DOCKER:-https://localhost/verify-email}
       # OCR of images in PDF / DOCX (FR-058 – FR-063), in-process with local models: Florence-2-base
       # (cached in hf_cache after the first download) with a RapidOCR fallback (AL-283, models in the wheel).
       OCR_ENABLED: ${OCR_ENABLED:-true}
@@ -206,10 +199,6 @@ services:
       CLAMAV_QUARANTINE_DIR: /data/quarantine
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-      SMTP_USE_TLS: "false"
-      EMAIL_VERIFICATION_URL: ${EMAIL_VERIFICATION_URL:-https://localhost/verify-email}
       OCR_ENABLED: ${OCR_ENABLED:-true}
       OCR_FALLBACK_ENABLED: ${OCR_FALLBACK_ENABLED:-true}
     volumes:
@@ -233,9 +222,15 @@ services:
       context: frontend
       dockerfile: Dockerfile
       args:
-        # Optional Google reCAPTCHA v2 site key, baked into the build. Pair it with
-        # RECAPTCHA_SECRET_KEY for the backend; leave both empty for local development.
-        VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:-}
+        # Public Firebase Web SDK configuration baked into the frontend bundle at build time.
+        # Never pass Firebase Admin credentials here (backend reads FIREBASE_* from .env).
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_MEASUREMENT_ID: ${VITE_FIREBASE_MEASUREMENT_ID:-}
     image: rag-frontend:latest
     container_name: rag_frontend
     restart: unless-stopped
@@ -261,16 +256,6 @@ services:
       - caddy_config:/config
     depends_on:
       - frontend
-
-  mailpit:
-    # Catches outgoing email in development (FR-001 verification links).
-    # Inbox: http://localhost:8025
-    image: axllent/mailpit:v1.21
-    container_name: rag_mailpit
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8025:8025"
-      - "127.0.0.1:1025:1025"
 
   integrity-check:
     # FR-075 / AL-270: daily cross-layer check (PostgreSQL vs ChromaDB vs file storage).

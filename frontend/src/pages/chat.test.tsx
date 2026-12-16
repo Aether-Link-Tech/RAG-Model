@@ -26,6 +26,8 @@ vi.mock('../services/documentService', async (importOriginal) => {
   return {
     ...actual,
     listDocuments: vi.fn(),
+    getDocument: vi.fn(),
+    fetchDocumentContent: vi.fn(),
     uploadCheck: vi.fn(),
   };
 });
@@ -118,7 +120,7 @@ describe('redesigned chat workspace', () => {
       ],
       insufficient: false,
       uncertain: false,
-      claims: [{ text: 'Leave is 20 days per year', markers: [1], supported: true, score: 0.9, chunk_id: null, reason: null }],
+      claims: [{ text: 'Leave is 20 days per year', markers: [1], supported: true, score: 0.9, reason: null }],
       removed_claims: 0,
       injection_detected: false,
       uncertain_reason: null,
@@ -237,5 +239,68 @@ describe('redesigned chat workspace', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Saved Thread' }));
     expect(await screen.findByText('Saved question')).toBeInTheDocument();
     expect(screen.getByText('Saved answer')).toBeInTheDocument();
+  });
+
+  it('shows Open document (p. 2) for owned PDF citations and keeps non-owner public citations passage-only', async () => {
+    const publicDoc: Document = {
+      ...indexedDoc,
+      id: 'd-public',
+      filename: 'SharedPolicy.pdf',
+      visibility: 'public',
+      is_owner: false,
+      user_id: null,
+    };
+    vi.mocked(docService.listDocuments).mockResolvedValue([indexedDoc, publicDoc]);
+    vi.mocked(chatService.ask).mockResolvedValue({
+      conversation_id: 'c-cite',
+      message_id: 'm-cite',
+      answer: 'Owned detail [1] and public detail [2].',
+      sources: [
+        {
+          marker: 1,
+          document_id: 'd1',
+          document_name: 'Handbook.pdf',
+          page: 2,
+          section: 'Leave',
+          source_type: 'text',
+          text: 'Owned passage text.',
+          score: 0.92,
+          highlight: 'Owned passage text.',
+        },
+        {
+          marker: 2,
+          document_id: 'd-public',
+          document_name: 'SharedPolicy.pdf',
+          page: 5,
+          section: 'Rules',
+          source_type: 'text',
+          text: 'Public passage text.',
+          score: 0.88,
+          highlight: 'Public passage text.',
+        },
+      ],
+      insufficient: false,
+      uncertain: false,
+      uncertain_reason: null,
+      claims: [],
+      removed_claims: 0,
+      injection_detected: false,
+      comparison: null,
+    });
+
+    renderAt('/chat');
+    await userEvent.type(screen.getByPlaceholderText(/ask anything/i), 'Check policies{enter}');
+    expect(await screen.findByText(/Owned detail/)).toBeInTheDocument();
+
+    // Non-owner public citation [2]: passage-only, no Open document button
+    await userEvent.click(screen.getByRole('button', { name: '2' }));
+    expect(screen.getByRole('dialog', { name: /sharedpolicy\.pdf/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /open document/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /close evidence/i }));
+
+    // Owner PDF citation [1]: shows Open document (p. 2)
+    await userEvent.click(screen.getByRole('button', { name: '1' }));
+    expect(screen.getByRole('dialog', { name: /handbook\.pdf/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /open document \(p\. 2\)/i })).toBeInTheDocument();
   });
 });

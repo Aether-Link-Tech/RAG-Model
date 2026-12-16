@@ -3,7 +3,8 @@
 // and for admins the landing-page showcase switch.
 import { useRef, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, FilePen, Globe, MessageSquareText, RefreshCcw, Trash2, TriangleAlert, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Download, Eye, FilePen, Globe, MessageSquareText, RefreshCcw, Trash2, TriangleAlert, X } from 'lucide-react';
 import Button from './Button';
 import FileIcon from './FileIcon';
 import Modal from './Modal';
@@ -15,6 +16,7 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   deleteDocument,
   downloadDocument,
+  isViewableDocument,
   publishDocument,
   renameDocument,
   replaceDocument,
@@ -51,6 +53,7 @@ export default function DocumentDrawer({
   onPublished,
 }: Props) {
   const toast = useToast();
+  const navigate = useNavigate();
   const replaceInput = useRef<HTMLInputElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const [renaming, setRenaming] = useState(false);
@@ -74,6 +77,7 @@ export default function DocumentDrawer({
   if (!doc) return null;
   const current = doc;
   const owner = current.is_owner;
+  const canView = owner && isViewableDocument(current);
   const canPublish = owner && current.visibility === 'private';
   const publishReady = current.status === 'indexed';
   const isAdmin = user?.role === 'admin';
@@ -299,8 +303,26 @@ export default function DocumentDrawer({
         </dl>
 
         <div className="drawer__actions">
+          {canView && (
+            <Button
+              wide
+              onClick={() => {
+                onClose();
+                navigate(`/documents/${current.id}/view`, { state: { returnTo: '/documents' } });
+              }}
+              disabled={busy !== null}
+            >
+              <Eye size={17} /> View document
+            </Button>
+          )}
           {owner && (
-            <Button wide onClick={download} loading={busy === 'download'} loadingText="Preparing download">
+            <Button
+              variant={canView ? 'ghost' : 'primary'}
+              wide
+              onClick={download}
+              loading={busy === 'download'}
+              loadingText="Preparing download"
+            >
               <Download size={17} /> Download
             </Button>
           )}

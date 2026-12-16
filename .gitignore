@@ -63,3 +63,5 @@ Thumbs.db
 # Ollama / Models cache
 /models/
 .cache/
+
+*-firebase-adminsdk-*.json

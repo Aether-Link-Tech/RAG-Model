@@ -821,3 +821,215 @@
     z-index: 35;
   }
 }
+
+/* ---------------- Document Viewer ---------------- */
+.doc-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.doc-viewer__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  background: var(--ws-surface-2);
+  border: 1px solid var(--ws-border);
+  color: var(--ws-text-secondary);
+}
+
+.doc-viewer__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.doc-viewer__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+}
+
+.doc-viewer__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-viewer__page-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+}
+
+.doc-viewer__page-input {
+  width: 48px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface-2);
+  color: var(--ws-text);
+  font-size: 13px;
+  text-align: center;
+}
+
+.doc-viewer__page-total,
+.doc-viewer__zoom-label {
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+  min-width: 42px;
+  text-align: center;
+}
+
+.doc-viewer__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface-2);
+  color: var(--ws-muted);
+  min-width: 220px;
+}
+
+.doc-viewer__search input {
+  border: none;
+  background: transparent;
+  color: var(--ws-text);
+  font-size: 13px;
+  outline: none;
+  width: 150px;
+}
+
+.doc-viewer__match-count {
+  font-size: 11.5px;
+  color: var(--ws-text-secondary);
+  white-space: nowrap;
+}
+
+.doc-viewer__canvas-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--ws-bg);
+}
+
+.doc-viewer__pdf-stage {
+  position: relative;
+  display: inline-block;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 28%);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.doc-viewer__pdf-canvas {
+  display: block;
+}
+
+.doc-viewer__pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  line-height: 1;
+  user-select: text;
+  -webkit-text-size-adjust: none;
+}
+
+.doc-viewer__pdf-text-layer span {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.doc-viewer__pdf-mark {
+  background: rgb(250 204 21 / 42%);
+  color: transparent;
+  border-radius: 2px;
+}
+
+.doc-viewer__pdf-mark--active {
+  background: rgb(249 115 22 / 60%);
+  outline: 2px solid rgb(234 88 12 / 90%);
+}
+
+.doc-viewer__txt {
+  width: 100%;
+  max-width: 860px;
+  margin: 0;
+  padding: 24px 28px;
+  border-radius: 12px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+  color: var(--ws-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.doc-viewer__mark {
+  background: rgb(250 204 21 / 38%);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.doc-viewer__mark--active {
+  background: rgb(249 115 22 / 55%);
+  outline: 1.5px solid rgb(234 88 12 / 85%);
+}
+
+.doc-viewer__state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--ws-text-secondary);
+}
+
+.doc-viewer__state--error {
+  color: var(--ws-red);
+}
+
+.doc-viewer__state--error p {
+  color: var(--ws-text);
+  max-width: 460px;
+  margin: 0;
+}
+
+.doc-viewer__state-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.evidence-inspector__actions {
+  margin-top: 16px;
+  display: flex;
+  gap: 8px;
+}

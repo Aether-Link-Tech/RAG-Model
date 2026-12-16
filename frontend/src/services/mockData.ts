@@ -11,9 +11,6 @@ export const mockUser: User = {
   is_deleted: false,
 };
 
-// Signing up with these emails returns the duplicate-email error
-export const mockTakenEmails = ['demo@aetherlink.tech', 'taken@example.com'];
-
 const now = Date.now();
 export const mockDocuments: Document[] = [
   {

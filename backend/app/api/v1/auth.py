@@ -1,65 +1,46 @@
-"""Authentication routes: FR-001 register, FR-002 login, FR-003 logout."""
+"""Authentication routes: Firebase Google sign-in, JWT refresh rotation, and logout (FR-003)."""
 import logging
-import math
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.api.deps import CurrentUser, DbSession, bearer_scheme
 from backend.app.core.config import settings
-from backend.app.core.crypto import normalize_email
 from backend.app.core.roles import UserRole
 from backend.app.core.security import (
     TokenValidationError,
     create_access_token,
-    create_email_verification_token,
     create_refresh_token,
     decode_access_token,
-    decode_email_verification_token,
     decode_refresh_token,
-    hash_password,
-    password_needs_rehash,
-    verify_password,
 )
 from backend.app.models.user import User
 from backend.app.schemas.auth import (
-    LoginRequest,
+    FirebaseAuthRequest,
     LogoutRequest,
     MessageResponse,
     RefreshRequest,
-    RegisterRequest,
-    RegisterResponse,
-    ResendVerificationRequest,
     TokenResponse,
-    VerifyEmailResponse,
 )
+from backend.app.services import audit_log
 from backend.app.services.auth_state import (
     AuthStateUnavailableError,
     blacklist_token,
-    claim_resend_slot,
-    failed_login_count,
     is_token_blacklisted,
-    lockout_seconds_remaining,
-    record_failed_login,
-    reset_failed_logins,
 )
-from backend.app.services.captcha import verify_captcha
-from backend.app.services.email import send_verification_email
+from backend.app.services.firebase_auth import (
+    FirebaseAuthUnavailableError,
+    FirebaseEmailNotVerifiedError,
+    FirebaseTokenError,
+    verify_firebase_id_token,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-
-INVALID_CREDENTIALS = "Invalid email or password"
-CAPTCHA_FAILED = "Captcha verification failed."
-CAPTCHA_REQUIRED = "Captcha verification is required."
-CAPTCHA_HEADER = {"X-Captcha-Required": "true"}
-RESEND_MESSAGE = (
-    "If an unverified account exists for this email, a new verification link has been sent."
-)
 
 
 def _client_ip(request: Request) -> str | None:
@@ -67,32 +48,18 @@ def _client_ip(request: Request) -> str | None:
 
 
 def _service_unavailable(exc: Exception) -> HTTPException:
-    logger.error("Auth state store unavailable: %s", exc)
+    logger.error("Auth service unavailable: %s", exc)
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Authentication service is temporarily unavailable.",
     )
 
 
-def _locked(seconds: int) -> HTTPException:
-    minutes = max(1, math.ceil(seconds / 60))
-    return HTTPException(
-        status_code=status.HTTP_423_LOCKED,
-        detail=f"Too many failed login attempts. Try again in {minutes} minute(s).",
-        headers={"Retry-After": str(max(seconds, 1))},
-    )
-
-
-def _unauthorized(
-    detail: str = INVALID_CREDENTIALS, *, captcha_required: bool = False
-) -> HTTPException:
-    headers = {"WWW-Authenticate": "Bearer"}
-    if captcha_required:
-        headers.update(CAPTCHA_HEADER)
+def _unauthorized(detail: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail=detail,
-        headers=headers,
+        headers={"WWW-Authenticate": "Bearer"},
     )
 
 
@@ -106,173 +73,220 @@ def _issue_tokens(user: User) -> TokenResponse:
     )
 
 
-async def _active_user_by_email(db: DbSession, email: str) -> User | None:
-    result = await db.execute(
-        select(User).where(User.email == normalize_email(email), User.is_deleted.is_(False))
-    )
-    return result.scalar_one_or_none()
+# --- Firebase Google authentication -> internal JWT session exchange -----------------
 
 
-# --- FR-001: registration and email verification -----------------------------------
-
-
-@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
-async def register(
-    payload: RegisterRequest,
+@router.post("/firebase", response_model=TokenResponse)
+async def firebase_login(
+    payload: FirebaseAuthRequest,
     request: Request,
     db: DbSession,
-    background_tasks: BackgroundTasks,
-) -> RegisterResponse:
-    """Create a pending account and email a 24-hour verification link (AL-115, AL-117, AL-118)."""
-    if not await verify_captcha(payload.captcha_token, _client_ip(request)):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=CAPTCHA_FAILED)
-
-    user = User(
-        email=payload.email,
-        full_name=payload.full_name,
-        hashed_password=hash_password(payload.password),
-        role=UserRole.USER.value,
-        is_verified=False,
-    )
-    db.add(user)
+) -> TokenResponse:
+    """Verify a Firebase ID Token and issue internal Aether-Link access + refresh JWTs."""
+    client_ip = _client_ip(request)
     try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
-        ) from exc
-    await db.refresh(user)
-
-    token = create_email_verification_token(user.id, user.email)
-    background_tasks.add_task(send_verification_email, user.email, token)
-    return RegisterResponse(user_id=user.id)
-
-
-@router.get("/verify-email", response_model=VerifyEmailResponse)
-async def verify_email(
-    db: DbSession,
-    token: Annotated[str, Query(min_length=1, max_length=4096)],
-) -> VerifyEmailResponse:
-    invalid = HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="This verification link is invalid or has expired.",
-    )
-    try:
-        claims = decode_email_verification_token(token)
-    except TokenValidationError as exc:
-        raise invalid from exc
-
-    result = await db.execute(
-        select(User).where(User.id == claims["user_id"], User.is_deleted.is_(False))
-    )
-    user = result.scalar_one_or_none()
-    # The token is bound to the address it was sent to.
-    if user is None or user.email != claims["email"]:
-        raise invalid
-
-    if not user.is_verified:
-        user.is_verified = True
-        await db.commit()
-    return VerifyEmailResponse()
-
-
-@router.post(
-    "/resend-verification",
-    response_model=MessageResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-)
-async def resend_verification(
-    payload: ResendVerificationRequest,
-    db: DbSession,
-    background_tasks: BackgroundTasks,
-) -> MessageResponse:
-    """Always answers the same way, so it cannot be used to discover accounts."""
-    email = payload.email.strip().lower()
-    user = await _active_user_by_email(db, email)
-    if user is not None and not user.is_verified:
-        try:
-            allowed = await claim_resend_slot(email)
-        except AuthStateUnavailableError as exc:
-            raise _service_unavailable(exc) from exc
-        if allowed:
-            token = create_email_verification_token(user.id, user.email)
-            background_tasks.add_task(send_verification_email, user.email, token)
-    return MessageResponse(message=RESEND_MESSAGE)
-
-
-# --- FR-002: login with lockout ------------------------------------------------------
-
-
-@router.post("/login", response_model=TokenResponse, status_code=status.HTTP_200_OK)
-async def login(payload: LoginRequest, request: Request, db: DbSession) -> TokenResponse:
-    """Authenticate and issue an access + refresh token pair (AL-120, AL-121).
-
-    The failed-attempt counter is keyed by email whether or not the account
-    exists, so responses never reveal which emails are registered.
-    """
-    email = payload.email.lower().strip()
-    try:
-        failures = await failed_login_count(email)
-        if failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS:
-            raise _locked(await lockout_seconds_remaining(email))
-    except AuthStateUnavailableError as exc:
+        identity = await verify_firebase_id_token(payload.id_token)
+    except FirebaseAuthUnavailableError as exc:
         raise _service_unavailable(exc) from exc
-
-    if failures >= settings.LOGIN_CAPTCHA_AFTER_FAILURES:
-        # The header tells the frontend to show the captcha widget.
-        if not payload.captcha_token:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=CAPTCHA_REQUIRED, headers=CAPTCHA_HEADER
-            )
-        if not await verify_captcha(payload.captcha_token, _client_ip(request)):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=CAPTCHA_FAILED, headers=CAPTCHA_HEADER
-            )
-
-    user = await _active_user_by_email(db, email)
-    if user is None or not verify_password(payload.password, user.hashed_password):
-        try:
-            failures = await record_failed_login(email)
-            if failures >= settings.LOGIN_MAX_FAILED_ATTEMPTS:
-                raise _locked(await lockout_seconds_remaining(email))
-        except AuthStateUnavailableError as exc:
-            raise _service_unavailable(exc) from exc
-        raise _unauthorized(captcha_required=failures >= settings.LOGIN_CAPTCHA_AFTER_FAILURES)
-
-    # FR-074 / AL-266: Checked after verify_password so a quarantined login performs
-    # the same DB lookup and password-hashing work as a wrong-password login up to
-    # rejection. Quarantined logins keep the lockout exemption (no record_failed_login,
-    # no reset_failed_logins) and return the same 401 response and headers.
-    # Fail closed if status cannot be read.
-    try:
-        user_status = getattr(user, "status", None)
-    except Exception:
-        user_status = None
-
-    if user_status != "active":
-        raise _unauthorized(captcha_required=failures >= settings.LOGIN_CAPTCHA_AFTER_FAILURES)
-
-    try:
-        await reset_failed_logins(email)
-    except AuthStateUnavailableError as exc:
-        raise _service_unavailable(exc) from exc
-
-    # Only reached with the right password, so this does not leak account existence.
-    if not user.is_verified:
+    except FirebaseEmailNotVerifiedError as exc:
+        await audit_log.record_security_event(
+            event_type=audit_log.AUTH_LOGIN_REJECTED,
+            user_id=None,
+            filename=None,
+            reason="firebase_email_unverified",
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Please verify your email address before signing in.",
+            detail=str(exc),
+        ) from exc
+    except FirebaseTokenError as exc:
+        await audit_log.record_security_event(
+            event_type=audit_log.AUTH_LOGIN_REJECTED,
+            user_id=None,
+            filename=None,
+            reason="firebase_token_invalid",
+            ip_address=client_ip,
         )
+        raise _unauthorized(str(exc)) from exc
 
-    # Upgrade legacy PBKDF2 (or low-cost bcrypt) hashes on successful login.
-    if password_needs_rehash(user.hashed_password):
-        user.hashed_password = hash_password(payload.password)
-        await db.commit()
-        await db.refresh(user)
+    # 1. Resolve existing Firebase identity by stable firebase_uid
+    result = await db.execute(select(User).where(User.firebase_uid == identity.uid))
+    user = result.scalar_one_or_none()
 
+    if user is not None:
+        if user.is_deleted:
+            await audit_log.record_security_event(
+                event_type=audit_log.AUTH_LOGIN_REJECTED,
+                user_id=user.id,
+                filename=None,
+                reason="firebase_account_deleted",
+                ip_address=client_ip,
+            )
+            raise _unauthorized("This account is no longer active.")
+
+        try:
+            user_status = getattr(user, "status", None)
+        except Exception:
+            user_status = None
+        if user_status != "active":
+            await audit_log.record_security_event(
+                event_type=audit_log.AUTH_LOGIN_REJECTED,
+                user_id=user.id,
+                filename=None,
+                reason="firebase_account_inactive_or_quarantined",
+                ip_address=client_ip,
+            )
+            raise _unauthorized("This account is currently unavailable.")
+
+        updated = False
+        if not user.full_name and identity.full_name:
+            user.full_name = identity.full_name
+            updated = True
+        if user.email != identity.email:
+            email_conflict = (
+                await db.execute(
+                    select(User.id).where(
+                        User.email == identity.email,
+                        User.id != user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if email_conflict is None:
+                user.email = identity.email
+                updated = True
+            else:
+                logger.warning(
+                    "Skipping email sync for firebase user %s due to existing email conflict.",
+                    user.id,
+                )
+        if not user.is_verified:
+            user.is_verified = True
+            updated = True
+        if updated:
+            user_id = user.id
+            try:
+                await db.commit()
+                await db.refresh(user)
+            except IntegrityError:
+                await db.rollback()
+                logger.warning(
+                    "Email sync hit a concurrent unique constraint for firebase user %s; "
+                    "preserving existing account email.",
+                    user_id,
+                )
+                reloaded = (
+                    await db.execute(select(User).where(User.firebase_uid == identity.uid))
+                ).scalar_one_or_none()
+                if (
+                    reloaded is None
+                    or reloaded.is_deleted
+                    or getattr(reloaded, "status", None) != "active"
+                ):
+                    raise _unauthorized("This account is currently unavailable.")
+                user = reloaded
+    else:
+        # 2. Check for existing account with the same email (do NOT auto-link legacy rows)
+        existing_email_user = (
+            await db.execute(select(User).where(User.email == identity.email))
+        ).scalar_one_or_none()
+
+        if existing_email_user is not None:
+            if existing_email_user.is_deleted:
+                await audit_log.record_security_event(
+                    event_type=audit_log.AUTH_LOGIN_REJECTED,
+                    user_id=existing_email_user.id,
+                    filename=None,
+                    reason="firebase_email_belongs_to_deleted_account",
+                    ip_address=client_ip,
+                )
+                raise _unauthorized("This account is no longer active.")
+
+            try:
+                existing_status = getattr(existing_email_user, "status", None)
+            except Exception:
+                existing_status = None
+            if existing_status != "active":
+                await audit_log.record_security_event(
+                    event_type=audit_log.AUTH_LOGIN_REJECTED,
+                    user_id=existing_email_user.id,
+                    filename=None,
+                    reason="firebase_email_belongs_to_quarantined_account",
+                    ip_address=client_ip,
+                )
+                raise _unauthorized("This account is currently unavailable.")
+
+            if existing_email_user.firebase_uid is None:
+                await audit_log.record_security_event(
+                    event_type=audit_log.AUTH_LOGIN_REJECTED,
+                    user_id=existing_email_user.id,
+                    filename=None,
+                    reason="firebase_legacy_email_conflict",
+                    ip_address=client_ip,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "An existing account with this email is not linked to Google Sign-In. "
+                        "Please contact an administrator."
+                    ),
+                )
+
+            await audit_log.record_security_event(
+                event_type=audit_log.AUTH_LOGIN_REJECTED,
+                user_id=existing_email_user.id,
+                filename=None,
+                reason="firebase_uid_email_conflict",
+                ip_address=client_ip,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This email address is already associated with another account.",
+            )
+
+        # 3. Provision a new non-privileged Google user (never auto-assign admin)
+        user = User(
+            email=identity.email,
+            firebase_uid=identity.uid,
+            hashed_password=None,
+            full_name=identity.full_name,
+            role=UserRole.USER.value,
+            is_verified=True,
+            status="active",
+        )
+        db.add(user)
+        try:
+            await db.commit()
+            await db.refresh(user)
+        except IntegrityError as exc:
+            await db.rollback()
+            # Handle concurrent first-login race for the same firebase_uid
+            raced = (
+                await db.execute(select(User).where(User.firebase_uid == identity.uid))
+            ).scalar_one_or_none()
+            if (
+                raced is not None
+                and not raced.is_deleted
+                and getattr(raced, "status", None) == "active"
+            ):
+                user = raced
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An account conflict occurred while signing in. Please try again.",
+                ) from exc
+
+    await audit_log.record_security_event(
+        event_type=audit_log.AUTH_LOGIN_SUCCEEDED,
+        user_id=user.id,
+        filename=None,
+        reason="firebase_google_login",
+        ip_address=client_ip,
+    )
     return _issue_tokens(user)
+
+
+# --- Refresh token rotation & logout (FR-003) ----------------------------------------
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -307,9 +321,6 @@ async def refresh_tokens(payload: RefreshRequest, db: DbSession) -> TokenRespons
     except AuthStateUnavailableError as exc:
         raise _service_unavailable(exc) from exc
     return _issue_tokens(user)
-
-
-# --- FR-003: logout ------------------------------------------------------------------
 
 
 @router.post("/logout", response_model=MessageResponse)

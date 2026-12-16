@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowUp,
@@ -28,7 +28,7 @@ import SourcesPanel from '../components/SourcesPanel';
 import UploadPanel from '../components/UploadPanel';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { ask, ChatError, getConversation } from '../services/chatService';
-import { listDocuments } from '../services/documentService';
+import { getDocument, isViewableDocument, listDocuments } from '../services/documentService';
 import type { ChatAnswer, ChatSource, ConversationMessage, Document } from '../types';
 
 const QUESTION_MAX = 4000;
@@ -109,6 +109,7 @@ export default function ChatPage() {
   const outlet = useOutletContext<WorkspaceContextValue | null>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const conversationParam = searchParams.get('c');
   const newParam = searchParams.get('new');
@@ -125,6 +126,7 @@ export default function ChatPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
+  const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
@@ -136,6 +138,34 @@ export default function ChatPage() {
       .then(setDocs)
       .catch(() => setDocs([]));
   }, []);
+
+  const matchedInspectorDoc = useMemo(
+    () => (inspectorSource ? docs.find((d) => d.id === inspectorSource.document_id) ?? null : null),
+    [docs, inspectorSource],
+  );
+
+  useEffect(() => {
+    if (!inspectorSource || matchedInspectorDoc) {
+      setFallbackInspectorDoc(null);
+      return;
+    }
+    let cancelled = false;
+    getDocument(inspectorSource.document_id)
+      .then((fetched) => {
+        if (!cancelled) setFallbackInspectorDoc(fetched);
+      })
+      .catch(() => {
+        if (!cancelled) setFallbackInspectorDoc(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectorSource, matchedInspectorDoc]);
+
+  const inspectorDoc = matchedInspectorDoc ?? fallbackInspectorDoc;
+  const canOpenInspectorDoc = Boolean(
+    inspectorDoc && inspectorDoc.is_owner && isViewableDocument(inspectorDoc),
+  );
 
   useEffect(() => {
     if (newParam && !conversationParam) {
@@ -577,7 +607,18 @@ export default function ChatPage() {
       </Modal>
 
       {inspectorSource && (
-        <EvidenceInspector source={inspectorSource} onClose={() => setInspectorSource(null)} />
+        <EvidenceInspector
+          source={inspectorSource}
+          onClose={() => setInspectorSource(null)}
+          canOpenViewer={canOpenInspectorDoc}
+          onOpenViewer={(src) => {
+            const pageQuery = src.page != null && src.page >= 1 ? `?page=${src.page}` : '';
+            setInspectorSource(null);
+            navigate(`/documents/${encodeURIComponent(src.document_id)}/view${pageQuery}`, {
+              state: { returnTo: `${location.pathname}${location.search}` },
+            });
+          }}
+        />
       )}
 
       {/* Quick Upload Modal from Chat Composer */}

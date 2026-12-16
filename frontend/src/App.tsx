@@ -4,6 +4,7 @@ import AuthLayout from './layouts/AuthLayout';
 import AppLayout from './layouts/AppLayout';
 import LoginPage from './pages/login';
 import DocumentsPage from './pages/documents';
+import DocumentViewerPage from './pages/document-viewer';
 import AuditLogPage from './pages/audit-log';
 import UserHealthPage from './pages/user-health';
 import ChatPage from './pages/chat';
@@ -56,6 +57,7 @@ export function AppRoutes() {
           }
         >
           <Route path="/documents" element={<DocumentsPage />} />
+          <Route path="/documents/:documentId/view" element={<DocumentViewerPage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route
             path="/admin/audit"

@@ -151,6 +151,42 @@ export async function publishDocument(id: string): Promise<Document & { warning?
   return data;
 }
 
+export const VIEWABLE_MIME_TYPES = new Set(['application/pdf', 'text/plain']);
+
+export function isViewableDocument(doc: Pick<Document, 'mime_type' | 'filename'>): boolean {
+  if (VIEWABLE_MIME_TYPES.has(doc.mime_type)) return true;
+  const lower = doc.filename.toLowerCase();
+  return lower.endsWith('.pdf') || lower.endsWith('.txt');
+}
+
+export interface DocumentContentPayload {
+  data: ArrayBuffer;
+  mimeType: string;
+}
+
+// Fetches owned PDF/TXT bytes inline via the authenticated Axios client (never exposes a public URL).
+export async function fetchDocumentContent(
+  id: string,
+  signal?: AbortSignal,
+): Promise<DocumentContentPayload> {
+  if (USE_MOCK) {
+    const doc = mockDocuments.find((d) => d.id === id);
+    const sample = `Demo content of ${doc?.filename ?? id}\n\nThis is mock plain-text content for the Document Viewer.`;
+    const encoded = new TextEncoder().encode(sample);
+    return {
+      data: encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+      mimeType: 'text/plain',
+    };
+  }
+  const response = await api.get<ArrayBuffer>(`/documents/${encodeURIComponent(id)}/content`, {
+    responseType: 'arraybuffer',
+    signal,
+  });
+  const rawHeader = String(response.headers['content-type'] ?? '');
+  const mimeType = rawHeader.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+  return { data: response.data, mimeType };
+}
+
 // Streams the original file and triggers a browser download (no public URL is exposed).
 export async function downloadDocument(doc: Document): Promise<void> {
   if (USE_MOCK) {

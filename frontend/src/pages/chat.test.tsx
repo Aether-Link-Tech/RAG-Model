@@ -118,7 +118,7 @@ describe('redesigned chat workspace', () => {
       ],
       insufficient: false,
       uncertain: false,
-      claims: [{ text: 'Leave is 20 days per year', markers: [1], supported: true, score: 0.9, chunk_id: null, reason: null }],
+      claims: [{ text: 'Leave is 20 days per year', markers: [1], supported: true, score: 0.9, reason: null }],
       removed_claims: 0,
       injection_detected: false,
       uncertain_reason: null,

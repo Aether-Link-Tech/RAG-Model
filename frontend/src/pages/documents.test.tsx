@@ -19,8 +19,7 @@ vi.mock('../services/documentService', () => ({
   uploadCheck: vi.fn(async () => null),
 }));
 vi.mock('../services/authService', () => ({
-  login: vi.fn(),
-  signup: vi.fn(),
+  loginWithGoogle: vi.fn(),
   logout: vi.fn(async () => session.clear()),
 }));
 

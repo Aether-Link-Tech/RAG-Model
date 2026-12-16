@@ -9,13 +9,12 @@ import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.security import hash_password
+from backend.app.api.v1 import auth as auth_api
 from backend.app.models.audit import SecurityAuditLog
 from backend.app.models.user import User
 from backend.app.services import audit_log
+from backend.app.services.firebase_auth import FirebaseIdentity
 from backend.tests.conftest import _CleanupSessionLocal, bearer, purge_test_users
-
-PASSWORD = "ValidPassword!123"
 
 
 def _url(user_id: uuid.UUID | str) -> str:
@@ -59,12 +58,13 @@ async def _clear_audit(user_id: uuid.UUID) -> None:
 
 @pytest_asyncio.fixture
 async def quarantined_user(db_session: AsyncSession) -> User:
-    """A verified user with a known password, locked by quarantine."""
+    """A verified Firebase user locked by quarantine."""
     user_id = uuid.uuid4()
     user = User(
         id=user_id,
         email=f"unquarantine-{user_id.hex[:8]}@example.com",
-        hashed_password=hash_password(PASSWORD),
+        firebase_uid=f"fb-unquarantine-{user_id.hex}",
+        hashed_password=None,
         role="user",
         is_verified=True,
         is_deleted=False,
@@ -79,16 +79,25 @@ async def quarantined_user(db_session: AsyncSession) -> User:
     await purge_test_users(user_id)
 
 
-async def _login(client: httpx.AsyncClient, email: str) -> int:
-    response = await client.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+async def _login(client: httpx.AsyncClient, user: User, monkeypatch) -> int:
+    async def _fake_verify(_token: str) -> FirebaseIdentity:
+        return FirebaseIdentity(
+            uid=user.firebase_uid,
+            email=user.email,
+            full_name=user.full_name,
+            email_verified=True,
+        )
+
+    monkeypatch.setattr(auth_api, "verify_firebase_id_token", _fake_verify)
+    response = await client.post("/api/v1/auth/firebase", json={"id_token": "valid-firebase-token"})
     return response.status_code
 
 
 @pytest.mark.asyncio
 async def test_admin_lifts_quarantine_and_user_can_log_in_again(
-    async_client: httpx.AsyncClient, admin_user: User, quarantined_user: User
+    async_client: httpx.AsyncClient, admin_user: User, quarantined_user: User, monkeypatch
 ):
-    assert await _login(async_client, quarantined_user.email) == 401
+    assert await _login(async_client, quarantined_user, monkeypatch) == 401
 
     response = await async_client.post(_url(quarantined_user.id), headers=bearer(admin_user))
 
@@ -97,7 +106,7 @@ async def test_admin_lifts_quarantine_and_user_can_log_in_again(
     assert body["id"] == str(quarantined_user.id)
     assert body["status"] == "active"
     assert await _status(quarantined_user.id) == "active"
-    assert await _login(async_client, quarantined_user.email) == 200
+    assert await _login(async_client, quarantined_user, monkeypatch) == 200
 
 
 @pytest.mark.asyncio

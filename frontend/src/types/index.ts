@@ -18,15 +18,6 @@ export interface TokenResponse {
   user: User;
 }
 
-// Mirrors CaptchaChallenge in backend/app/schemas/auth.py (proof-of-work captcha)
-export interface CaptchaChallenge {
-  algorithm: 'SHA-256';
-  challenge: string;
-  maxnumber: number;
-  salt: string;
-  signature: string;
-}
-
 // Mirrors CollectionResponse in backend/app/api/v1/collections.py
 export interface Collection {
   id: string;

@@ -193,8 +193,6 @@ class Settings(BaseConfig):
     JWT_ISSUER: str = os.getenv("JWT_ISSUER", "aether-link-rag")
     JWT_AUDIENCE: str = os.getenv("JWT_AUDIENCE", "aether-link-rag-api")
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
-    # bcrypt work factor (AL-116 / AL-135). Values below 12 are rejected at startup.
-    BCRYPT_ROUNDS: int = int(os.getenv("BCRYPT_ROUNDS", "12"))
 
     # PII encryption at rest (FR-007): AES-256-GCM key and a separate HMAC key for
     # equality lookups (blind index). Base64-encoded 32-byte values. In local
@@ -202,13 +200,14 @@ class Settings(BaseConfig):
     PII_ENCRYPTION_KEY: str = os.getenv("PII_ENCRYPTION_KEY", "")
     PII_INDEX_KEY: str = os.getenv("PII_INDEX_KEY", "")
 
+    # Firebase Admin SDK (server-side only; optional in Phase 1 foundation).
+    # FIREBASE_PRIVATE_KEY may use literal '\n' escapes in single-line .env files.
+    FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "")
+    FIREBASE_CLIENT_EMAIL: str = os.getenv("FIREBASE_CLIENT_EMAIL", "")
+    FIREBASE_PRIVATE_KEY: str = os.getenv("FIREBASE_PRIVATE_KEY", "")
+
     # Security audit log (FR-069)
     AUDIT_LOG_RETENTION_DAYS: int = int(os.getenv("AUDIT_LOG_RETENTION_DAYS", "90"))
-
-    # Login lockout (FR-002 / AL-121)
-    LOGIN_CAPTCHA_AFTER_FAILURES: int = int(os.getenv("LOGIN_CAPTCHA_AFTER_FAILURES", "3"))
-    LOGIN_MAX_FAILED_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "5"))
-    LOGIN_LOCKOUT_MINUTES: int = int(os.getenv("LOGIN_LOCKOUT_MINUTES", "15"))
 
     # Automatic quarantine (FR-074 / AL-267). A quarantined account cannot sign in or
     # change data, but its documents are kept for review until an admin decides.
@@ -217,27 +216,6 @@ class Settings(BaseConfig):
     # allowed within the window before the account is quarantined. 0 turns it off.
     AUTO_QUARANTINE_REJECTION_LIMIT: int = int(os.getenv("AUTO_QUARANTINE_REJECTION_LIMIT", "5"))
     AUTO_QUARANTINE_WINDOW_MINUTES: int = int(os.getenv("AUTO_QUARANTINE_WINDOW_MINUTES", "10"))
-
-    # Google reCAPTCHA v2 (FR-001 / AL-118)
-    RECAPTCHA_ENABLED: bool = os.getenv("RECAPTCHA_ENABLED", "True").lower() in ("true", "1")
-    RECAPTCHA_SECRET_KEY: str = os.getenv("RECAPTCHA_SECRET_KEY", "")
-    RECAPTCHA_VERIFY_URL: str = os.getenv(
-        "RECAPTCHA_VERIFY_URL", "https://www.google.com/recaptcha/api/siteverify"
-    )
-
-    # Email verification (FR-001 / AL-117). With no SMTP_HOST in a local/dev
-    # environment, the verification link is written to the log instead.
-    EMAIL_VERIFICATION_EXPIRE_HOURS: int = int(os.getenv("EMAIL_VERIFICATION_EXPIRE_HOURS", "24"))
-    EMAIL_VERIFICATION_URL: str = os.getenv(
-        "EMAIL_VERIFICATION_URL", "http://localhost:3000/verify-email"
-    )
-    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
-    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
-    SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "")
-    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
-    SMTP_FROM: str = os.getenv("SMTP_FROM", "no-reply@aether-link.local")
-    SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "True").lower() in ("true", "1")
-    SMTP_TIMEOUT_SECONDS: int = int(os.getenv("SMTP_TIMEOUT_SECONDS", "8"))
 
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
@@ -302,14 +280,35 @@ class Settings(BaseConfig):
         )
         return app_url.render_as_string(hide_password=False)
 
+    @property
+    def firebase_private_key_pem(self) -> str:
+        """Return FIREBASE_PRIVATE_KEY with literal '\\n' escapes converted to newlines."""
+        raw = (self.FIREBASE_PRIVATE_KEY or "").strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+            raw = raw[1:-1]
+        return raw.replace("\\n", "\n")
+
+    @property
+    def firebase_admin_configured(self) -> bool:
+        """True when all required Firebase Admin credentials are present."""
+        return bool(
+            (self.FIREBASE_PROJECT_ID or "").strip()
+            and (self.FIREBASE_CLIENT_EMAIL or "").strip()
+            and self.firebase_private_key_pem.strip()
+        )
+
     def validate_security_settings(self) -> None:
         """Fail closed if required secrets or database credentials are missing or insecure."""
         secret = (self.SECRET_KEY or "").strip()
         if not secret:
             raise ValueError("SECRET_KEY must not be empty.")
 
-        if self.BCRYPT_ROUNDS < 12:
-            raise ValueError("BCRYPT_ROUNDS must be at least 12.")
+        pem = self.firebase_private_key_pem
+        if pem and ("-----BEGIN " not in pem or "-----END " not in pem):
+            raise ValueError(
+                "FIREBASE_PRIVATE_KEY must be a valid PEM private key "
+                "(use literal '\\n' escapes for single-line .env values)."
+            )
 
         env_normalized = (self.ENV or "").lower().strip()
         if env_normalized not in LOCAL_DEV_ENVIRONMENTS:
@@ -331,13 +330,11 @@ class Settings(BaseConfig):
                     "Invalid APP_DATABASE_URL password for non-development environment: "
                     "must not use an empty or default development password."
                 )
-            if self.RECAPTCHA_ENABLED and not self.RECAPTCHA_SECRET_KEY.strip():
+            if not self.firebase_admin_configured:
                 raise ValueError(
-                    "RECAPTCHA_SECRET_KEY is required when RECAPTCHA_ENABLED is true "
-                    "outside development."
+                    "FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY "
+                    "are required outside development."
                 )
-            if not self.SMTP_HOST.strip():
-                raise ValueError("SMTP_HOST is required outside development.")
             if not self.PII_ENCRYPTION_KEY.strip() or not self.PII_INDEX_KEY.strip():
                 raise ValueError(
                     "PII_ENCRYPTION_KEY and PII_INDEX_KEY must be set outside development "

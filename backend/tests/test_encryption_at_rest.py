@@ -1,39 +1,15 @@
-"""FR-007 encryption at rest: bcrypt cost, AES-256-GCM PII fields, blind-index lookup (AL-135, AL-136)."""
+"""FR-007 encryption at rest: AES-256-GCM PII fields, blind-index lookup, and plaintext user email/name."""
 import base64
+import hashlib
 import uuid
 
 import pytest
 from sqlalchemy import select, text
 
 from backend.app.core import crypto
-from backend.app.core.config import Settings, settings
-from backend.app.core.security import hash_password, verify_password
+from backend.app.core.config import settings
 from backend.app.models.user import User
 from backend.tests.conftest import TestingSessionLocal, _CleanupSessionLocal, purge_test_users
-
-
-def test_default_bcrypt_cost_is_at_least_12():
-    assert Settings().BCRYPT_ROUNDS >= 12
-
-
-def test_hash_password_uses_configured_bcrypt_cost(monkeypatch):
-    monkeypatch.setattr(settings, "BCRYPT_ROUNDS", 12)
-    hashed = hash_password("Str0ng!Passw0rd")
-    assert hashed.startswith("$2b$12$")
-    assert verify_password("Str0ng!Passw0rd", hashed)
-    assert not verify_password("wrong", hashed)
-
-
-def test_long_passphrases_are_not_truncated():
-    base = "A1!" + "x" * 80
-    hashed = hash_password(base + "tail-one")
-    assert verify_password(base + "tail-one", hashed)
-    assert not verify_password(base + "tail-two", hashed)
-
-
-def test_garbage_hashes_never_raise():
-    assert verify_password("anything", "not-a-hash") is False
-    assert verify_password("anything", "$2b$bad") is False
 
 
 def test_aes_gcm_roundtrip_is_randomised_and_tamper_evident():
@@ -62,8 +38,6 @@ def test_explicit_keys_are_validated(monkeypatch):
 
 def test_blind_index_is_keyed_and_normalised():
     assert crypto.email_index("Alice@Example.com ") == crypto.email_index("alice@example.com")
-    import hashlib
-
     assert crypto.email_index("alice@example.com") != hashlib.sha256(b"alice@example.com").hexdigest()
 
 
@@ -72,7 +46,7 @@ async def test_email_and_full_name_are_plaintext_and_normalized_in_postgres():
     raw_email = f"PII-{uuid.uuid4().hex[:8]}@Example.COM "
     normalised = crypto.normalize_email(raw_email)
     async with TestingSessionLocal() as session:
-        user = User(email=raw_email, full_name="Marie Curie", hashed_password=hash_password("Str0ng!Passw0rd"))
+        user = User(email=raw_email, full_name="Marie Curie", hashed_password=None)
         session.add(user)
         await session.commit()
         uid = user.id
@@ -99,8 +73,7 @@ async def test_email_and_full_name_are_plaintext_and_normalized_in_postgres():
         assert not row.email.startswith("v1:")
         assert row.full_name == "Marie Curie"
         assert "email_hash" not in cols
-        assert row.hashed_password.startswith("$2b$")
-        assert verify_password("Str0ng!Passw0rd", row.hashed_password)
+        assert row.hashed_password is None
 
         # ORM looks users up directly by normalized plaintext email
         async with TestingSessionLocal() as session:

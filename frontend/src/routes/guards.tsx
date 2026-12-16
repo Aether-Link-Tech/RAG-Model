@@ -10,7 +10,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-// Login / signup are skipped when already signed in.
+// Login is skipped when already signed in.
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useSession();
   if (isAuthenticated) return <Navigate to="/chat" replace />;

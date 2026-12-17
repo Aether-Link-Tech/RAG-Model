@@ -278,6 +278,7 @@ class Settings(BaseConfig):
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
+    OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "legacy")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text

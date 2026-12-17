@@ -24,6 +24,7 @@ from backend.app.services import (
     answer_confidence,
     answer_verification,
     grounded_prompt,
+    hybrid_search,
     llm,
     multi_doc,
     prompt_injection,
@@ -73,12 +74,43 @@ async def retrieve(
     include_private: bool = True,
     n_results: int | None = None,
 ) -> list[Passage]:
+    top_k = n_results or settings.QA_RETRIEVAL_K
     vector = await embed_query(question)
+    try:
+        hybrid_hits = await hybrid_search.hybrid_search(
+            db=db,
+            user_id=user_id,
+            query=question,
+            query_embedding=vector,
+            top_k=top_k,
+            include_public=include_public,
+            include_private=include_private,
+            thresholds=hybrid_search.Thresholds(
+                similarity=max(0.0, 1.0 - settings.QA_MAX_DISTANCE),
+                keyword=0.01,
+            ),
+        )
+        if hybrid_hits:
+            return [
+                _to_passage(
+                    RetrievedChunk(
+                        chroma_id=h.chunk.chroma_id,
+                        document=h.chunk.document,
+                        metadata=h.chunk.metadata,
+                        distance=h.distance if h.distance is not None else max(0.0, 1.0 - h.relevance),
+                    )
+                )
+                for h in hybrid_hits
+                if (h.chunk.document or "").strip()
+            ]
+    except Exception as exc:
+        logger.warning("Hybrid search failed in qa.retrieve; falling back to vector search: %s", exc)
+
     hits = await query_authorized_chunks(
         db=db,
         user_id=user_id,
         query_embedding=vector,
-        n_results=n_results or settings.QA_RETRIEVAL_K,
+        n_results=top_k,
         include_public=include_public,
         include_private=include_private,
     )
@@ -140,9 +172,10 @@ def prepare_from_passages(question: str, found: list[Passage],
         found = multi_doc.per_document(found)  # FR-033: top passages per document
     else:
         comparison = False
-        found = sorted(found, key=lambda p: p.distance)[: settings.QA_RETRIEVAL_K]
+        found = found[: settings.QA_RETRIEVAL_K]
         if found:  # distractors far behind the best match only confuse a small model
-            found = [p for p in found if p.distance <= found[0].distance + settings.QA_RELATIVE_MARGIN]
+            best_dist = min(p.distance for p in found)
+            found = [p for p in found if p.distance <= best_dist + settings.QA_RELATIVE_MARGIN]
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
     enough = evidence_is_sufficient(passages)
     messages = (grounded_prompt.build_messages(question, passages, settings.LLM_MODEL, comparison=comparison)

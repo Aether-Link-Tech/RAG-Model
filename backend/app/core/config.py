@@ -142,7 +142,7 @@ class Settings(BaseConfig):
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
     # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
     # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
-    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "4"))
+    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
     # Keep only passages within this distance of the best match (drops distractors).
     QA_RELATIVE_MARGIN: float = float(os.getenv("QA_RELATIVE_MARGIN", "0.12"))
     QA_MAX_CONTEXT_TOKENS: int = int(os.getenv("QA_MAX_CONTEXT_TOKENS", "6000"))

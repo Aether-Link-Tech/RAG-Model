@@ -137,12 +137,28 @@ class Settings(BaseConfig):
     REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
     REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
 
+    # Semantic intent router: LLM-based routing across conversational, document_query,
+    # and out_of_scope modes with conversation history and document inventory awareness.
+    INTENT_ROUTER_ENABLED: bool = os.getenv("INTENT_ROUTER_ENABLED", "True").lower() in ("true", "1")
+    ROUTER_LLM_MODEL: str = os.getenv("ROUTER_LLM_MODEL", "")
+    ROUTER_TIMEOUT_MS: int = int(os.getenv("ROUTER_TIMEOUT_MS", "10000"))
+    ROUTER_NUM_PREDICT: int = int(os.getenv("ROUTER_NUM_PREDICT", "128"))
+    ROUTER_KEEP_ALIVE: str = os.getenv("ROUTER_KEEP_ALIVE", "30m")
+    ROUTER_HISTORY_TURNS: int = int(os.getenv("ROUTER_HISTORY_TURNS", "4"))
+    ROUTER_ANSWER_CHARS: int = int(os.getenv("ROUTER_ANSWER_CHARS", "300"))
+    ROUTER_MIN_CONFIDENCE: float = float(os.getenv("ROUTER_MIN_CONFIDENCE", "0.65"))
+    ROUTER_DOC_LIST_LIMIT: int = int(os.getenv("ROUTER_DOC_LIST_LIMIT", "15"))
+
+    # Multi-turn conversation history passed into ordinary conversational prompts.
+    CONVERSATION_HISTORY_TURNS: int = int(os.getenv("CONVERSATION_HISTORY_TURNS", "6"))
+    CONVERSATION_HISTORY_MAX_TOKENS: int = int(os.getenv("CONVERSATION_HISTORY_MAX_TOKENS", "1500"))
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
     # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
     # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
-    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "4"))
+    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
     # Keep only passages within this distance of the best match (drops distractors).
     QA_RELATIVE_MARGIN: float = float(os.getenv("QA_RELATIVE_MARGIN", "0.12"))
     QA_MAX_CONTEXT_TOKENS: int = int(os.getenv("QA_MAX_CONTEXT_TOKENS", "6000"))
@@ -257,6 +273,7 @@ class Settings(BaseConfig):
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
+    OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "legacy")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text

@@ -94,7 +94,10 @@ def test_alembic_has_single_head_chained_after_b7e4c9a2f105():
     alembic_ini = Path(__file__).resolve().parents[1] / "alembic.ini"
     script = ScriptDirectory.from_config(AlembicConfig(str(alembic_ini)))
     heads = script.get_heads()
-    assert heads == ["c4d8e2f1a903"]
+    assert len(heads) == 1
+    # Later migrations may build on it (e.g. AL-373), so check the chain, not the exact head.
+    chain = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
+    assert "c4d8e2f1a903" in chain
     rev = script.get_revision("c4d8e2f1a903")
     assert rev is not None
     assert rev.down_revision == "b7e4c9a2f105"

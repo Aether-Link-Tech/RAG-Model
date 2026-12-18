@@ -43,14 +43,17 @@ def time_limit_message(file_size: int) -> str:
     return f"Processing did not finish within the {minutes}-minute limit for this file. You can retry."
 
 
-def start_processing(document: Document) -> int:
-    """Mark `document` 'processing' with a fresh deadline; returns its time limit in seconds.
+def start_processing(document: Document, status: str = "processing") -> int:
+    """Give `document` `status` and a fresh deadline; returns its time limit in seconds.
+
+    `status` is 'processing', or 'scanning' for a staged upload that still needs its malware
+    scan (FR-091); both hold a processing slot.
 
     Every path that starts processing calls this, so a deadline left from an earlier run can
     never make a running document look stuck. The caller commits.
     """
     limit = processing_time_limit(document.file_size)
-    document.status = "processing"
+    document.status = status
     document.error_message = None
     document.processing_deadline = datetime.now(timezone.utc) + timedelta(
         seconds=limit + DEADLINE_GRACE_SECONDS
@@ -58,8 +61,12 @@ def start_processing(document: Document) -> int:
     return limit
 
 
+# AL-373: a document being malware-scanned holds a processing slot just like one being indexed.
+ACTIVE_STATUSES = ("scanning", "processing")
+
+
 async def fail_stuck_documents(db: AsyncSession, user_id: uuid.UUID) -> int:
-    """Mark the user's documents still 'processing' after their deadline as failed.
+    """Mark the user's documents still scanning or processing after their deadline as failed.
 
     Returns how many were marked. The change is flushed, so later queries in the same
     transaction see it; the caller commits.
@@ -70,7 +77,7 @@ async def fail_stuck_documents(db: AsyncSession, user_id: uuid.UUID) -> int:
         await db.execute(
             select(Document).where(
                 Document.user_id == user_id,
-                Document.status == "processing",
+                Document.status.in_(ACTIVE_STATUSES),
                 Document.processing_deadline < func.now(),
             )
         )
@@ -84,7 +91,9 @@ async def fail_stuck_documents(db: AsyncSession, user_id: uuid.UUID) -> int:
     return len(stuck)
 
 
-async def claim_processing_slot(db: AsyncSession, document: Document) -> int | None:
+async def claim_processing_slot(
+    db: AsyncSession, document: Document, status: str = "processing"
+) -> int | None:
     """Start processing `document` if its owner has a free slot.
 
     Returns the document's time limit in seconds, or None when no slot is free (the document
@@ -101,7 +110,7 @@ async def claim_processing_slot(db: AsyncSession, document: Document) -> int | N
     busy = await db.scalar(
         select(func.count(Document.id)).where(
             Document.user_id == owner_id,
-            Document.status == "processing",
+            Document.status.in_(ACTIVE_STATUSES),
             Document.id != document.id,
         )
     )
@@ -109,6 +118,6 @@ async def claim_processing_slot(db: AsyncSession, document: Document) -> int | N
         await db.commit()  # keeps any stuck documents marked failed and releases the lock
         return None
 
-    limit = start_processing(document)
+    limit = start_processing(document, status)
     await db.commit()
     return limit

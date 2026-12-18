@@ -29,9 +29,11 @@ def _payload(
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> dict:
     payload = {
-        "model": settings.LLM_MODEL,
+        "model": model or settings.LLM_MODEL,
         "messages": list(messages),
         "stream": stream,
         "think": False,  # qwen3: no hidden reasoning block, straight to the answer
@@ -39,6 +41,8 @@ def _payload(
     }
     if keep_alive is not None:
         payload["keep_alive"] = keep_alive  # how long Ollama keeps the model loaded afterwards
+    if format is not None:
+        payload["format"] = format  # Ollama structured output (JSON schema or "json")
     return payload
 
 
@@ -51,17 +55,28 @@ async def complete(
     retries: int = 2,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> str:
     """Whole answer in one response. `options` are extra Ollama options (e.g. num_predict)."""
     url = f"{settings.OLLAMA_BASE_URL}/api/chat"
+    effective_model = model or settings.LLM_MODEL
     for attempt in range(retries + 1):
         try:
             async with httpx.AsyncClient(timeout=_timeout()) as client:
                 response = await client.post(
-                    url, json=_payload(messages, stream=False, options=options, keep_alive=keep_alive)
+                    url,
+                    json=_payload(
+                        messages,
+                        stream=False,
+                        options=options,
+                        keep_alive=keep_alive,
+                        format=format,
+                        model=model,
+                    ),
                 )
             if response.status_code == 404:
-                logger.error("LLM model %s is not pulled in Ollama", settings.LLM_MODEL)
+                logger.error("LLM model %s is not pulled in Ollama", effective_model)
                 raise LLMError(UNAVAILABLE)
             response.raise_for_status()
             return (response.json().get("message") or {}).get("content", "")
@@ -78,12 +93,21 @@ async def complete(
     raise LLMError(UNAVAILABLE)
 
 
-async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
+async def stream(
+    messages: Sequence[dict[str, str]],
+    options: Optional[dict] = None,
+    keep_alive: Optional[str] = None,
+    model: Optional[str] = None,
+) -> AsyncIterator[str]:
     """Answer text piece by piece as Ollama produces it (newline-delimited JSON)."""
     url = f"{settings.OLLAMA_BASE_URL}/api/chat"
     try:
         async with httpx.AsyncClient(timeout=_timeout()) as client:
-            async with client.stream("POST", url, json=_payload(messages, stream=True)) as response:
+            async with client.stream(
+                "POST",
+                url,
+                json=_payload(messages, stream=True, options=options, keep_alive=keep_alive, model=model),
+            ) as response:
                 if response.status_code != 200:
                     logger.error("LLM stream failed with HTTP %s", response.status_code)
                     raise LLMError(UNAVAILABLE)

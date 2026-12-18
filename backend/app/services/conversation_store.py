@@ -120,6 +120,7 @@ def serialize_answer_metadata(answer: ChatAnswer) -> dict[str, Any]:
         "removed_claims": int(answer.removed_claims),
         "injection_detected": bool(answer.injection_detected),
         "comparison": answer.comparison.model_dump(mode="json") if answer.comparison else None,
+        "intent": answer.intent,
     }
 
 
@@ -164,6 +165,7 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
         "removed_claims": 0,
         "injection_detected": False,
         "comparison": None,
+        "intent": None,
     }
     if raw is None:
         return defaults
@@ -198,6 +200,14 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
             defaults["comparison"] = Comparison.model_validate(raw_comp)
         except Exception:
             logger.debug("Skipping malformed stored comparison", exc_info=True)
+
+    raw_intent = raw.get("intent")
+    if isinstance(raw_intent, str) and raw_intent in (
+        "conversational",
+        "document_query",
+        "out_of_scope",
+    ):
+        defaults["intent"] = raw_intent
 
     return defaults
 
@@ -296,6 +306,7 @@ def _to_message_schema(
         removed_claims=meta["removed_claims"],
         injection_detected=meta["injection_detected"],
         comparison=meta["comparison"],
+        intent=meta["intent"],
         created_at=msg.created_at,
     )
 

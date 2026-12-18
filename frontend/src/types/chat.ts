@@ -44,6 +44,8 @@ export interface Comparison {
   pairs: ComparisonPair[];
 }
 
+export type QueryIntent = 'conversational' | 'document_query' | 'out_of_scope';
+
 export interface ChatAnswer {
   conversation_id: string;
   message_id: string;
@@ -56,6 +58,8 @@ export interface ChatAnswer {
   removed_claims: number;
   injection_detected: boolean;
   comparison: Comparison | null;
+  rewritten_question?: string | null;
+  intent?: QueryIntent | null;
 }
 
 export interface ConversationSummary {
@@ -79,6 +83,7 @@ export interface ConversationMessage {
   removed_claims: number;
   injection_detected: boolean;
   comparison: Comparison | null;
+  intent?: QueryIntent | null;
   created_at: string;
 }
 

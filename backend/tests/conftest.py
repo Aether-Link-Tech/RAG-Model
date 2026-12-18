@@ -102,6 +102,12 @@ def no_query_rewrite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_intent_router(monkeypatch):
+    """Semantic intent routing calls the LLM; tests that exercise it turn it on explicitly."""
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def fake_redis():
     """In-memory Redis for the lockout counter and token blacklist (CI has no Redis)."""
     import fakeredis

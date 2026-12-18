@@ -20,10 +20,14 @@ COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
 
 # CPU-only torch + torchvision first (matching builds; a PyPI torchvision breaks Florence-2 OCR).
+# Pinned to the last versions that built and ran (Dec 2026): unpinned, torch 2.16.0 arrived and
+# the dependency install failed. Change both together, they must match.
 # rapidocr (AL-283 fallback OCR) pulls in the GUI build of OpenCV, which needs X11 libraries;
 # only the headless build is kept.
+ARG TORCH_VERSION=2.15.0
+ARG TORCHVISION_VERSION=0.29.2
 COPY backend/requirements.txt backend/requirements.txt
-RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu \
+RUN pip install "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r backend/requirements.txt \
  && pip uninstall -y opencv-python \
  && pip install --no-deps --force-reinstall opencv-python-headless==4.10.0.84

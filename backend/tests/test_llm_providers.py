@@ -1,0 +1,263 @@
+"""FR-089 / AL-368: hosted answer models (Groq first, Alibaba Cloud second) with fallback.
+
+No real API is called: httpx requests are answered by a MockTransport.
+"""
+from __future__ import annotations
+
+import json
+import logging
+
+import httpx
+import pytest
+
+from backend.app.core.config import settings
+from backend.app.services import llm
+
+GROQ_KEY = "gsk_test_secret_groq"
+ALIBABA_KEY = "sk-test-secret-alibaba"
+MESSAGES = [{"role": "user", "content": "What is in the report?"}]
+
+
+@pytest.fixture
+def both_providers(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDERS", "groq,alibaba")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", GROQ_KEY)
+    monkeypatch.setattr(settings, "GROQ_BASE_URL", "https://groq.test/openai/v1")
+    monkeypatch.setattr(settings, "GROQ_MODEL", "groq-model")
+    monkeypatch.setattr(settings, "GROQ_REASONING_EFFORT", "none")
+    monkeypatch.setattr(settings, "ALIBABA_API_KEY", ALIBABA_KEY)
+    monkeypatch.setattr(settings, "ALIBABA_BASE_URL", "https://alibaba.test/compatible-mode/v1")
+    monkeypatch.setattr(settings, "ALIBABA_MODEL", "qwen-test")
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    async def instant(_seconds):
+        return None
+    monkeypatch.setattr(llm.asyncio, "sleep", instant)
+
+
+def route(monkeypatch, handler):
+    """Send every httpx request made by llm.py to `handler`; returns the list of requests."""
+    seen: list[httpx.Request] = []
+    real_client = httpx.AsyncClient
+
+    def recording(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    def client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(recording)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(llm.httpx, "AsyncClient", client)
+    return seen
+
+
+def answer(text: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": text}}]})
+
+
+def sse(*pieces: str, done: bool = True) -> httpx.Response:
+    lines = [f"data: {json.dumps({'choices': [{'delta': {'content': p}}]})}" for p in pieces]
+    if done:
+        lines.append("data: [DONE]")
+    return httpx.Response(200, text="\n\n".join(lines) + "\n\n",
+                          headers={"content-type": "text/event-stream"})
+
+
+def host(request: httpx.Request) -> str:
+    return request.url.host.split(".")[0]
+
+
+# ------------------------------------------------------------------ provider chain
+
+def test_chain_is_groq_then_alibaba(both_providers):
+    assert [(p.name, p.model) for p in llm.providers()] == [("groq", "groq-model"), ("alibaba", "qwen-test")]
+
+
+def test_provider_without_key_is_skipped(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    assert [p.name for p in llm.providers()] == ["alibaba"]
+
+
+def test_unknown_provider_is_ignored(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDERS", "groq, mystery ,alibaba")
+    assert [p.name for p in llm.providers()] == ["groq", "alibaba"]
+
+
+def test_api_key_is_not_in_provider_repr(both_providers):
+    assert GROQ_KEY not in repr(llm.providers())
+
+
+async def test_no_configured_provider_raises_user_safe_error(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    monkeypatch.setattr(settings, "ALIBABA_API_KEY", "")
+    with pytest.raises(llm.LLMError) as info:
+        await llm.complete(MESSAGES)
+    assert str(info.value) == llm.UNAVAILABLE
+
+
+# ------------------------------------------------------------------ complete()
+
+async def test_groq_answers_first(both_providers, monkeypatch):
+    seen = route(monkeypatch, lambda request: answer("From Groq"))
+    assert await llm.complete(MESSAGES, options={"num_predict": 32}) == "From Groq"
+
+    assert len(seen) == 1
+    request = seen[0]
+    assert str(request.url) == "https://groq.test/openai/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {GROQ_KEY}"
+    body = json.loads(request.content)
+    assert body["model"] == "groq-model"
+    assert body["messages"] == MESSAGES
+    assert body["stream"] is False
+    assert body["max_tokens"] == 32  # Ollama-style num_predict mapped for the API
+    assert body["temperature"] == settings.LLM_TEMPERATURE
+
+
+async def test_groq_server_errors_are_retried_then_alibaba_answers(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        return httpx.Response(503) if host(request) == "groq" else answer("From Alibaba")
+    seen = route(monkeypatch, handler)
+
+    assert await llm.complete(MESSAGES, retries=2) == "From Alibaba"
+    assert [host(r) for r in seen] == ["groq", "groq", "groq", "alibaba"]
+    assert seen[-1].headers["authorization"] == f"Bearer {ALIBABA_KEY}"
+    assert json.loads(seen[-1].content)["model"] == "qwen-test"
+
+
+async def test_reasoning_effort_goes_to_groq_only(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        return httpx.Response(503) if host(request) == "groq" else answer("ok")
+    seen = route(monkeypatch, handler)
+    await llm.complete(MESSAGES, retries=0)
+
+    groq_body, alibaba_body = (json.loads(r.content) for r in seen)
+    assert groq_body["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in alibaba_body
+
+
+async def test_empty_reasoning_effort_is_not_sent(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_REASONING_EFFORT", "")
+    seen = route(monkeypatch, lambda request: answer("ok"))
+    await llm.complete(MESSAGES)
+    assert "reasoning_effort" not in json.loads(seen[0].content)
+
+
+async def test_rate_limit_falls_back(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        return httpx.Response(429) if host(request) == "groq" else answer("From Alibaba")
+    route(monkeypatch, handler)
+    assert await llm.complete(MESSAGES, retries=0) == "From Alibaba"
+
+
+async def test_bad_key_goes_to_next_provider_without_retrying(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        if host(request) == "groq":
+            return httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+        return answer("From Alibaba")
+    seen = route(monkeypatch, handler)
+
+    assert await llm.complete(MESSAGES, retries=2) == "From Alibaba"
+    assert [host(r) for r in seen] == ["groq", "alibaba"]
+
+
+async def test_timeout_falls_back(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        if host(request) == "groq":
+            raise httpx.ReadTimeout("slow", request=request)
+        return answer("From Alibaba")
+    route(monkeypatch, handler)
+    assert await llm.complete(MESSAGES, retries=0) == "From Alibaba"
+
+
+async def test_unreadable_response_falls_back(both_providers, monkeypatch):
+    def handler(request):
+        return httpx.Response(200, text="not json") if host(request) == "groq" else answer("ok")
+    route(monkeypatch, handler)
+    assert await llm.complete(MESSAGES) == "ok"
+
+
+async def test_all_providers_down_raises_user_safe_error(both_providers, monkeypatch, no_sleep):
+    route(monkeypatch, lambda request: httpx.Response(500, text="Traceback: secret internals"))
+    with pytest.raises(llm.LLMError) as info:
+        await llm.complete(MESSAGES, retries=1)
+    assert str(info.value) == llm.UNAVAILABLE
+
+
+async def test_keys_and_prompts_never_logged(both_providers, monkeypatch, no_sleep, caplog):
+    def handler(request):
+        if host(request) == "groq":
+            return httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+        return answer("From Alibaba")
+    route(monkeypatch, handler)
+
+    with caplog.at_level(logging.DEBUG, logger=llm.__name__):
+        await llm.complete(MESSAGES)
+    logged = caplog.text
+    assert "groq" in logged and "Invalid API Key" in logged  # useful for the operator
+    for secret in (GROQ_KEY, ALIBABA_KEY, MESSAGES[0]["content"], "From Alibaba"):
+        assert secret not in logged
+
+
+# ------------------------------------------------------------------ stream()
+
+async def test_stream_reads_server_sent_events(both_providers, monkeypatch):
+    seen = route(monkeypatch, lambda request: sse("The report ", "covers Q3."))
+    pieces = [piece async for piece in llm.stream(MESSAGES)]
+    assert pieces == ["The report ", "covers Q3."]
+    assert json.loads(seen[0].content)["stream"] is True
+
+
+async def test_stream_falls_back_before_first_piece(both_providers, monkeypatch):
+    def handler(request):
+        return httpx.Response(503) if host(request) == "groq" else sse("From ", "Alibaba")
+    seen = route(monkeypatch, handler)
+
+    assert "".join([p async for p in llm.stream(MESSAGES)]) == "From Alibaba"
+    assert [host(r) for r in seen] == ["groq", "alibaba"]
+
+
+async def test_stream_is_not_stitched_from_two_models(both_providers, monkeypatch):
+    def handler(request):
+        if host(request) == "groq":  # one good piece, then garbage
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"Half"}}]}\n\ndata: {broken\n\n')
+        return sse("Should not appear")
+    seen = route(monkeypatch, handler)
+
+    pieces = []
+    with pytest.raises(llm.LLMError):
+        async for piece in llm.stream(MESSAGES):
+            pieces.append(piece)
+    assert pieces == ["Half"]
+    assert [host(r) for r in seen] == ["groq"]
+
+
+async def test_stream_error_event_falls_back(both_providers, monkeypatch):
+    def handler(request):
+        if host(request) == "groq":
+            return httpx.Response(200, text='data: {"error": {"message": "overloaded"}}\n\n')
+        return sse("ok")
+    route(monkeypatch, handler)
+    assert [p async for p in llm.stream(MESSAGES)] == ["ok"]
+
+
+async def test_stream_all_down_raises(both_providers, monkeypatch):
+    route(monkeypatch, lambda request: httpx.Response(502))
+    with pytest.raises(llm.LLMError):
+        [p async for p in llm.stream(MESSAGES)]
+
+
+# ------------------------------------------------------------------ local Ollama still works
+
+async def test_ollama_can_still_be_listed_for_offline_work(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDERS", "ollama")
+    monkeypatch.setattr(settings, "OLLAMA_BASE_URL", "http://ollama.test:11434")
+    seen = route(monkeypatch, lambda request: httpx.Response(200, json={"message": {"content": "local"}}))
+
+    assert await llm.complete(MESSAGES, options={"num_predict": 8}, keep_alive="5m") == "local"
+    assert str(seen[0].url) == "http://ollama.test:11434/api/chat"
+    body = json.loads(seen[0].content)
+    assert body["keep_alive"] == "5m" and body["options"]["num_predict"] == 8
+    assert "authorization" not in seen[0].headers

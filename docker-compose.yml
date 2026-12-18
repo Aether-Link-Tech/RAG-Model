@@ -73,7 +73,9 @@ services:
     ports:
       - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
     environment:
-      OLLAMA_MODELS: "${LLM_MODEL:-qwen2.5:3b} ${EMBEDDING_MODEL:-nomic-embed-text}"
+      # Embeddings only: answers come from hosted APIs (FR-089). For offline answers add
+      # OLLAMA_EXTRA_MODELS=qwen2.5:3b to .env and "ollama" to LLM_PROVIDERS.
+      OLLAMA_MODELS: "${EMBEDDING_MODEL:-nomic-embed-text} ${OLLAMA_EXTRA_MODELS:-}"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:

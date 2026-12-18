@@ -63,6 +63,12 @@ jobs:
       - name: Build parser sandbox image
         run: docker build -t rag-parser-sandbox:latest docker/parser
 
+      # Every owner writes their own migration: fail early, with a clear fix, if two of them
+      # were added on top of the same parent (two Alembic heads).
+      - name: Check single Alembic head
+        working-directory: backend
+        run: python -m pytest tests/test_alembic_single_head.py -v
+
       - name: Run migrations
         run: alembic -c backend/alembic.ini upgrade head
 

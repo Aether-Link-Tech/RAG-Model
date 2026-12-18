@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
 from backend.app.models.conversation import Message
-from backend.app.services import llm, query_intent
+from backend.app.services import llm
 from backend.app.services.grounded_prompt import no_think_suffix, strip_reasoning
 from backend.app.services.keyword_tokenizer import tokenize
 
@@ -55,6 +55,7 @@ class Turn:
     question: str
     answer: str
     documents: tuple[str, ...] = ()
+    intent: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -65,12 +66,15 @@ class RewriteResult:
     took_ms: float = 0.0
 
 
-def needs_rewrite(question: str, has_history: bool) -> bool:
-    if not has_history or query_intent.is_conversational(question):
+def needs_rewrite(question: str, has_history: bool, *, intent: Optional[str] = None) -> bool:
+    if not has_history:
+        return False
+    if intent in ("conversational", "out_of_scope"):
         return False
     if _REFERRING.search(question) or _FOLLOW_UP_START.search(question):
         return True
-    return len(tokenize(question)) <= 2  # e.g. "Price?", "And Germany?"
+    stripped = (question or "").strip()
+    return stripped.endswith("?") and len(tokenize(stripped)) <= 2  # e.g. "Price?", "And Germany?"
 
 
 async def recent_turns(
@@ -88,16 +92,24 @@ async def recent_turns(
         )
     ).all()
     turns: list[Turn] = []
-    pending_answer: Optional[tuple[str, tuple[str, ...]]] = None
+    pending_answer: Optional[tuple[str, tuple[str, ...], Optional[str]]] = None
     for role, content, citations in rows:  # newest first
         if role == "assistant":
-            pending_answer = (content or "", _document_names(citations))
+            pending_answer = (content or "", _document_names(citations), _turn_intent(citations))
         elif role == "user" and pending_answer is not None:
-            turns.append(Turn(content or "", pending_answer[0], pending_answer[1]))
+            turns.append(Turn(content or "", pending_answer[0], pending_answer[1], pending_answer[2]))
             pending_answer = None
         if len(turns) == limit:
             break
     return list(reversed(turns))
+
+
+def _turn_intent(citations) -> Optional[str]:
+    if isinstance(citations, dict):
+        intent = citations.get("intent")
+        if isinstance(intent, str) and intent.strip():
+            return intent.strip().lower()
+    return None
 
 
 def _document_names(citations) -> tuple[str, ...]:

@@ -23,6 +23,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.deps import CurrentUser, DbSession
+from backend.app.core.config import settings
 from backend.app.db.locks import (
     check_user_can_mutate,
     require_active_user_for_mutation,
@@ -36,7 +37,7 @@ from backend.app.schemas.chat import (
     ConversationDetail,
     ConversationSummary,
 )
-from backend.app.services import conversation_store, qa, query_rewriter
+from backend.app.services import conversation_store, qa, query_intent, query_rewriter
 from backend.app.services.conversation_store import (
     ConversationNotFoundError,
     ConversationPersistenceError,
@@ -152,20 +153,44 @@ async def ask(payload: ChatAskRequest, request: Request, current_user: CurrentUs
         except ConversationNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    # FR-029: turn a follow-up into a standalone question before retrieval.
-    rewrite = await query_rewriter.rewrite(db, current_user.id, payload.conversation_id, question)
-    rewritten_question = rewrite.query if rewrite.rewritten else None
-    if rewrite.reason not in ("no_history", "not_needed", "disabled"):
-        logger.info("Query rewrite: %s in %.0f ms", rewrite.reason, rewrite.took_ms)
+    # Load recent history once for both semantic routing and multi-turn generation (RLS-scoped).
+    history_limit = max(settings.ROUTER_HISTORY_TURNS, settings.CONVERSATION_HISTORY_TURNS)
+    history = (
+        await query_rewriter.recent_turns(db, current_user.id, payload.conversation_id, history_limit)
+        if payload.conversation_id is not None
+        else []
+    )
+
+    decision = await query_intent.route_query(
+        db,
+        current_user.id,
+        question,
+        history=history,
+        include_public=payload.include_public,
+        include_private=payload.include_private,
+    )
+
+    # Unified router provides standalone_query in one LLM call; fall back to query_rewriter
+    # only when the router is disabled (FR-029 compatibility).
+    effective_question = question
+    rewritten_question = decision.standalone_query
+    if decision.reason == "disabled":
+        rewrite = await query_rewriter.rewrite(db, current_user.id, payload.conversation_id, question)
+        effective_question = rewrite.query
+        rewritten_question = rewrite.query if rewrite.rewritten else None
+        if rewrite.reason not in ("no_history", "not_needed", "disabled"):
+            logger.info("Query rewrite: %s in %.0f ms", rewrite.reason, rewrite.took_ms)
 
     try:
         prepared = await qa.prepare(
             db,
             current_user.id,
-            rewrite.query,
+            effective_question,
             conversation_id=payload.conversation_id,
             include_public=payload.include_public,
             include_private=payload.include_private,
+            decision=decision,
+            history=history,
         )
     except EmbeddingError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=SEARCH_UNAVAILABLE) from exc

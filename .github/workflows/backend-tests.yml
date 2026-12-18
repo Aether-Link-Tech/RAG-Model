@@ -57,7 +57,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # CPU-only torch keeps the install small; requirements then reuse it.
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          # Same pin as backend/Dockerfile (TORCH_VERSION).
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
           pip install -r backend/requirements.txt
 
       - name: Build parser sandbox image

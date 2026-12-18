@@ -1,12 +1,15 @@
-"""Question answering pipeline (FR-028 / AL-286).
+"""Question answering pipeline (FR-028 / AL-286) with strict 3-mode document-focused routing.
 
-question -> embed -> authorized retrieval (AL-128, current semantic search) -> relevance cut
--> context window (FR-030) -> grounded prompt (FR-031) -> local LLM -> citation check
--> confidence (FR-046) -> ChatAnswer.
+Semantic intent classification (`query_intent.route_query`) dispatches each turn strictly to:
+- CONVERSATIONAL: ordinary social conversation, assistant identity/usage questions, or safe
+  clarification for ambiguous messages (never retrieves documents, never answers general facts).
+- DOCUMENT_QUERY: authorized retrieval -> relevance cut -> context window -> strict grounded
+  prompt -> local LLM -> citation check -> claim verification -> confidence -> ChatAnswer.
+- OUT_OF_SCOPE: controlled refusal response without document retrieval or general-knowledge
+  LLM generation.
 
-Retrieval goes through query_authorized_chunks, so only the caller's private chunks and public
-chunks can ever reach the prompt. Hybrid search (FR-024) can replace `retrieve()` later without
-changing the endpoint or the contract.
+Retrieval always goes through query_authorized_chunks / hybrid_search (or query_showcase_chunks
+for guests), so only authorized chunks can ever reach any prompt.
 """
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, replace
-from typing import AsyncIterator, Sequence
+from typing import TYPE_CHECKING, AsyncIterator, Optional, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +38,9 @@ from backend.app.services.context_window import Passage, select_passages
 from backend.app.services.embedding import embed_query
 from backend.app.services.vector_store import RetrievedChunk, query_authorized_chunks, query_showcase_chunks
 
+if TYPE_CHECKING:
+    from backend.app.services.query_rewriter import Turn
+
 logger = logging.getLogger(__name__)
 
 
@@ -47,7 +53,14 @@ class PreparedQuestion:
     messages: list[dict[str, str]]   # empty when there is nothing relevant to answer from
     injection_detected: bool = False  # FR-051: instruction-like text was removed from a passage
     comparison: bool = False          # EP-06: passages from several documents are compared
-    conversational: bool = False      # Greeting / thanks / farewell: skip retrieval & claim checks
+    intent: query_intent.QueryIntent = query_intent.QueryIntent.DOCUMENT_QUERY
+    direct_answer: Optional[str] = None  # controlled refusal for OUT_OF_SCOPE (zero LLM call)
+    needs_clarification: bool = False
+    guest_mode: bool = False
+
+    @property
+    def conversational(self) -> bool:
+        return self.intent == query_intent.QueryIntent.CONVERSATIONAL
 
 
 def _to_passage(hit: RetrievedChunk) -> Passage:
@@ -125,23 +138,68 @@ def _relevant(hits: Sequence[RetrievedChunk]) -> list[Passage]:
 def prepare_conversational(
     question: str,
     conversation_id: uuid.UUID | None = None,
+    *,
+    history: Sequence[Turn] = (),
+    guest_mode: bool = False,
+    needs_clarification: bool = False,
 ) -> PreparedQuestion:
-    """Simple greetings, check-ins, thanks, and farewells bypass retrieval and grounding checks."""
+    """Ordinary conversation, system-capability questions, or safe clarification (no retrieval)."""
     return PreparedQuestion(
         question=question,
         conversation_id=conversation_id or uuid.uuid4(),
         message_id=uuid.uuid4(),
         passages=[],
-        messages=grounded_prompt.build_conversational_messages(question, settings.LLM_MODEL),
-        conversational=True,
+        messages=grounded_prompt.build_conversational_messages(
+            question,
+            settings.LLM_MODEL,
+            history=history,
+            guest_mode=guest_mode,
+            needs_clarification=needs_clarification,
+        ),
+        intent=query_intent.QueryIntent.CONVERSATIONAL,
+        needs_clarification=needs_clarification,
+        guest_mode=guest_mode,
     )
 
 
-async def prepare_showcase(db: AsyncSession, question: str) -> PreparedQuestion:
-    """Landing page guests: the same pipeline, but retrieval only from showcase documents.
-    `db` must carry the guest RLS context."""
-    if query_intent.is_conversational(question):
-        return prepare_conversational(question)
+def prepare_out_of_scope(
+    question: str,
+    conversation_id: uuid.UUID | None = None,
+    *,
+    guest_mode: bool = False,
+) -> PreparedQuestion:
+    """Controlled refusal for OUT_OF_SCOPE requests: never retrieves and never invokes answer LLM."""
+    return PreparedQuestion(
+        question=question,
+        conversation_id=conversation_id or uuid.uuid4(),
+        message_id=uuid.uuid4(),
+        passages=[],
+        messages=[],
+        intent=query_intent.QueryIntent.OUT_OF_SCOPE,
+        direct_answer=grounded_prompt.out_of_scope_message(question, guest_mode=guest_mode),
+        guest_mode=guest_mode,
+    )
+
+
+async def prepare_showcase(
+    db: AsyncSession,
+    question: str,
+    *,
+    decision: Optional[query_intent.IntentDecision] = None,
+) -> PreparedQuestion:
+    """Landing page guests: strict 3-mode routing scoped to showcase documents (guest RLS context)."""
+    if decision is None:
+        decision = await query_intent.route_query(db, None, question, guest_mode=True)
+
+    if decision.intent == query_intent.QueryIntent.CONVERSATIONAL:
+        return prepare_conversational(
+            question,
+            guest_mode=True,
+            needs_clarification=decision.needs_clarification,
+        )
+    if decision.intent == query_intent.QueryIntent.OUT_OF_SCOPE:
+        return prepare_out_of_scope(question, guest_mode=True)
+
     fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(question) else settings.QA_RETRIEVAL_K
     vector = await embed_query(question)
     hits = await query_showcase_chunks(db=db, query_embedding=vector, n_results=fetch)
@@ -155,16 +213,41 @@ async def prepare(
     conversation_id: uuid.UUID | None = None,
     include_public: bool = True,
     include_private: bool = True,
+    *,
+    decision: Optional[query_intent.IntentDecision] = None,
+    history: Sequence[Turn] = (),
 ) -> PreparedQuestion:
-    if query_intent.is_conversational(question):
-        return prepare_conversational(question, conversation_id)
-    fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(question) else settings.QA_RETRIEVAL_K
-    found = await retrieve(db, user_id, question, include_public, include_private, n_results=fetch)
-    return prepare_from_passages(question, found, conversation_id)
+    if decision is None:
+        decision = await query_intent.route_query(
+            db,
+            user_id,
+            question,
+            history=history,
+            include_public=include_public,
+            include_private=include_private,
+        )
+
+    if decision.intent == query_intent.QueryIntent.CONVERSATIONAL:
+        return prepare_conversational(
+            question,
+            conversation_id,
+            history=history,
+            needs_clarification=decision.needs_clarification,
+        )
+    if decision.intent == query_intent.QueryIntent.OUT_OF_SCOPE:
+        return prepare_out_of_scope(question, conversation_id)
+
+    search_query = decision.retrieval_query(question)
+    fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(search_query) else settings.QA_RETRIEVAL_K
+    found = await retrieve(db, user_id, search_query, include_public, include_private, n_results=fetch)
+    return prepare_from_passages(search_query, found, conversation_id)
 
 
-def prepare_from_passages(question: str, found: list[Passage],
-                          conversation_id: uuid.UUID | None = None) -> PreparedQuestion:
+def prepare_from_passages(
+    question: str,
+    found: list[Passage],
+    conversation_id: uuid.UUID | None = None,
+) -> PreparedQuestion:
     """Everything after retrieval (shared by the API and the evaluation harness, FR-052-FR-056)."""
     comparison = multi_doc.is_comparison(question)
     found, injected = _remove_injected_instructions(found)
@@ -178,8 +261,11 @@ def prepare_from_passages(question: str, found: list[Passage],
             found = [p for p in found if p.distance <= best_dist + settings.QA_RELATIVE_MARGIN]
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
     enough = evidence_is_sufficient(passages)
-    messages = (grounded_prompt.build_messages(question, passages, settings.LLM_MODEL, comparison=comparison)
-                if enough else [])
+    messages = (
+        grounded_prompt.build_messages(question, passages, settings.LLM_MODEL, comparison=comparison)
+        if enough
+        else []
+    )
     return PreparedQuestion(
         question=question,
         conversation_id=conversation_id or uuid.uuid4(),
@@ -188,6 +274,7 @@ def prepare_from_passages(question: str, found: list[Passage],
         messages=messages,
         injection_detected=injected,
         comparison=comparison,
+        intent=query_intent.QueryIntent.DOCUMENT_QUERY,
     )
 
 
@@ -233,16 +320,44 @@ def insufficient_answer(prepared: PreparedQuestion) -> ChatAnswer:
         answer=grounded_prompt.INSUFFICIENT_MESSAGE,
         sources=[],
         insufficient=True,
+        intent=prepared.intent.value,
     )
+
+
+def _conversational_fallback(prepared: PreparedQuestion) -> str:
+    if prepared.needs_clarification:
+        return (
+            grounded_prompt.GUEST_CLARIFICATION_REPLY
+            if prepared.guest_mode
+            else grounded_prompt.DEFAULT_CLARIFICATION_REPLY
+        )
+    return grounded_prompt.DEFAULT_CONVERSATIONAL_REPLY
 
 
 def finalize(prepared: PreparedQuestion, raw_answer: str) -> ChatAnswer:
     """Turn the model's raw text into the API answer: markers checked, sources, confidence."""
     text = grounded_prompt.strip_reasoning(raw_answer)
-    if prepared.conversational:
+
+    if prepared.intent == query_intent.QueryIntent.OUT_OF_SCOPE:
+        controlled = grounded_prompt.out_of_scope_message(
+            prepared.question,
+            guest_mode=prepared.guest_mode,
+        )
+        return ChatAnswer(
+            conversation_id=prepared.conversation_id,
+            message_id=prepared.message_id,
+            answer=controlled,
+            sources=[],
+            insufficient=False,
+            uncertain=False,
+            uncertain_reason=None,
+            intent=prepared.intent.value,
+        )
+
+    if prepared.intent == query_intent.QueryIntent.CONVERSATIONAL:
         text = grounded_prompt.drop_invalid_markers(text, 0).strip()
         if not text or grounded_prompt.is_insufficient(text):
-            text = grounded_prompt.DEFAULT_CONVERSATIONAL_REPLY
+            text = _conversational_fallback(prepared)
         return ChatAnswer(
             conversation_id=prepared.conversation_id,
             message_id=prepared.message_id,
@@ -251,7 +366,9 @@ def finalize(prepared: PreparedQuestion, raw_answer: str) -> ChatAnswer:
             insufficient=False,
             uncertain=False,
             uncertain_reason=None,
+            intent=prepared.intent.value,
         )
+
     if not prepared.passages or not text or grounded_prompt.is_insufficient(text):
         return insufficient_answer(prepared)
 
@@ -274,19 +391,29 @@ def finalize(prepared: PreparedQuestion, raw_answer: str) -> ChatAnswer:
         sources=sources,
         uncertain=uncertain,
         uncertain_reason=reason,
+        intent=prepared.intent.value,
     )
 
 
 async def complete_answer(prepared: PreparedQuestion, raw_answer: str) -> ChatAnswer:
-    """finalize() plus the EP-09 checks: compromised output (FR-051) and claim verification
-    with claim-to-passage links (FR-049 / FR-050 / FR-044), and the EP-06 comparison (FR-035)."""
+    """finalize() plus mode-appropriate security, EP-09 claim verification, and EP-06 comparison."""
     result = finalize(prepared, raw_answer)
     result.injection_detected = prepared.injection_detected
-    if prepared.conversational:
+
+    if prepared.intent == query_intent.QueryIntent.OUT_OF_SCOPE:
+        return result
+
+    if prepared.intent == query_intent.QueryIntent.CONVERSATIONAL:
         if prompt_injection.answer_is_compromised(result.answer):
             logger.warning("Answer %s withheld: looks like injected output", prepared.message_id)
-            return _updated(result, answer=grounded_prompt.DEFAULT_CONVERSATIONAL_REPLY, sources=[], claims=[])
+            return _updated(
+                result,
+                answer=_conversational_fallback(prepared),
+                sources=[],
+                claims=[],
+            )
         return result
+
     analysis = await multi_doc.compare(prepared.passages) if prepared.comparison else None
     if result.insufficient:
         # A small model often declines "do they agree?" although the analysis has the answer.
@@ -295,14 +422,24 @@ async def complete_answer(prepared: PreparedQuestion, raw_answer: str) -> ChatAn
         return await _quote_fallback(prepared, result)
     if prompt_injection.answer_is_compromised(result.answer):
         logger.warning("Answer %s withheld: looks like injected output", prepared.message_id)
-        return _updated(result, answer=prompt_injection.REFUSAL, sources=[], claims=[], uncertain=True,
-                        uncertain_reason=prompt_injection.REFUSAL, injection_detected=True)
+        return _updated(
+            result,
+            answer=prompt_injection.REFUSAL,
+            sources=[],
+            claims=[],
+            uncertain=True,
+            uncertain_reason=prompt_injection.REFUSAL,
+            injection_detected=True,
+        )
     if not settings.QA_VERIFY_CLAIMS:
         return result
 
     check = await answer_verification.verify(result.answer, prepared.passages, relational_ok=prepared.comparison)
-    substantive = [c for c in check.claims
-                   if (c.score < 1.0 or c.markers) and not (c.reason or "").startswith("Statement about")]
+    substantive = [
+        c
+        for c in check.claims
+        if (c.score < 1.0 or c.markers) and not (c.reason or "").startswith("Statement about")
+    ]
     if substantive and not any(c.supported for c in substantive):
         logger.info("Answer %s: no statement is supported by its sources", prepared.message_id)
         return _comparison_summary(prepared, result, analysis) if _usable(analysis) else insufficient_answer(prepared)
@@ -327,8 +464,10 @@ async def complete_answer(prepared: PreparedQuestion, raw_answer: str) -> ChatAn
         final_text, wrong = multi_doc.drop_wrong_relation(final_text, analysis)
         if wrong:
             check.removed += len(wrong)
-            check.claims.extend(answer_verification.ClaimCheck(s, [], False, 0.0, None, multi_doc.WRONG_RELATION)
-                                for s in wrong)
+            check.claims.extend(
+                answer_verification.ClaimCheck(s, [], False, 0.0, None, multi_doc.WRONG_RELATION)
+                for s in wrong
+            )
             uncertain = True
             reason = f"{check.removed} statement(s) were removed because the sources do not support them."
     return _updated(
@@ -394,8 +533,10 @@ def _comparison_summary(prepared: PreparedQuestion, result: ChatAnswer, analysis
 def _name_documents(text: str, passages: Sequence[Passage]) -> str:
     """Comparison prompts label documents A, B...; users see the real document names."""
     letters = multi_doc.document_letters(passages)
-    names = {letter: next(p.document_name for p in passages if p.document_id == doc)
-             for doc, letter in letters.items()}
+    names = {
+        letter: next(p.document_name for p in passages if p.document_id == doc)
+        for doc, letter in letters.items()
+    }
     return re.sub(r"\bDocument ([A-Z])\b", lambda m: names.get(m.group(1), m.group(0)), text)
 
 
@@ -405,6 +546,8 @@ def _updated(result: ChatAnswer, **changes) -> ChatAnswer:
 
 
 async def answer(prepared: PreparedQuestion) -> ChatAnswer:
+    if prepared.direct_answer is not None:
+        return source_highlight.with_highlights(await complete_answer(prepared, prepared.direct_answer))
     if not prepared.messages:
         return insufficient_answer(prepared)
     return source_highlight.with_highlights(await complete_answer(prepared, await llm.complete(prepared.messages)))
@@ -413,16 +556,24 @@ async def answer(prepared: PreparedQuestion) -> ChatAnswer:
 async def stream_answer(prepared: PreparedQuestion) -> AsyncIterator[tuple[str, object]]:
     """Yield ("token", text) pieces, then ("done", ChatAnswer).
 
-    Text that could be the start of the INSUFFICIENT marker is held back, so the marker itself
-    is never streamed to the user.
+    Text that could be the start of the INSUFFICIENT marker is held back on document queries,
+    so the marker itself is never streamed to the user.
     """
+    if prepared.direct_answer is not None:
+        final = source_highlight.with_highlights(await complete_answer(prepared, prepared.direct_answer))
+        yield "token", final.answer
+        yield "done", final
+        return
     if not prepared.messages:
         yield "done", insufficient_answer(prepared)
         return
+
+    hold_insufficient = prepared.intent == query_intent.QueryIntent.DOCUMENT_QUERY
     marker = grounded_prompt.INSUFFICIENT_MARKER
     pieces: list[str] = []
     pending = ""
     deciding = True
+
     async for piece in llm.stream(prepared.messages):
         pieces.append(piece)
         if not deciding:
@@ -438,7 +589,7 @@ async def stream_answer(prepared: PreparedQuestion) -> AsyncIterator[tuple[str, 
             head = pending.lstrip()
             if not head:
                 continue
-        if marker.startswith(head) or head.startswith(marker):
+        if hold_insufficient and (marker.startswith(head) or head.startswith(marker)):
             continue  # could still be (or is) the marker: keep holding
         deciding = False
         yield "token", pending

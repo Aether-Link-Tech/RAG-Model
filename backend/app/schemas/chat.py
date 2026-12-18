@@ -81,6 +81,8 @@ class ChatAnswer(BaseModel):
     comparison: Optional[Comparison] = None
     # FR-029 (additive): the standalone question used for search when a follow-up was rewritten.
     rewritten_question: Optional[str] = None
+    # Semantic intent routing mode used to produce this answer (additive).
+    intent: Optional[Literal["conversational", "document_query", "out_of_scope"]] = None
 
 
 class PublicAskRequest(BaseModel):
@@ -114,6 +116,7 @@ class ConversationMessage(BaseModel):
     removed_claims: int = 0
     injection_detected: bool = False
     comparison: Optional[Comparison] = None
+    intent: Optional[Literal["conversational", "document_query", "out_of_scope"]] = None
     created_at: datetime
 
 

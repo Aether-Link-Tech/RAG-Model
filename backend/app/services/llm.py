@@ -73,6 +73,15 @@ def providers() -> list[Provider]:
     return chain
 
 
+def _primary_provider_name() -> Optional[str]:
+    """The first known provider listed in LLM_PROVIDERS (even if skipped for a missing key)."""
+    for part in settings.LLM_PROVIDERS.split(","):
+        name = part.strip().lower()
+        if name in {"groq", "alibaba", "ollama"}:
+            return name
+    return None
+
+
 def _chain_or_fail() -> list[Provider]:
     chain = providers()
     if not chain:
@@ -91,10 +100,12 @@ def _payload(
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> dict:
     """Ollama /api/chat request body."""
     payload = {
-        "model": settings.LLM_MODEL,
+        "model": model or settings.LLM_MODEL,
         "messages": list(messages),
         "stream": stream,
         "think": False,  # qwen3: no hidden reasoning block, straight to the answer
@@ -102,6 +113,8 @@ def _payload(
     }
     if keep_alive is not None:
         payload["keep_alive"] = keep_alive  # how long Ollama keeps the model loaded afterwards
+    if format is not None:
+        payload["format"] = format  # Ollama structured output (JSON schema or "json")
     return payload
 
 
@@ -110,11 +123,13 @@ def _openai_payload(
     messages: Sequence[dict[str, str]],
     stream: bool,
     options: Optional[dict] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> dict:
     """OpenAI-compatible /chat/completions body. Ollama-style `num_predict` maps to max_tokens."""
     opts = options or {}
     payload = {
-        "model": provider.model,
+        "model": model or provider.model,
         "messages": list(messages),
         "stream": stream,
         "temperature": opts.get("temperature", settings.LLM_TEMPERATURE),
@@ -124,6 +139,10 @@ def _openai_payload(
     if provider.name == "groq" and settings.GROQ_REASONING_EFFORT:
         # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
         payload["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+    if format is not None:
+        # Both Groq and Alibaba DashScope support json_object mode universally; callers
+        # validate the exact schema in Python (e.g. query_intent.parse_router_response).
+        payload["response_format"] = {"type": "json_object"}
     return payload
 
 
@@ -133,13 +152,22 @@ def _request(
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> tuple[str, dict, dict]:
     """URL, headers and JSON body for one call to `provider`."""
     if provider.kind == "ollama":
-        return f"{provider.base_url}/api/chat", {}, _payload(messages, stream, options, keep_alive)
+        return (
+            f"{provider.base_url}/api/chat",
+            {},
+            _payload(messages, stream, options, keep_alive, format=format, model=model),
+        )
     headers = {"Authorization": f"Bearer {provider.api_key}"}
-    return (f"{provider.base_url}/chat/completions", headers,
-            _openai_payload(provider, messages, stream, options))
+    return (
+        f"{provider.base_url}/chat/completions",
+        headers,
+        _openai_payload(provider, messages, stream, options, format=format, model=model),
+    )
 
 
 def _timeout() -> httpx.Timeout:
@@ -175,8 +203,12 @@ async def _complete_with(
     retries: int,
     options: Optional[dict],
     keep_alive: Optional[str],
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> str:
-    url, headers, body = _request(provider, messages, False, options, keep_alive)
+    url, headers, body = _request(
+        provider, messages, False, options, keep_alive, format=format, model=model
+    )
     reason = "no attempt made"
     for attempt in range(retries + 1):
         try:
@@ -205,23 +237,40 @@ async def complete(
     retries: int = 2,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> str:
     """Whole answer in one response from the first provider that succeeds.
 
     `options`: temperature and Ollama-style num_predict (max tokens). `keep_alive` only
-    matters for Ollama. `retries` applies per provider, for transient failures.
+    matters for Ollama. `format`: structured JSON output (mapped to `response_format`
+    `{"type": "json_object"}` for OpenAI-compatible providers and `format` for Ollama).
+    `model`: optional override applied only to the intended primary provider in
+    `settings.LLM_PROVIDERS`; fallback providers always use their own configured model.
+    `retries` applies per provider, for transient failures.
     """
     chain = _chain_or_fail()
+    primary_name = _primary_provider_name()
     for index, provider in enumerate(chain):
+        provider_model = model if (model and provider.name == primary_name) else None
+        used_model = provider_model or provider.model
         started = time.perf_counter()
         try:
-            text = await _complete_with(provider, messages, retries, options, keep_alive)
+            text = await _complete_with(
+                provider,
+                messages,
+                retries,
+                options,
+                keep_alive,
+                format=format,
+                model=provider_model,
+            )
         except _ProviderFailed as exc:
             more = index + 1 < len(chain)
-            logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, provider.model,
+            logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, used_model,
                            exc, "; trying the next provider" if more else "")
             continue
-        logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, provider.model,
+        logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, used_model,
                     (time.perf_counter() - started) * 1000, " (fallback)" if index else "")
         return text
     raise LLMError(UNAVAILABLE)

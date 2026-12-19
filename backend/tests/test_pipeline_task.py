@@ -64,6 +64,7 @@ def _document(document_id: uuid.UUID):
         id=document_id,
         status="pending",
         error_message=None,
+        file_path=f"{document_id}.txt",  # already in permanent storage: no scan step (FR-091)
     )
 
 

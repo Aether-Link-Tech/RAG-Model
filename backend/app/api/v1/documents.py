@@ -10,6 +10,7 @@ import logging
 import os
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -56,7 +57,9 @@ from backend.app.services.storage_paths import (
     UnsafeStoragePathError,
     build_document_staging_path,
     build_document_storage_path,
+    build_upload_staging_path,
     create_exclusive_document_staging_file,
+    is_staged_path,
     open_document_file_no_follow,
     resolve_document_file_path,
 )
@@ -442,7 +445,8 @@ async def upload_document(
         document_id = uuid.uuid4()
         safe_filename = Path(file.filename or f"{document_id}{suffix}").name
         try:
-            file_path = build_document_storage_path(
+            # FR-091: the upload waits in staging until the worker has scanned and parsed it.
+            file_path = build_upload_staging_path(
                 current_user.id, document_id, safe_filename, visibility=visibility
             )
             tmp_path, buffer = create_exclusive_document_staging_file(
@@ -472,34 +476,6 @@ async def upload_document(
                     buffer.write(chunk)
                 buffer.flush()
 
-            try:
-                await asyncio.to_thread(
-                    scan_and_quarantine,
-                    str(tmp_path),
-                    current_user.id,
-                    document_id,
-                    visibility=visibility,
-                )
-            except InfectedFileError as exc:
-                client_ip = request.client.host if request.client else "unknown"
-                await log_security_event(
-                    user_id_str,
-                    filename_str,
-                    f"Malware detected: {exc.signature}",
-                    client_ip,
-                )
-                logger.warning(
-                    "Quarantined infected upload: user_id=%s ip=%s filename=%r signature=%s",
-                    current_user.id,
-                    client_ip,
-                    safe_filename,
-                    exc.signature,
-                )
-                await quarantine.quarantine_for_malware(
-                    current_user.id, exc.signature, None if client_ip == "unknown" else client_ip
-                )
-                raise
-
             # FR-087: final storage check under the per-user storage lock, which is held
             # until the commit below, so a simultaneous upload cannot use the same free space.
             await lock_user_storage(db, current_user.id)
@@ -509,6 +485,8 @@ async def upload_document(
                 await log_security_event(user_id_str, filename_str, "Storage limit exceeded", client_ip)
                 raise
 
+            # FR-091: no malware scan here any more. The request returns at once and the
+            # worker scans (ClamAV), parses (sandbox) and only then promotes the file.
             os.replace(tmp_path, file_path)
 
             document = Document(
@@ -522,6 +500,7 @@ async def upload_document(
                 status="queued",  # FR-087: waits for one of the owner's processing slots
                 visibility=visibility,
                 collection_id=target_collection_id,
+                staged_at=datetime.now(timezone.utc),
             )
             db.add(document)
             await db.commit()
@@ -561,20 +540,6 @@ async def upload_document(
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to persist uploaded document to storage.",
-            ) from exc
-        except InfectedFileError as exc:
-            _best_effort_remove(tmp_path)
-            await _safe_rollback(db)
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Malware was detected. The file was quarantined and the upload was blocked.",
-            ) from exc
-        except ClamAVUnavailableError as exc:
-            _best_effort_remove(tmp_path)
-            await _safe_rollback(db)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Malware scanning is temporarily unavailable. Please retry the upload.",
             ) from exc
         except BaseException:
             if not committed:
@@ -811,6 +776,24 @@ def _content_disposition(filename: str, *, disposition: str = "attachment") -> s
     return f'{disposition}; filename="{escaped}"'
 
 
+def _require_verified_file(document: Document) -> None:
+    """FR-091: never serve a file that has not passed the malware scan and the sandbox parse.
+
+    A staged file (still being checked, or failed and waiting for a retry) and a rejected one
+    (malware, moved to quarantine) are refused with 409, so the owner sees why.
+    """
+    if document.status == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file was rejected by the malware scan and cannot be opened.",
+        )
+    if is_staged_path(document.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file is still being checked and cannot be opened yet.",
+        )
+
+
 async def _stream_user_file(file_obj):
     """Stream an already-opened file descriptor and close it on completion or disconnect."""
     try:
@@ -841,6 +824,7 @@ async def download_document(
             request.client.host if request.client else "unknown", audit_log.DOWNLOAD_BLOCKED,
         )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    _require_verified_file(document)
 
     doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
     try:
@@ -912,6 +896,7 @@ async def stream_document_content(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Inline viewing is currently supported only for PDF and TXT files.",
         )
+    _require_verified_file(document)
 
     doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
     try:

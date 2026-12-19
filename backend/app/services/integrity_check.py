@@ -286,7 +286,8 @@ def _check_files(report: Report, docs: dict[uuid.UUID, DocumentRecord], upload_d
                     path=str(resolved if resolved is not None else raw_path),
                 )
             )
-        if resolved is None or not resolved.is_file():
+        # FR-091: a rejected upload's file was moved to quarantine on purpose.
+        if doc.status != "rejected" and (resolved is None or not resolved.is_file()):
             report.issues.append(
                 Issue(
                     "missing_file",

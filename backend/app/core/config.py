@@ -80,7 +80,27 @@ class Settings(BaseConfig):
     )
     CHROMA_EMBEDDING_DIM: int = int(os.getenv("CHROMA_EMBEDDING_DIM", "768"))
 
-    # Ollama
+    # Answer model providers (FR-089 / AL-368), tried in this order: the first one that answers
+    # wins. Hosted APIs replace the local LLM, which made laptops lag. A provider without an
+    # API key is skipped. "ollama" (local, LLM_MODEL) can still be listed for offline work.
+    LLM_PROVIDERS: str = os.getenv("LLM_PROVIDERS", "groq,alibaba")
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    # Measured 18 Dec 2026: cites as [1] and rewrites a follow-up in ~0.3 s with reasoning off.
+    # gpt-oss-120b cited as 【1】 and spent a 32-token rewrite budget on reasoning (empty output).
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+    # Sent only to Groq. "none" = answer directly (no hidden reasoning). Leave empty for a model
+    # without reasoning support, or Groq rejects the request.
+    GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "none")
+    # Alibaba Cloud Model Studio, OpenAI-compatible mode. The key is region-specific: the
+    # default URL is the international (Singapore) endpoint.
+    ALIBABA_API_KEY: str = os.getenv("ALIBABA_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
+    ALIBABA_BASE_URL: str = os.getenv(
+        "ALIBABA_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    )
+    ALIBABA_MODEL: str = os.getenv("ALIBABA_MODEL", "qwen-plus")
+
+    # Ollama: embeddings always; answers only when "ollama" is in LLM_PROVIDERS.
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     # qwen2.5:3b answers in ~15 s on CPU; qwen3:4b spends minutes reasoning (see .env.example).
     LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen2.5:3b")
@@ -138,7 +158,8 @@ class Settings(BaseConfig):
     REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
 
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
-    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
+    # Per provider and attempt: a hanging provider must not hold up the fallback for long.
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
     # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
     # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).

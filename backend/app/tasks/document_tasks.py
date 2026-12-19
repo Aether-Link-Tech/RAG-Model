@@ -7,7 +7,12 @@ from backend.app.core.config import settings
 from backend.app.db.locks import user_advisory_lock
 from backend.app.db.rls import clear_rls_context, configure_rls_context
 from backend.app.models.document import Document
-from backend.app.services import audit_log
+from backend.app.services import audit_log, quarantine
+from backend.app.services.clamav import (
+    ClamAVUnavailableError,
+    InfectedFileError,
+    scan_and_quarantine,
+)
 from backend.app.services.document_ingest import (
     UserQuarantinedError,
     document_error_message,
@@ -18,7 +23,7 @@ from backend.app.services.document_images import remove_image_files
 from backend.app.services.embedding import EmbeddingError
 from backend.app.services.near_duplicate import NearDuplicateError
 from backend.app.services.processing_queue import claim_processing_slot, time_limit_message
-from backend.app.services.storage_paths import resolve_document_file_path
+from backend.app.services.storage_paths import is_staged_path, resolve_document_file_path
 from backend.app.services.vector_store import delete_document_chunks
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.exc import OperationalError
@@ -61,6 +66,58 @@ async def _index_within_time_limit(db: AsyncSession, document: Document, limit: 
         raise
 
 
+class ScanUnavailableError(ConnectionError):
+    """ClamAV could not scan a staged upload; Celery retries the job (FR-091)."""
+
+
+REJECTED_MESSAGE = "Malware was detected. The file was quarantined and will not be indexed."
+SCAN_UNAVAILABLE_MESSAGE = "Malware scanning is temporarily unavailable. Please retry."
+
+
+async def _scan_staged_file(db: AsyncSession, document: Document) -> bool:
+    """FR-091: scan a staged upload with ClamAV. Returns True when the file is clean.
+
+    Infected: the file goes to quarantine, the document becomes 'rejected', the event is
+    audit-logged and the owner is quarantined (FR-074). ClamAV down: the document goes back to
+    'queued' (freeing its slot) and ScanUnavailableError makes Celery retry later.
+    """
+    owner_id = document.user_id
+    visibility = "public" if document.visibility == "public" else "private"
+    path = resolve_document_file_path(
+        owner_id, document.file_path, visibility=visibility, must_exist=True
+    )
+    try:
+        await asyncio.to_thread(
+            scan_and_quarantine, str(path), owner_id, document.id, visibility=visibility
+        )
+    except InfectedFileError as exc:
+        document.status = "rejected"
+        document.error_message = REJECTED_MESSAGE
+        await db.commit()
+        logger.warning(
+            "Quarantined infected upload: user_id=%s document=%s signature=%s",
+            owner_id,
+            document.id,
+            exc.signature,
+        )
+        await audit_log.record_security_event(
+            event_type=audit_log.UPLOAD_REJECTED,
+            user_id=owner_id,
+            filename=document.filename,
+            reason=f"Malware detected: {exc.signature}",
+            ip_address=None,
+        )
+        await quarantine.quarantine_for_malware(owner_id, exc.signature, None)
+        return False
+    except ClamAVUnavailableError as exc:
+        document.status = "queued"
+        document.error_message = None
+        await db.commit()
+        logger.warning("ClamAV unavailable; scan of document %s will be retried", document.id)
+        raise ScanUnavailableError("Malware scanner unavailable") from exc
+    return True
+
+
 async def _process_document(
     document_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -101,13 +158,21 @@ async def _process_document_locked(
         )
         return False
 
+    if document.status == "rejected":
+        logger.info("Document %s was rejected by the malware scan; not processing it", document_id)
+        return False
+
     # FR-087: at most MAX_PROCESSING_PER_USER documents of a user process at once.
-    limit = await claim_processing_slot(db, document)
+    # FR-091: a staged upload starts with its malware scan, which holds the slot too.
+    staged = is_staged_path(document.file_path)
+    limit = await claim_processing_slot(db, document, "scanning" if staged else "processing")
     if limit is None:
         logger.info("No free processing slot for user %s; document %s stays queued", user_id, document_id)
         return True
 
     try:
+        if staged and not await _scan_staged_file(db, document):
+            return False
         await _index_within_time_limit(db, document, limit)
     except UserQuarantinedError:
         await db.rollback()
@@ -199,7 +264,12 @@ async def _process_document_locked(
 GAVE_UP_MESSAGE = "Processing failed after several attempts. Please upload the document again."
 
 
-async def _mark_failed(document_id: uuid.UUID, user_id: uuid.UUID, user_role: str) -> None:
+async def _mark_failed(
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user_role: str,
+    message: str = GAVE_UP_MESSAGE,
+) -> None:
     """The job gave up (retries exhausted or an error escaped): never leave the document 'processing'."""
     async with WorkerSessionLocal() as db:
         try:
@@ -207,17 +277,22 @@ async def _mark_failed(document_id: uuid.UUID, user_id: uuid.UUID, user_role: st
             if not await is_user_active_for_indexing(db, user_id):
                 return
             document = await db.get(Document, document_id)
-            if document is not None and document.status not in ("indexed", "failed"):
+            if document is not None and document.status not in ("indexed", "failed", "rejected"):
                 document.status = "failed"
-                document.error_message = GAVE_UP_MESSAGE
+                document.error_message = message
                 await db.commit()
         finally:
             clear_rls_context(db)
 
 
-async def _mark_failed_and_dispose(document_id: uuid.UUID, user_id: uuid.UUID, user_role: str) -> None:
+async def _mark_failed_and_dispose(
+    document_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user_role: str,
+    message: str = GAVE_UP_MESSAGE,
+) -> None:
     try:
-        await _mark_failed(document_id, user_id, user_role)
+        await _mark_failed(document_id, user_id, user_role, message)
     finally:
         await worker_engine.dispose()
 
@@ -230,7 +305,10 @@ class ProcessDocumentTask(celery_app.Task):
             document_id = args[0] if args else kwargs["document_id"]
             user_id = args[1] if len(args) > 1 else kwargs["user_id"]
             user_role = args[2] if len(args) > 2 else kwargs.get("user_role", "user")
-            asyncio.run(_mark_failed_and_dispose(uuid.UUID(document_id), uuid.UUID(user_id), user_role))
+            message = SCAN_UNAVAILABLE_MESSAGE if isinstance(exc, ScanUnavailableError) else GAVE_UP_MESSAGE
+            asyncio.run(
+                _mark_failed_and_dispose(uuid.UUID(document_id), uuid.UUID(user_id), user_role, message)
+            )
             logger.error("Indexing of document %s gave up: %s", document_id, type(exc).__name__)
         except Exception:
             logger.exception("Could not mark document as failed after the indexing job gave up")

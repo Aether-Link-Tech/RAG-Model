@@ -1,6 +1,15 @@
 // Mirrors DocumentResponse in backend/app/schemas/document.py
 // 'queued' waits for a processing slot (FR-087); 'pending' is the older name for it.
-export type DocumentStatus = 'pending' | 'queued' | 'processing' | 'indexed' | 'failed';
+// 'scanning': the staged upload is being checked for malware; 'rejected': malware was found
+// and the file was quarantined (FR-091). A rejected document cannot be retried or opened.
+export type DocumentStatus =
+  | 'pending'
+  | 'queued'
+  | 'scanning'
+  | 'processing'
+  | 'indexed'
+  | 'failed'
+  | 'rejected';
 
 export type DocumentVisibility = 'private' | 'public';
 

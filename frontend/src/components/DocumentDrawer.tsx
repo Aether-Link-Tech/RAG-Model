@@ -242,11 +242,12 @@ export default function DocumentDrawer({
           </button>
         </div>
 
-        {current.status === 'failed' && current.error_message && (
+        {(current.status === 'failed' || current.status === 'rejected') && current.error_message && (
           <div className="drawer__error">
             <TriangleAlert size={17} />
             <span>
-              <strong>Processing failed:</strong> {current.error_message}
+              <strong>{current.status === 'rejected' ? 'Rejected:' : 'Processing failed:'}</strong>{' '}
+              {current.error_message}
             </span>
           </div>
         )}

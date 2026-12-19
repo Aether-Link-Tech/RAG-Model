@@ -306,6 +306,7 @@ def chroma_client(monkeypatch):
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """Replace Ollama embedding calls with the deterministic fake_embed."""
+    from backend.app.api.v1 import live_search as live_search_api
     from backend.app.api.v1 import retrieval as retrieval_api
     from backend.app.services import document_ingest
 
@@ -317,6 +318,7 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(document_ingest, "embed_texts", _embed_texts)
     monkeypatch.setattr(retrieval_api, "embed_query", _embed_query)
+    monkeypatch.setattr(live_search_api, "embed_query", _embed_query)
 
 
 @pytest_asyncio.fixture

@@ -162,6 +162,114 @@ def test_ollama_payload_supports_structured_format_and_custom_model():
     assert default_payload["model"] == settings.LLM_MODEL
 
 
+def test_openai_payload_maps_structured_format_and_optional_model():
+    groq = llm.Provider("groq", "openai", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b", "k-groq")
+    payload = llm._openai_payload(
+        groq,
+        [{"role": "user", "content": "hi"}],
+        stream=False,
+        options={"temperature": 0.0, "num_predict": 128},
+        format=INTENT_RESPONSE_SCHEMA,
+        model=None,
+    )
+    assert payload["model"] == "qwen/qwen3.8-27b"
+    assert payload["response_format"] == {"type": "json_object"}
+    assert "format" not in payload
+    assert payload["max_tokens"] == 128
+    assert payload["temperature"] == 0.0
+
+    custom = llm._openai_payload(
+        groq,
+        [{"role": "user", "content": "hi"}],
+        stream=False,
+        format=INTENT_RESPONSE_SCHEMA,
+        model="llama-3.1-8b-instant",
+    )
+    assert custom["model"] == "llama-3.1-8b-instant"
+    assert custom["response_format"] == {"type": "json_object"}
+
+    plain = llm._openai_payload(groq, [], stream=False)
+    assert "response_format" not in plain
+
+
+async def test_complete_model_override_applies_only_to_intended_primary_provider(monkeypatch):
+    """Explicit model override targets only the primary provider in LLM_PROVIDERS — never fallbacks."""
+    import httpx
+
+    monkeypatch.setattr(settings, "LLM_PROVIDERS", "groq,alibaba")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "groq-key")
+    monkeypatch.setattr(settings, "GROQ_MODEL", "qwen/qwen3.8-27b")
+    monkeypatch.setattr(settings, "ALIBABA_API_KEY", "ali-key")
+    monkeypatch.setattr(settings, "ALIBABA_MODEL", "qwen-plus")
+
+    seen_bodies: list[tuple[str, dict]] = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            seen_bodies.append((url, dict(json or {})))
+            if "groq" in url:
+                return httpx.Response(503, json={"error": {"message": "overloaded"}})
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": _router_json("conversational")}}]},
+            )
+
+    monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
+
+    # Case 1: Groq is primary and fails over to Alibaba -> Groq gets override, Alibaba uses its own model.
+    out = await llm.complete(
+        [{"role": "user", "content": "hello"}],
+        retries=0,
+        format=INTENT_RESPONSE_SCHEMA,
+        model="fast-groq-router",
+    )
+    assert json.loads(out)["intent"] == "conversational"
+    assert len(seen_bodies) == 2
+    assert seen_bodies[0][1]["model"] == "fast-groq-router"
+    assert seen_bodies[0][1]["response_format"] == {"type": "json_object"}
+    assert seen_bodies[1][1]["model"] == "qwen-plus"
+    assert seen_bodies[1][1]["response_format"] == {"type": "json_object"}
+
+    # Case 2: Groq API key is missing (primary skipped) -> Alibaba must STILL use its own model, not Groq's override.
+    seen_bodies.clear()
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    out2 = await llm.complete(
+        [{"role": "user", "content": "hello"}],
+        retries=0,
+        format=INTENT_RESPONSE_SCHEMA,
+        model="fast-groq-router",
+    )
+    assert json.loads(out2)["intent"] == "conversational"
+    assert len(seen_bodies) == 1
+    assert seen_bodies[0][1]["model"] == "qwen-plus"
+    assert seen_bodies[0][1]["response_format"] == {"type": "json_object"}
+
+
+async def test_route_query_passes_none_model_when_router_model_unset(monkeypatch):
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
+    monkeypatch.setattr(settings, "ROUTER_LLM_MODEL", "")
+    captured: dict = {}
+
+    async def fake_complete(messages, **kwargs):
+        captured.update(kwargs)
+        return _router_json("conversational", 0.95)
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    decision = await route_query(None, None, "Hello there!", inventory=DocumentInventory())
+    assert decision.intent == QueryIntent.CONVERSATIONAL
+    assert captured["model"] is None
+    assert captured["format"] == INTENT_RESPONSE_SCHEMA
+
+
 @pytest.mark.parametrize(
     "raw,expected_intent,expected_conf,expected_ambig,expected_standalone,expected_hist",
     [

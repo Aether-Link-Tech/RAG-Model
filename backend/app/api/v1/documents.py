@@ -600,7 +600,7 @@ async def upload_document(
             ) from exc
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document)
+            remove_image_files(document.user_id, document.id, visibility=document.visibility)
             _best_effort_remove(file_path)
             await db.delete(document)
             await db.commit()
@@ -808,7 +808,7 @@ async def retry_document(
 
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document)
+            remove_image_files(document.user_id, document.id, visibility=document.visibility)
             _best_effort_remove(file_path)
             await db.delete(document)
             await db.commit()

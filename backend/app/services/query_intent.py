@@ -269,8 +269,8 @@ def _format_inventory(inventory: DocumentInventory) -> str:
     return f"{inventory.accessible_count} {label} document(s): {', '.join(names)}{extra}"
 
 
-def _router_model() -> str:
-    return (settings.ROUTER_LLM_MODEL or "").strip() or settings.LLM_MODEL
+def _router_model() -> Optional[str]:
+    return (settings.ROUTER_LLM_MODEL or "").strip() or None
 
 
 def build_router_messages(
@@ -282,7 +282,7 @@ def build_router_messages(
     model: Optional[str] = None,
 ) -> list[dict[str, str]]:
     """Build delimiter-isolated messages for the structured intent classifier LLM call."""
-    effective_model = model or _router_model()
+    effective_model = model if model is not None else _router_model()
     cleaned_scan = prompt_injection.clean_router_input((question or "").strip())
     if cleaned_scan.removed:
         logger.warning(
@@ -297,7 +297,7 @@ def build_router_messages(
     if not guest_mode:
         sections.append(f"<conversation_history>\n{_format_history(history)}\n</conversation_history>")
     sections.append(f"<user_message>\n{safe_question}\n</user_message>")
-    user_content = "\n\n".join(sections) + no_think_suffix(effective_model)
+    user_content = "\n\n".join(sections) + no_think_suffix(effective_model or settings.LLM_MODEL)
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": user_content},

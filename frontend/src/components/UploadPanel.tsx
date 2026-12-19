@@ -16,6 +16,7 @@ import type { Document, DocumentVisibility } from '../types';
 interface Props {
   onUploaded: (doc: Document) => void; // a file was stored
   onUpdated?: (doc: Document) => void; // a stored file changed status (processing, retry)
+  onFinished?: (result: BatchResult) => void; // every file of the batch was sent or refused
 }
 
 function stageText(item: UploadItem): string {
@@ -36,7 +37,7 @@ function stageText(item: UploadItem): string {
   }
 }
 
-export default function UploadPanel({ onUploaded, onUpdated }: Props) {
+export default function UploadPanel({ onUploaded, onUpdated, onFinished }: Props) {
   const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
   const queue = useUploadQueue({
@@ -79,6 +80,7 @@ export default function UploadPanel({ onUploaded, onUpdated }: Props) {
     if (!result) return;
     announce(result);
     setVisibility('private');
+    onFinished?.(result);
   }
 
   function chooseAnother(id: string) {

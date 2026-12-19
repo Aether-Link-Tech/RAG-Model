@@ -1,6 +1,8 @@
 // Turns backend upload rejections into a clear reason for the user (FR-068).
 import axios from 'axios';
 import { getErrorMessage, statusOf } from '../services/api';
+import { ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES } from '../services/config';
+import { extensionOf, formatBytes } from './format';
 
 export type RejectionKind =
   | 'malware'
@@ -11,6 +13,8 @@ export type RejectionKind =
   | 'empty'
   | 'duplicate'
   | 'scanner'
+  | 'storage'
+  | 'rate'
   | 'network'
   | 'other';
 
@@ -20,6 +24,20 @@ export interface UploadRejection {
   reason: string;
   security: boolean; // rejected by a security check (FR-064/065/066)
   retryable: boolean;
+}
+
+// Checks we can do before sending anything (the server re-checks everything)
+export function precheck(file: File): UploadRejection | null {
+  if (!ALLOWED_EXTENSIONS.includes(extensionOf(file.name))) {
+    return { kind: 'type', title: 'Unsupported file type', reason: 'Only PDF, DOCX, TXT, PNG and JPG files are allowed.', security: false, retryable: false };
+  }
+  if (file.size === 0) {
+    return { kind: 'empty', title: 'Empty file', reason: 'The file is empty (0 bytes).', security: false, retryable: false };
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return { kind: 'size', title: 'File too large', reason: `Maximum size is ${formatBytes(MAX_UPLOAD_BYTES)}.`, security: false, retryable: false };
+  }
+  return null;
 }
 
 export function describeUploadError(error: unknown): UploadRejection {
@@ -33,8 +51,16 @@ export function describeUploadError(error: unknown): UploadRejection {
   if (status === 422 && text.includes('malware')) {
     return { kind: 'malware', title: 'File rejected: security check failed', reason: 'Virus detected. The file was quarantined and was not stored.', security: true, retryable: false };
   }
-  if (status === 503) {
+  if (status === 503 && (!detail || text.includes('malware') || text.includes('scan'))) {
     return { kind: 'scanner', title: 'Security scan unavailable', reason: 'The malware scanner is temporarily unavailable, so the file was not accepted. Please try again in a moment.', security: true, retryable: true };
+  }
+  if (status === 413) {
+    // FR-087: the user's storage is full; the server says how much space is left.
+    return { kind: 'storage', title: 'Not enough storage', reason: detail || 'There is not enough storage left for this file.', security: false, retryable: false };
+  }
+  if (status === 429) {
+    // FR-087: upload rate limit; the server says when uploads are allowed again.
+    return { kind: 'rate', title: 'Upload limit reached', reason: detail || 'Too many uploads. Please wait a few minutes and try again.', security: false, retryable: true };
   }
   if (status === 409) {
     // FR-081: near-duplicates (>= 50 % similar) name the existing public or own document.

@@ -23,6 +23,7 @@ from backend.app.schemas.chat import ChatAnswer, ChatSource
 from backend.app.services import (
     answer_confidence,
     answer_verification,
+    conversation_context,
     grounded_prompt,
     llm,
     multi_doc,
@@ -93,6 +94,7 @@ def _relevant(hits: Sequence[RetrievedChunk]) -> list[Passage]:
 def prepare_conversational(
     question: str,
     conversation_id: uuid.UUID | None = None,
+    history: Sequence[dict[str, str]] = (),
 ) -> PreparedQuestion:
     """Simple greetings, check-ins, thanks, and farewells bypass retrieval and grounding checks."""
     return PreparedQuestion(
@@ -100,7 +102,9 @@ def prepare_conversational(
         conversation_id=conversation_id or uuid.uuid4(),
         message_id=uuid.uuid4(),
         passages=[],
-        messages=grounded_prompt.build_conversational_messages(question, settings.LLM_MODEL),
+        messages=grounded_prompt.build_conversational_messages(
+            question, settings.LLM_MODEL, history=history
+        ),
         conversational=True,
     )
 
@@ -125,14 +129,28 @@ async def prepare(
     include_private: bool = True,
 ) -> PreparedQuestion:
     if query_intent.is_conversational(question):
-        return prepare_conversational(question, conversation_id)
+        history = await conversation_context.select_history(
+            db, user_id, conversation_id, question, semantic=False
+        )
+        return prepare_conversational(question, conversation_id, history)
+
     fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(question) else settings.QA_RETRIEVAL_K
     found = await retrieve(db, user_id, question, include_public, include_private, n_results=fetch)
-    return prepare_from_passages(question, found, conversation_id)
 
+    history = await conversation_context.select_history(
+        db, user_id, conversation_id, question, semantic=True
+    )
 
-def prepare_from_passages(question: str, found: list[Passage],
-                          conversation_id: uuid.UUID | None = None) -> PreparedQuestion:
+    return prepare_from_passages(
+        question, found, conversation_id, history=history
+    )
+
+def prepare_from_passages(
+    question: str,
+    found: list[Passage],
+    conversation_id: uuid.UUID | None = None,
+    history: Sequence[dict[str, str]] = (),
+) -> PreparedQuestion:
     """Everything after retrieval (shared by the API and the evaluation harness, FR-052-FR-056)."""
     comparison = multi_doc.is_comparison(question)
     found, injected = _remove_injected_instructions(found)
@@ -145,8 +163,16 @@ def prepare_from_passages(question: str, found: list[Passage],
             found = [p for p in found if p.distance <= found[0].distance + settings.QA_RELATIVE_MARGIN]
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
     enough = evidence_is_sufficient(passages)
-    messages = (grounded_prompt.build_messages(question, passages, settings.LLM_MODEL, comparison=comparison)
-                if enough else [])
+    messages = (
+    grounded_prompt.build_messages(
+        question,
+        passages,
+        settings.LLM_MODEL,
+        comparison=comparison,
+        history=history,
+    )
+    if enough else []
+)
     return PreparedQuestion(
         question=question,
         conversation_id=conversation_id or uuid.uuid4(),

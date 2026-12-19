@@ -190,8 +190,14 @@ describe('documents page', () => {
     await screen.findAllByTestId('doc-row');
     await userEvent.upload(screen.getByTestId('file-input'), new File(['bad'], 'invoice.pdf', { type: 'application/pdf' }));
     await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
+    // AL-359: the reason is shown in the file's row, and the full explanation on request.
+    const row = await screen.findByTestId('upload-row-error');
+    expect(row).toHaveTextContent(/security check failed/i);
+    expect(row).toHaveTextContent(/virus detected/i);
+    await userEvent.click(screen.getByRole('button', { name: /why was invoice\.pdf not uploaded/i }));
     const dialog = await screen.findByRole('dialog', { name: /security check failed/i });
     expect(within(dialog).getByTestId('rejection-reason')).toHaveTextContent(/virus detected/i);
+    expect(within(dialog).queryByRole('button', { name: /retry upload/i })).not.toBeInTheDocument();
   });
 
   it('shows why an owned document failed in its row', async () => {

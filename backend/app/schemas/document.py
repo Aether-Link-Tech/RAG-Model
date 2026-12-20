@@ -34,6 +34,9 @@ class DocumentResponse(DocumentBase):
     # FR-012: None means "Uncategorized". Only shown for the caller's own documents.
     collection_id: Optional[uuid.UUID] = None
     error_message: Optional[str] = None
+    # FR-091 / AL-376: a safe preview copy exists and the document is indexed. The viewer
+    # (AL-386) serves only that copy, never the original file.
+    has_preview: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
 

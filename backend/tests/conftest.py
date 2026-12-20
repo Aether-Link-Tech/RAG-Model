@@ -207,6 +207,22 @@ def stub_clamav_scan(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def stub_safe_preview(request, monkeypatch):
+    """Indexing tests use placeholder files, so the safe preview copy (FR-091 / AL-376) is a
+    small fixed text by default. Tests marked ``safe_preview`` build the real preview."""
+    if request.node.get_closest_marker("safe_preview"):
+        return
+    from backend.app.services import document_ingest
+    from backend.app.services.document_parser import SafePreview
+
+    monkeypatch.setattr(
+        document_ingest,
+        "build_preview",
+        lambda *args, **kwargs: SafePreview(b"preview", "text/plain; charset=utf-8", "txt"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def override_db_dependency():
     """Ensure every FastAPI request gets a fresh AsyncSession with NullPool."""
     async def _test_get_db() -> AsyncGenerator[AsyncSession, None]:

@@ -19,6 +19,7 @@ from backend.app.db.locks import user_advisory_lock
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.services import audit_log
 from backend.app.services.document_images import image_folder, remove_image_files
+from backend.app.services.document_previews import remove_preview_files
 from backend.app.services.storage_paths import (
     remove_user_storage_dir,
     resolve_public_file_path,
@@ -89,6 +90,7 @@ def _delete_user_filesystem_data(
         img_folder = image_folder(target_uuid, doc_id, visibility="public")
         existed = img_folder.exists()
         remove_image_files(target_uuid, doc_id, visibility="public")
+        remove_preview_files(target_uuid, doc_id, visibility="public")  # FR-091 / AL-376
         if existed and not img_folder.exists():
             public_image_dirs_deleted += 1
 

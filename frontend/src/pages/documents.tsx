@@ -78,7 +78,7 @@ export default function DocumentsPage() {
   }, [load, loadCollections]);
 
   // Keep polling while anything is still being processed.
-  const busyCount = docs?.filter((d) => d.status === 'pending' || d.status === 'queued' || d.status === 'processing').length ?? 0;
+  const busyCount = docs?.filter((d) => ['pending', 'queued', 'scanning', 'processing'].includes(d.status)).length ?? 0;
   useEffect(() => {
     if (!busyCount) return;
     const timer = setInterval(() => void load(true), 3000);
@@ -91,7 +91,7 @@ export default function DocumentsPage() {
       total: list.length,
       privateCount: list.filter((d) => d.visibility === 'private').length,
       publicCount: list.filter((d) => d.visibility === 'public').length,
-      failed: list.filter((d) => d.status === 'failed').length,
+      failed: list.filter((d) => d.status === 'failed' || d.status === 'rejected').length,
     };
   }, [docs]);
 
@@ -104,7 +104,7 @@ export default function DocumentsPage() {
       if (collection !== 'all' && collection !== 'none' && d.collection_id !== collection) return false;
       if (filter === 'mine') return d.is_owner;
       if (filter === 'shared') return d.visibility === 'public';
-      if (filter === 'failed') return d.status === 'failed';
+      if (filter === 'failed') return d.status === 'failed' || d.status === 'rejected';
       return true;
     });
   }, [docs, query, filter, collection]);
@@ -286,7 +286,7 @@ export default function DocumentsPage() {
                           {ext} · {formatBytes(doc.file_size)} · {relativeTime(doc.created_at)}
                           {!doc.is_owner && ' · shared'}
                         </span>
-                        {doc.status === 'failed' && doc.is_owner && doc.error_message && (
+                        {(doc.status === 'failed' || doc.status === 'rejected') && doc.is_owner && doc.error_message && (
                           <span className="doc-row__error" data-testid="doc-error">{doc.error_message}</span>
                         )}
                       </span>

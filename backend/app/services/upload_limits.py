@@ -94,9 +94,15 @@ def _too_many(detail: str, retry_after: int) -> HTTPException:
 
 
 async def storage_used(db: AsyncSession, user_id: uuid.UUID) -> int:
-    """Total size in bytes of the user's own documents (private and public)."""
+    """Total size in bytes of the user's own documents (private and public).
+
+    Rejected uploads (FR-091) do not count: their file is in quarantine, not in user storage.
+    """
     total = await db.scalar(
-        select(func.coalesce(func.sum(Document.file_size), 0)).where(Document.user_id == user_id)
+        select(func.coalesce(func.sum(Document.file_size), 0)).where(
+            Document.user_id == user_id,
+            Document.status != "rejected",
+        )
     )
     return int(total or 0)
 

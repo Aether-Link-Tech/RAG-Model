@@ -40,6 +40,18 @@ export function precheck(file: File): UploadRejection | null {
   return null;
 }
 
+// FR-091: the background malware scan found a virus after the file was stored; the document
+// is 'rejected' and cannot be retried or opened.
+export function rejectedByScan(reason?: string | null): UploadRejection {
+  return {
+    kind: 'malware',
+    title: 'File rejected: security check failed',
+    reason: reason || 'Virus detected. The file was quarantined and will not be indexed.',
+    security: true,
+    retryable: false,
+  };
+}
+
 export function describeUploadError(error: unknown): UploadRejection {
   const status = statusOf(error);
   const detail = getErrorMessage(error, '');

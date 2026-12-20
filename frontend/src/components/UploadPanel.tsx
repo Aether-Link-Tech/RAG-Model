@@ -26,14 +26,14 @@ function stageText(item: UploadItem): string {
     case 'waiting':
       return 'Waiting…';
     case 'uploading':
-      return item.progress < 100 ? `Uploading… ${item.progress}%` : 'Scanning…';
+      return item.progress < 100 ? `Uploading… ${item.progress}%` : 'Saving…';
     case 'queued':
     case 'processing':
     case 'indexed':
     case 'failed':
       return 'Uploaded'; // the status badge shows the processing stage
     case 'rejected':
-      return 'Not uploaded';
+      return item.doc ? 'Rejected' : 'Not uploaded'; // with a doc: the malware scan rejected it
   }
 }
 
@@ -262,7 +262,12 @@ function UploadRow({ item, busy, onRemove, onRetry, onDetails }: RowProps) {
       <div className="upload-row__actions">
         {item.doc && item.status !== 'rejected' && <StatusBadge status={item.doc.status} />}
         {item.status === 'rejected' && (
-          <button type="button" className="icon-button" aria-label={`Why was ${name} not uploaded?`} onClick={onDetails}>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={item.doc ? `Why was ${name} rejected?` : `Why was ${name} not uploaded?`}
+            onClick={onDetails}
+          >
             <CircleHelp size={16} />
           </button>
         )}

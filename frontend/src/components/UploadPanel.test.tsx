@@ -214,6 +214,50 @@ describe('UploadPanel: multi-file upload (AL-359)', () => {
     expect(docs.getDocument).toHaveBeenCalledTimes(2);
   });
 
+  it('shows the background malware scan, then Ready for a clean file (FR-091)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.mocked(docs.uploadDocument).mockResolvedValueOnce(doc({ id: 'c', status: 'queued' }));
+    vi.mocked(docs.getDocument)
+      .mockResolvedValueOnce(doc({ id: 'c', status: 'scanning' }))
+      .mockResolvedValue(doc({ id: 'c', status: 'indexed' }));
+    const { input } = renderPanel();
+    await userEvent.upload(input, file('a.pdf'));
+    await userEvent.click(screen.getByRole('button', { name: /^upload document$/i }));
+    expect(await screen.findByTestId('status-badge')).toHaveTextContent('Queued');
+
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await waitFor(() => expect(screen.getByTestId('status-badge')).toHaveTextContent('Scanning'));
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await waitFor(() => expect(screen.getByTestId('status-badge')).toHaveTextContent('Ready'));
+  });
+
+  it('shows why a stored file was rejected by the malware scan and stops asking (FR-091)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const message = 'Malware was detected. The file was quarantined and will not be indexed.';
+    vi.mocked(docs.uploadDocument).mockResolvedValueOnce(doc({ id: 'v', filename: 'virus.pdf', status: 'queued' }));
+    vi.mocked(docs.getDocument)
+      .mockResolvedValueOnce(doc({ id: 'v', filename: 'virus.pdf', status: 'scanning' }))
+      .mockResolvedValue(doc({ id: 'v', filename: 'virus.pdf', status: 'rejected', error_message: message }));
+    const { onUpdated, input } = renderPanel();
+    await userEvent.upload(input, file('virus.pdf'));
+    await userEvent.click(screen.getByRole('button', { name: /^upload document$/i }));
+    expect(await screen.findByTestId('status-badge')).toHaveTextContent('Queued');
+
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await waitFor(() => expect(screen.getByTestId('status-badge')).toHaveTextContent('Scanning'));
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await waitFor(() => expect(within(rows()[0]).getByTestId('upload-row-error')).toHaveTextContent(message));
+
+    expect(within(rows()[0]).getByTestId('upload-row-error')).toHaveTextContent(/security check failed/i);
+    expect(within(rows()[0]).getByTestId('upload-row-stage')).toHaveTextContent('Rejected');
+    expect(screen.getByRole('button', { name: 'Why was virus.pdf rejected?' })).toBeInTheDocument();
+    expect(within(rows()[0]).queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
+    expect(onUpdated).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'v', status: 'rejected' }));
+
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3));
+    expect(docs.getDocument).toHaveBeenCalledTimes(2);
+  });
+
   it('retries processing for a stored file whose processing failed', async () => {
     vi.mocked(docs.uploadDocument).mockResolvedValueOnce(
       doc({ id: 'img', filename: 'scan.png', mime_type: 'image/png', status: 'failed', error_message: 'No readable text.' }),

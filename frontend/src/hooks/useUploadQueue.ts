@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getErrorMessage, statusOf } from '../services/api';
 import { UPLOAD_BATCH_MAX_FILES } from '../services/config';
 import { getDocument, retryDocument, uploadCheck, uploadDocument } from '../services/documentService';
-import { describeUploadError, precheck, type UploadRejection } from '../utils/uploadErrors';
+import { describeUploadError, precheck, rejectedByScan, type UploadRejection } from '../utils/uploadErrors';
 import type { Document, DocumentVisibility, UploadCheckFileResult } from '../types';
 
 export type UploadItemStatus =
@@ -14,10 +14,10 @@ export type UploadItemStatus =
   | 'waiting' // in the running batch, waiting for its turn
   | 'uploading'
   | 'queued' // stored, waiting for a processing slot
-  | 'processing'
+  | 'processing' // malware scan or processing running (the badge shows which)
   | 'indexed'
   | 'failed' // stored, but processing failed (see `error`)
-  | 'rejected'; // not stored: refused by a check (see `rejection`)
+  | 'rejected'; // refused by a check, or by the malware scan after it was stored (see `rejection`)
 
 export interface UploadItem {
   id: string;
@@ -49,12 +49,15 @@ function fromDocument(doc: Document): Partial<UploadItem> {
     case 'pending':
     case 'queued':
       return { doc, status: 'queued', error: null };
+    case 'scanning': // FR-091: the worker scans the stored file for malware first
     case 'processing':
       return { doc, status: 'processing', error: null };
     case 'indexed':
       return { doc, status: 'indexed', error: null };
     case 'failed':
       return { doc, status: 'failed', error: doc.error_message ?? 'Processing failed.' };
+    case 'rejected':
+      return { doc, status: 'rejected', rejection: rejectedByScan(doc.error_message), error: null };
   }
 }
 

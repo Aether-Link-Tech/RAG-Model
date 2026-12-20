@@ -8,7 +8,9 @@ the search falls back to keyword results instead of failing.
 
 Every result comes from `hybrid_search` / `keyword_search`, which return only chunks
 authorized against PostgreSQL (AL-128): never another user's private document.
-The frontend debounces requests and cancels the previous one.
+The frontend debounces requests and cancels the previous one. The server also limits
+every user (services/live_search_limits.py): too many searches get 429, and past the
+embedding budget the search uses keywords only.
 """
 import logging
 import time
@@ -24,6 +26,7 @@ from backend.app.schemas.live_search import LiveSearchHit, LiveSearchQuery, Live
 from backend.app.services.embedding import EmbeddingError, embed_query
 from backend.app.services.hybrid_search import HybridHit, Thresholds, hybrid_search
 from backend.app.services.keyword_search import keyword_search
+from backend.app.services.live_search_limits import count_live_search
 from backend.app.services.vector_store import DatabaseAuthorizationError, VectorStoreError
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ PASSAGES_PER_RESULT = 3
 SNIPPET_CHARS = 220
 
 KEYWORD_FALLBACK_NOTE = "Meaning-based search is unavailable right now; showing keyword matches."
+EMBEDDING_LIMIT_NOTE = "Meaning-based search is paused for a moment after many searches; showing keyword matches."
 
 
 def snippet(text: str, terms: list[str], width: int = SNIPPET_CHARS) -> str:
@@ -127,6 +131,10 @@ async def live_search_for_current_user(
     top_k = payload.limit * PASSAGES_PER_RESULT
     mode = "hybrid" if len(payload.query) >= SEMANTIC_MIN_CHARS else "keyword"
     note = None
+    # Checked before any search work; raises 429 past the user's search limit.
+    may_embed = await count_live_search(current_user.id, needs_embedding=mode == "hybrid")
+    if mode == "hybrid" and not may_embed:
+        mode, note = "keyword", EMBEDDING_LIMIT_NOTE
     try:
         hits = None
         if mode == "hybrid":

@@ -257,12 +257,74 @@ async def test_deleted_document_disappears(api, async_client, test_user: User):
 
 # ------------------------------------------------------------ latency (AL-410)
 
+# ============================================================ per-user limits (#105 review)
+
+async def test_too_many_searches_get_429_with_retry_after(api, async_client, test_user: User, monkeypatch, fake_redis):
+    monkeypatch.setattr(settings, "LIVE_SEARCH_RATE_MAX_REQUESTS", 3)
+    for _ in range(3):
+        await _live(async_client, test_user, "qu")
+
+    refused = await async_client.post(LIVE, headers=_headers(test_user), json={"query": "qu"})
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["Retry-After"]) <= settings.LIVE_SEARCH_RATE_WINDOW_SECONDS
+    assert refused.json()["detail"].startswith("Search limit reached: 3 searches per minute. Try again in ")
+    # A refused search is not counted, so the window is not extended by retrying.
+    assert await fake_redis.get(f"live_search_rate:searches:{test_user.id}") == "3"
+
+
+async def test_search_limit_is_per_user(api, async_client, test_user: User, test_user_2: User, monkeypatch):
+    monkeypatch.setattr(settings, "LIVE_SEARCH_RATE_MAX_REQUESTS", 1)
+    await _live(async_client, test_user, "qu")
+    assert (await async_client.post(LIVE, headers=_headers(test_user), json={"query": "qu"})).status_code == 429
+    await _live(async_client, test_user_2, "qu")  # another user is not affected
+
+
+async def test_embedding_budget_falls_back_to_keyword_search(api, async_client, test_user: User, monkeypatch):
+    await _upload(async_client, test_user, b"satellite launch schedule", name="launch.txt")
+    monkeypatch.setattr(settings, "LIVE_SEARCH_RATE_MAX_EMBEDDINGS", 1)
+    embedded: list[str] = []
+    fake = live_search_api.embed_query
+
+    async def counting(query):
+        embedded.append(query)
+        return await fake(query)
+
+    monkeypatch.setattr(live_search_api, "embed_query", counting)
+    assert (await _live(async_client, test_user, "satellite laun"))["mode"] == "hybrid"
+    # Short queries need no embedding, so they do not use the budget.
+    assert (await _live(async_client, test_user, "sa"))["mode"] == "keyword"
+
+    over = await _live(async_client, test_user, "satellite launch")
+    assert over["mode"] == "keyword"
+    assert over["message"] == live_search_api.EMBEDDING_LIMIT_NOTE
+    assert [hit["filename"] for hit in over["results"]] == ["launch.txt"]
+    assert embedded == ["satellite laun"]  # no embedding call past the budget
+
+
+async def test_fails_closed_when_limits_cannot_be_checked(api, async_client, test_user: User, monkeypatch):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from backend.app.services import live_search_limits
+
+    class RedisDown:
+        def pipeline(self, *args, **kwargs):
+            raise RedisConnectionError("connection refused by redis:6379")
+
+    monkeypatch.setattr(live_search_limits, "get_redis", lambda: RedisDown())
+    response = await async_client.post(LIVE, headers=_headers(test_user), json={"query": "qu"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == live_search_limits.LIMITS_UNAVAILABLE
+    assert "6379" not in response.text  # no internal error text
+
+
 @pytest.mark.skipif(
     os.getenv("RUN_BENCHMARKS") != "1",
     reason="set RUN_BENCHMARKS=1 to run the live search latency benchmark",
 )
-async def test_live_search_p95_latency(api, async_client, test_user: User):
+async def test_live_search_p95_latency(api, async_client, test_user: User, monkeypatch):
     """~2,000 chunks, typed prefixes (keyword only) and longer queries (hybrid)."""
+    monkeypatch.setattr(settings, "LIVE_SEARCH_RATE_MAX_REQUESTS", 0)  # measures speed, not limits
+    monkeypatch.setattr(settings, "LIVE_SEARCH_RATE_MAX_EMBEDDINGS", 0)
     rng = random.Random(11)
     words = [f"term{n}" for n in range(5000)]
     document = await _upload(async_client, test_user, b"benchmark anchor document", name="bench.txt")

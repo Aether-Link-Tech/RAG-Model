@@ -82,6 +82,11 @@ class Document(Base):
         DateTime(timezone=True),
         nullable=True
     )
+    # FR-091: when the file entered staging; NULL once it is verified and in permanent storage.
+    staged_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -107,7 +112,7 @@ class Document(Base):
             ondelete="SET NULL (collection_id)",
         ),
         CheckConstraint(
-            "status IN ('pending', 'queued', 'processing', 'indexed', 'failed')",
+            "status IN ('pending', 'queued', 'scanning', 'processing', 'indexed', 'failed', 'rejected')",
             name="check_document_status"
         ),
         CheckConstraint(

@@ -328,6 +328,58 @@ def build_document_staging_path(
     )
 
 
+# FR-091 / AL-373: an upload waits in this sub-folder of its documents directory until the
+# worker has scanned it (ClamAV) and parsed it (sandbox). Only then is it promoted to the
+# permanent path. The file keeps its real extension, so the parser and the image checks work.
+STAGING_DIRNAME = "staging"
+
+
+def build_upload_staging_path(
+    user_id: uuid.UUID | str,
+    document_id: uuid.UUID | str,
+    filename: str,
+    *,
+    visibility: StorageVisibility = "private",
+    create_dir: bool = True,
+) -> str:
+    """Return ``<documents dir>/staging/<document_id>[<.ext>]`` (owner's or public directory)."""
+    vis = _validate_visibility(visibility)
+    if vis == "public":
+        base = public_storage_dir(create=False)
+    else:
+        base = user_storage_dir(uuid.UUID(str(user_id)), create=False)
+    _check_no_symlinks(base, (STAGING_DIRNAME,))
+    return _build_file_path_in_dir(
+        base / STAGING_DIRNAME, document_id, filename, create_dir=create_dir
+    )
+
+
+def is_staged_path(stored_path: str | Path | None) -> bool:
+    """True when ``stored_path`` is an upload that has not been verified and promoted yet."""
+    if not stored_path:
+        return False
+    return Path(str(stored_path)).parent.name == STAGING_DIRNAME
+
+
+def promote_staged_file(
+    user_id: uuid.UUID | str,
+    document_id: uuid.UUID | str,
+    staged_path: str | Path,
+    filename: str,
+    *,
+    visibility: StorageVisibility = "private",
+) -> str:
+    """Move a verified upload from staging to its permanent path and return that path."""
+    if not is_staged_path(staged_path):
+        raise UnsafeStoragePathError("Only a staged upload can be promoted.")
+    source = resolve_document_file_path(
+        user_id, staged_path, visibility=visibility, must_exist=True
+    )
+    target = build_document_storage_path(user_id, document_id, filename, visibility=visibility)
+    os.replace(source, target)
+    return target
+
+
 def _resolve_file_path_in_dir(
     directory: Path,
     stored_path: str | Path | None,

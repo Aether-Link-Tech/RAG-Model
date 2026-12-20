@@ -127,7 +127,11 @@ def isolate_storage(tmp_path, monkeypatch):
 def stub_rag_indexing(monkeypatch):
     """Decouple upload/deduplication tests from external Ollama/Chroma inference."""
     async def _noop_index_document(db: AsyncSession, document: Document) -> Document:
-        # Ends like a successful run, so the document frees its processing slot (FR-087).
+        # Ends like a successful run, so the document frees its processing slot (FR-087)
+        # and, like the real indexer after the sandbox parse, leaves staging (FR-091).
+        from backend.app.services.document_ingest import promote_if_staged
+
+        await promote_if_staged(db, document)
         document.status = "indexed"
         await db.commit()
         return document
@@ -185,15 +189,21 @@ def run_document_tasks_synchronously(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def stub_clamav_scan(request, monkeypatch):
-    """Keep normal upload tests independent of the ClamAV daemon."""
+    """Keep normal upload tests independent of the ClamAV daemon.
+
+    Uploads are scanned by the worker (FR-091) and replacements by the API, so both are stubbed.
+    """
     if request.node.get_closest_marker("clamav_scan"):
         return
-    monkeypatch.setattr(
-        documents_api,
-        "scan_and_quarantine",
-        lambda *args, **kwargs: None,
-        raising=False,
-    )
+    from backend.app.tasks import document_tasks
+
+    for module in (documents_api, document_tasks):
+        monkeypatch.setattr(
+            module,
+            "scan_and_quarantine",
+            lambda *args, **kwargs: None,
+            raising=False,
+        )
 
 
 @pytest.fixture(autouse=True)

@@ -213,6 +213,40 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         return await _index_document_locked(db, document, owner_id, document_id)
 
 
+async def promote_if_staged(db: AsyncSession, document: Document) -> None:
+    """Move a staged upload into permanent storage and record the new path (FR-091).
+
+    The new path is committed at once, so a later failure (near duplicate, embedding error)
+    still points at the real file. If the commit fails the file is moved back.
+    """
+    staged_path = document.file_path
+    if not is_staged_path(staged_path):
+        return
+    owner_id = document.user_id
+    visibility = "public" if document.visibility == "public" else "private"
+    final_path = await asyncio.to_thread(
+        promote_staged_file,
+        owner_id,
+        document.id,
+        staged_path,
+        document.filename,
+        visibility=visibility,
+    )
+    document.file_path = final_path
+    document.staged_at = None
+    try:
+        await db.commit()
+    except BaseException:
+        try:
+            os.replace(final_path, resolve_document_file_path(
+                owner_id, staged_path, visibility=visibility, must_exist=False
+            ))
+        except Exception:
+            logger.exception("Could not move document %s back to staging", document.id)
+        raise
+    logger.info("Document %s moved from staging to permanent storage", document.id)
+
+
 async def _index_document_locked(
     db: AsyncSession,
     document: Document,
@@ -227,6 +261,9 @@ async def _index_document_locked(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
+        # FR-091: the file passed the malware scan and the sandbox parse; only now does it
+        # leave staging for permanent storage.
+        await promote_if_staged(db, document)
         full_text = _document_text(text, segments)
 
         # FR-081: compare with the caller's own and public documents. Documents without any
@@ -378,6 +415,8 @@ from backend.app.services.storage_paths import (
     build_public_storage_path,
     build_staging_path,
     build_storage_path,
+    is_staged_path,
+    promote_staged_file,
     public_storage_dir,
     resolve_document_file_path,
     resolve_public_file_path,

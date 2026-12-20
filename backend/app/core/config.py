@@ -275,6 +275,8 @@ class Settings(BaseConfig):
     PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
     PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
+    # Safe preview copy (FR-091 / AL-376): up to 30 MB, base64 in JSON (about 40 MB).
+    PARSER_PREVIEW_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_PREVIEW_MAX_OUTPUT_BYTES", str(48 * 1024 * 1024)))
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")

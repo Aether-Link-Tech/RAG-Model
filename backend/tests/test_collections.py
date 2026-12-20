@@ -369,5 +369,6 @@ async def test_failed_db_insert_removes_the_written_file(async_client, test_user
     assert res.status_code == 400
 
     user_dir = Path(settings.UPLOAD_DIR) / "users" / str(test_user.id) / "documents"
-    leftovers = list(user_dir.glob("*")) if user_dir.exists() else []
+    # FR-091: an empty staging/ folder may remain; no file may (staged, temporary or final).
+    leftovers = [p for p in user_dir.rglob("*") if p.is_file()] if user_dir.exists() else []
     assert leftovers == []

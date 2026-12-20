@@ -511,6 +511,7 @@
 }
 
 .badge--processing,
+.badge--scanning,
 .badge--queued,
 .badge--pending {
   border-color: var(--accent-border);
@@ -518,7 +519,8 @@
   color: var(--accent-text);
 }
 
-.badge--failed {
+.badge--failed,
+.badge--rejected {
   border-color: var(--danger-border);
   background: var(--danger-bg);
   color: var(--danger);

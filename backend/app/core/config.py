@@ -253,7 +253,8 @@ class Settings(BaseConfig):
     UPLOAD_RATE_BYTES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_BYTES_WINDOW_MINUTES", "60"))
     CLAMAV_HOST: str = os.getenv("CLAMAV_HOST", "localhost")
     CLAMAV_PORT: int = int(os.getenv("CLAMAV_PORT", "3310"))
-    CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "25"))
+    # FR-085 / AL-352: streaming and scanning a 1 GB file takes minutes, not seconds.
+    CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "600"))
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )

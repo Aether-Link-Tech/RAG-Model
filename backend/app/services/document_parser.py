@@ -106,11 +106,12 @@ def build_docker_run_command(
     - input_mode "stdin": no host mount at all; the file is streamed through
       stdin (-i). Needed when the backend itself runs in a container, where
       its file paths don't exist on the Docker host.
-    - --tmpfs /tmp:rw,noexec,nosuid,size=64m: isolated in-memory scratch space.
+    - --tmpfs /tmp:rw,noexec,nosuid,size=<PARSER_TMPFS_SIZE>: isolated in-memory scratch
+      space, large enough to hold a streamed upload (FR-085).
     - --security-opt no-new-privileges:true: blocks setuid/setgid privilege escalation.
     - --cap-drop ALL: drops all Linux capabilities.
     - --user 10001:10001: runs as unprivileged non-root user.
-    - --memory / --memory-swap: enforces 512 MB memory boundary.
+    - --memory / --memory-swap: enforces the PARSER_MEMORY_LIMIT boundary (tmpfs included).
     - --cpus: limits execution to 1 CPU core.
     - --pids-limit 64: prevents process fork bombs.
     - --rm: automatic container cleanup on completion.
@@ -129,7 +130,7 @@ def build_docker_run_command(
         "none",
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=64m",
+        f"/tmp:rw,noexec,nosuid,size={settings.PARSER_TMPFS_SIZE}",
         "--security-opt",
         "no-new-privileges:true",
         "--cap-drop",

@@ -268,15 +268,19 @@ class Settings(BaseConfig):
     # Parser Sandbox (FR-067 / AL-163 / AL-164)
     PARSER_SANDBOX_ENABLED: bool = os.getenv("PARSER_SANDBOX_ENABLED", "True").lower() in ("true", "1")
     PARSER_DOCKER_IMAGE: str = os.getenv("PARSER_DOCKER_IMAGE", "rag-parser-sandbox:latest")
-    PARSER_MEMORY_LIMIT: str = os.getenv("PARSER_MEMORY_LIMIT", "512m")
+    # FR-085 / AL-352: limits sized for a 1 GB upload. In stdin mode the whole file sits in the
+    # /tmp tmpfs, and tmpfs pages count against the container's memory, so the memory limit has
+    # to cover the tmpfs plus the parser's own memory.
+    PARSER_MEMORY_LIMIT: str = os.getenv("PARSER_MEMORY_LIMIT", "2g")
+    PARSER_TMPFS_SIZE: str = os.getenv("PARSER_TMPFS_SIZE", "1200m")
     PARSER_CPU_LIMIT: str = os.getenv("PARSER_CPU_LIMIT", "1.0")
-    PARSER_TIMEOUT_SECONDS: int = int(os.getenv("PARSER_TIMEOUT_SECONDS", "60"))
-    PARSER_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_MAX_OUTPUT_BYTES", str(10 * 1024 * 1024)))
+    PARSER_TIMEOUT_SECONDS: int = int(os.getenv("PARSER_TIMEOUT_SECONDS", "600"))
+    PARSER_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_MAX_OUTPUT_BYTES", str(200 * 1024 * 1024)))
     # "stdin" (default): stream the file through stdin (-i) with no host bind-mount.
     # "mount": bind-mount the file read-only (requires container UID 10001 read access).
     PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
-    PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
+    PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(400 * 1024 * 1024)))
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")

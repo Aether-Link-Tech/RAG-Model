@@ -240,7 +240,8 @@ class Settings(BaseConfig):
 
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
-    MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+    # FR-085 / AL-352: up to 1 GB per file for the testing phase (production can lower it in .env).
+    MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(1024 * 1024 * 1024)))
     # Multi-file uploads (FR-087 / AL-357). Files allowed in one batch pre-check, and the
     # total size of a user's documents (0 = no storage limit).
     UPLOAD_BATCH_MAX_FILES: int = int(os.getenv("UPLOAD_BATCH_MAX_FILES", "10"))

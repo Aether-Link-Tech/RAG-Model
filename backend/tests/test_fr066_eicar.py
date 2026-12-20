@@ -122,9 +122,10 @@ def test_scanner_unavailable_fails_closed(quarantine_dir, fake_clamd, kwargs):
 # --- 2. API: infected upload is blocked end to end ---------------------------
 
 @pytest.mark.clamav_scan
-async def test_infected_upload_is_rejected_quarantined_and_not_registered(
+async def test_infected_upload_is_rejected_and_quarantined_by_the_worker(
     async_client, test_user: User, db_session: AsyncSession, quarantine_dir, fake_clamd
 ):
+    """FR-091: the upload is accepted into staging; the worker's scan then rejects it."""
     headers = {"Authorization": f"Bearer {create_access_token(test_user.id, role=test_user.role)}"}
     response = await async_client.post(
         "/api/v1/documents",
@@ -132,11 +133,14 @@ async def test_infected_upload_is_rejected_quarantined_and_not_registered(
         files={"file": ("invoice.txt", io.BytesIO(FAKE_INFECTED), "text/plain")},
     )
 
-    assert response.status_code == 422, response.text
-    assert "malware" in response.json()["detail"].lower()
+    assert response.status_code == 201, response.text
+    document_id = response.json()["id"]
 
-    rows = await db_session.execute(select(Document).where(Document.user_id == test_user.id))
-    assert rows.scalars().all() == [], "no documents row for an infected upload"
+    rows = (
+        await db_session.execute(select(Document).where(Document.user_id == test_user.id))
+    ).scalars().all()
+    assert [(str(row.id), row.status) for row in rows] == [(document_id, "rejected")]
+    assert "malware" in rows[0].error_message.lower()
 
     stored = [p for p in Path(settings.UPLOAD_DIR).rglob("*") if p.is_file()]
     assert stored == [], "nothing may remain in user storage (incl. .tmp)"

@@ -156,8 +156,8 @@ async def test_processing_past_its_time_limit_fails_with_a_clear_message(
 ):
     real_claim = document_tasks.claim_processing_slot
 
-    async def claim_with_short_limit(db, document):
-        limit = await real_claim(db, document)
+    async def claim_with_short_limit(db, document, status="processing"):
+        limit = await real_claim(db, document, status)
         return None if limit is None else 0.05
 
     async def slow_index(db, document):

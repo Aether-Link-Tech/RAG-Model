@@ -140,13 +140,13 @@ Gaps against the requirements: no name, captcha or password-complexity rules (RQ
 flowchart TD
     A[POST /api/v1/documents<br/>multipart: file, visibility] --> B{visibility in private/public?}
     B -- no --> X1[400 + security log]
-    B -- yes --> C{size header > 25 MB?}
+    B -- yes --> C{size header > 1 GB?}
     C -- yes --> X2[400 + security log]
     C -- no --> D{extension in .pdf .docx .txt?}
     D -- no --> X3[400 + security log]
     D -- yes --> E{magic bytes match?<br/>%PDF- / PK\x03\x04 / UTF-8, no NUL}
     E -- no --> X4[400 + security log]
-    E -- yes --> F[Streaming SHA-256 + size<br/>abort if > 25 MB]
+    E -- yes --> F[Streaming SHA-256 + size<br/>abort if > 1 GB]
     F --> G{0 bytes?}
     G -- yes --> X5[400]
     G -- no --> H{duplicate?<br/>private: same user + hash<br/>public: same hash anywhere}
@@ -196,7 +196,7 @@ sequenceDiagram
     else Parse Timeout (>60s)
         P->>D: docker rm -f <container_name>
         P-->>I: raise ParserTimeoutError -> mark document 'failed'
-    else OOM / Memory Limit (>512 MB)
+    else OOM / Memory Limit (>2 GB)
         C-->>D: Container killed (exit code 137)
         P->>D: docker rm -f <container_name>
         P-->>I: raise ParserSandboxError (OOM) -> mark document 'failed'
@@ -496,7 +496,7 @@ flowchart TD
     Q --> W[Celery worker]
     W --> AV{ClamAV}
     AV -- infected --> QU[quarantine/user_id/doc_id + security_audit_log]
-    AV -- clean --> SB[Sandboxed parser: no network, 512 MB, 1 CPU, 60 s]
+    AV -- clean --> SB[Sandboxed parser: no network, 2 GB, 1 CPU, 600 s]
     SB --> CL[Clean + normalize UTF-8]
     CL --> CK[Contextual chunking: headings, page numbers]
     CK --> EN[Enrich: doc_id, section, page, summary]
@@ -610,7 +610,7 @@ Legend: ✅ done · 🟡 partial · ❌ not started
 | RQ006 | Document-level access | ✅ | API scoping + PostgreSQL RLS; TC-ISO-01 test |
 | RQ007 | Cross-user isolation | 🟡 | Per-user collections, owner filters, no owner IDs in responses. Conversations don't exist yet |
 | RQ008 | Encryption | 🟡 | PBKDF2-SHA256 (not bcrypt); no AES-256 at rest; no TLS |
-| RQ009 | Upload | ✅ | PDF/DOCX/TXT, 25 MB, metadata, per-user storage. Collections pending |
+| RQ009 | Upload | ✅ | PDF/DOCX/TXT, 1 GB, metadata, per-user storage. Collections pending |
 | RQ010 | View & download | 🟡 | Metadata `GET /documents/{id}`. **No download endpoint** |
 | RQ011 | Update / re-index | ❌ | No `PUT /documents/{id}` |
 | RQ012 | Delete cascade | 🟡 | File + row + chunks deleted. Not transactional; no confirmation |

@@ -284,7 +284,8 @@ class Settings(BaseConfig):
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
-    OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
+    # FR-085 / AL-352: total OCR time per document; a large PDF can hold hundreds of images.
+    OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "300"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text
     # to be indexed; below it the upload fails with "not enough readable text".

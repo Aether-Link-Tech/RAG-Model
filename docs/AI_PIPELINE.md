@@ -32,8 +32,8 @@ Ingestion runs once per uploaded document; answering runs for every question and
 
 Any failed step marks the document `failed` with a readable reason; nothing half-processed becomes searchable.
 
-1. **Upload checks.** PDF, DOCX and TXT up to 25 MB; double extensions and spoofed types rejected; SHA-256 blocks exact duplicates (per user for private, global for public); ClamAV scans every file and quarantines infected ones.
-2. **Sandbox parsing** (`document_parser.py`, image `rag-parser-sandbox`). Throwaway Docker container: no network, read-only, unprivileged, no capabilities, 512 MB, 1 CPU, 64 processes, 60 s. Layout mode returns text per page plus every image with page and position. Never parsed outside the sandbox.
+1. **Upload checks.** PDF, DOCX and TXT up to 1 GB (FR-085, `docs/LARGE_UPLOADS.md`); double extensions and spoofed types rejected; SHA-256 blocks exact duplicates (per user for private, global for public); ClamAV scans every file and quarantines infected ones.
+2. **Sandbox parsing** (`document_parser.py`, image `rag-parser-sandbox`). Throwaway Docker container: no network, read-only, unprivileged, no capabilities, 2 GB, 1 CPU, 64 processes, 600 s. Layout mode returns text per page plus every image with page and position. Never parsed outside the sandbox.
 3. **OCR** (`ocr_engines.py`, `document_images.py`). Florence-2 reads images in batches of 4. An image it cannot read, reads empty, or reads with confidence below 0.5 goes to RapidOCR; the better result is kept. 30 s OCR budget per document; leftover images are skipped and logged (`ocr_image_skipped`).
 4. **Merge** (`ocr_merge.py`). Image text is placed where the image sat on the page.
 5. **Near-duplicate check** (`near_duplicate.py`). 3-word shingles, 128-value MinHash, LSH with 42 bands of 3; at least 50% similar to the user's own or a public document is rejected; other users' private documents are never compared.

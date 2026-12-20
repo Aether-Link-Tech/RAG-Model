@@ -699,3 +699,104 @@ def extract_layout(
     if not isinstance(layout, dict) or layout.get("version") != 1:
         raise ParserSandboxError("Parser returned an unsupported layout version")
     return layout
+
+
+# --- Safe preview copy (FR-091 / AL-376) -------------------------------------------------
+
+# What a preview may be, and the bytes each kind must start with.
+PREVIEW_KINDS = {
+    ("application/pdf", "pdf"): (b"%PDF-",),
+    ("image/png", "png"): (b"\x89PNG\r\n\x1a\n",),
+    ("image/jpeg", "jpg"): (b"\xff\xd8\xff",),
+    ("text/plain; charset=utf-8", "txt"): (),
+}
+
+
+class PreviewBuildError(ParserSandboxError):
+    """The sandbox could not build a safe preview copy, or returned one we do not trust."""
+
+
+class SafePreview:
+    __slots__ = ("data", "mime_type", "ext")
+
+    def __init__(self, data: bytes, mime_type: str, ext: str) -> None:
+        self.data = data
+        self.mime_type = mime_type
+        self.ext = ext
+
+
+def _parse_preview_payload(payload: object) -> SafePreview:
+    import base64
+    import binascii
+
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        raise PreviewBuildError("Parser returned an unsupported preview")
+    mime_type, ext, encoded = payload.get("mime_type"), payload.get("ext"), payload.get("data")
+    if (mime_type, ext) not in PREVIEW_KINDS or not isinstance(encoded, str):
+        raise PreviewBuildError("Parser returned an unexpected preview type")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise PreviewBuildError("Parser returned an unreadable preview") from exc
+    if not data:
+        raise PreviewBuildError("Parser returned an empty preview")
+    magic = PREVIEW_KINDS[(mime_type, ext)]
+    if magic and not data.startswith(magic):
+        raise PreviewBuildError("Preview content does not match its type")
+    if ext == "txt":
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PreviewBuildError("Text preview is not valid UTF-8") from exc
+    return SafePreview(data, mime_type, ext)
+
+
+def build_preview(
+    file_path: str,
+    mime_type: str,
+    filename: str,
+    *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
+    cancel_event: Optional[threading.Event] = None,
+) -> SafePreview:
+    """Build the safe preview copy of a document inside the parser sandbox.
+
+    Fails closed like extract_text: without the sandbox (outside tests) there is no preview.
+    The result is checked again here (allowed type, magic bytes, UTF-8) before it is used.
+    """
+    import json
+
+    resolved_path, _ = _validate_parser_input_path(
+        file_path, filename, owner_id=owner_id, visibility=visibility
+    )
+    suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
+    if not _is_supported_suffix(suffix, mime_type):
+        raise UnsupportedDocumentError(UNSUPPORTED_MESSAGE)
+
+    if settings.PARSER_SANDBOX_ENABLED:
+        try:
+            raw = extract_text_sandboxed(
+                str(resolved_path),
+                mime_type,
+                filename,
+                owner_id=owner_id,
+                visibility=visibility,
+                cancel_event=cancel_event,
+                max_output_bytes=settings.PARSER_PREVIEW_MAX_OUTPUT_BYTES,
+                parser_mode="preview",
+            )
+        except ParserCancelledError:
+            raise
+        except ParserSandboxError as exc:
+            raise PreviewBuildError(str(exc)) from exc
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise PreviewBuildError("Parser returned an invalid preview") from exc
+    else:
+        try:
+            payload = _load_runner_module().build_preview(resolved_path, mime_type)
+        except Exception as exc:  # PyMuPDF raises RuntimeError subclasses for broken files
+            raise PreviewBuildError(f"Failed to build preview: {exc}") from exc
+    return _parse_preview_payload(payload)

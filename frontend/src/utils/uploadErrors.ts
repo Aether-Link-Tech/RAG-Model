@@ -24,6 +24,7 @@ export interface UploadRejection {
   reason: string;
   security: boolean; // rejected by a security check (FR-064/065/066)
   retryable: boolean;
+  note?: string; // replaces the dialog's default note on security rejections
 }
 
 // Checks we can do before sending anything (the server re-checks everything)
@@ -49,6 +50,7 @@ export function rejectedByScan(reason?: string | null): UploadRejection {
     reason: reason || 'Virus detected. The file was quarantined and will not be indexed.',
     security: true,
     retryable: false,
+    note: 'Uploads are scanned for viruses after they are sent. This file was moved to quarantine: it will not be indexed and cannot be opened.',
   };
 }
 

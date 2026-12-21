@@ -202,6 +202,22 @@ def test_sandbox_runs_in_preview_mode_with_its_own_output_cap(monkeypatch):
     assert seen["max_output_bytes"] == settings.PARSER_PREVIEW_MAX_OUTPUT_BYTES
 
 
+@pytest.mark.parametrize("input_mode", ["mount", "stdin"])
+def test_docker_command_runs_the_hardened_sandbox_in_preview_mode(input_mode):
+    cmd = document_parser.build_docker_run_command(
+        container_name="parser-test",
+        host_file_path="/uploads/a.pdf",
+        container_input_path="/input/a.pdf",
+        mime_type="application/pdf",
+        input_mode=input_mode,
+        parser_mode="preview",
+    )
+    assert "PARSER_MODE=preview" in cmd
+    for flag in ("--read-only", "--cap-drop", "no-new-privileges:true"):
+        assert flag in cmd
+    assert cmd[cmd.index("--network") + 1] == "none"
+
+
 def test_sandbox_failure_is_a_preview_failure(monkeypatch):
     monkeypatch.setattr(settings, "PARSER_SANDBOX_ENABLED", True)
 

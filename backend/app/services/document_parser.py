@@ -145,7 +145,7 @@ def build_docker_run_command(
         "--pids-limit",
         "64",
     ]
-    if parser_mode not in ("text", "layout", "structure"):
+    if parser_mode not in ("text", "layout", "structure", "preview"):
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]

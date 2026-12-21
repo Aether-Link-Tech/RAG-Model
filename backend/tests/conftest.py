@@ -152,6 +152,24 @@ def stub_rag_indexing(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def deleted_document_check_on_real_sessions_only(monkeypatch):
+    """AL-422: fake sessions in unit tests run no SQL, so they skip the deleted-document check.
+
+    Tests on a real database session still run the real check.
+    """
+    from backend.app.services import document_images, document_ingest, document_state
+
+    real_check = document_state.ensure_document_exists
+
+    async def check(db, document_id):
+        if isinstance(db, AsyncSession):
+            await real_check(db, document_id)
+
+    monkeypatch.setattr(document_ingest, "ensure_document_exists", check)
+    monkeypatch.setattr(document_images, "ensure_document_exists", check)
+
+
+@pytest.fixture(autouse=True)
 def run_document_tasks_synchronously(monkeypatch):
     """Run dispatched indexing in a separate event loop for deterministic API tests."""
     def _run_task(document_id: str, user_id: str, user_role: str = "user"):

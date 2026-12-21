@@ -5,7 +5,8 @@
 // returns to the citation that opened it.
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { FileText, ScanText, X } from 'lucide-react';
+import { ExternalLink, FileText, ScanText, X } from 'lucide-react';
+import Button from './Button';
 import { HighlightedExcerpt } from './SourcesPanel';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import type { ChatSource } from '../types';
@@ -13,9 +14,11 @@ import type { ChatSource } from '../types';
 interface Props {
   source: ChatSource | null;
   onClose: () => void;
+  canOpenViewer?: boolean;
+  onOpenViewer?: (source: ChatSource) => void;
 }
 
-export default function EvidenceInspector({ source, onClose }: Props) {
+export default function EvidenceInspector({ source, onClose, canOpenViewer = false, onOpenViewer }: Props) {
   const panelRef = useRef<HTMLElement>(null);
   const titleId = useId();
   const open = source !== null;
@@ -80,6 +83,15 @@ export default function EvidenceInspector({ source, onClose }: Props) {
         <blockquote className="evidence-inspector__passage">
           <HighlightedExcerpt text={source.text} highlight={source.highlight} />
         </blockquote>
+
+        {canOpenViewer && onOpenViewer && (
+          <div className="evidence-inspector__actions">
+            <Button wide onClick={() => onOpenViewer(source)}>
+              <ExternalLink size={15} aria-hidden="true" />
+              {source.page != null ? `Open document (p. ${source.page})` : 'Open document'}
+            </Button>
+          </div>
+        )}
       </aside>
     </>,
     document.body,

@@ -15,12 +15,11 @@ flowchart LR
     G([Guest visitor])
     O[[Ollama<br/>local AI models]]
     C[[ClamAV<br/>virus scanner]]
-    M[[SMTP mail server]]
-    R[[Google reCAPTCHA]]
+    F[[Firebase Auth<br/>Google Sign-In]]
 
     S((0<br/>Aether Link<br/>system))
 
-    U -- "sign-up, login, documents, questions" --> S
+    U -- "Google sign-in, documents, questions" --> S
     S -- "answers with cited sources, document status" --> U
     A -- "user actions, showcase choices" --> S
     S -- "user health, audit log, wipe summary" --> A
@@ -30,9 +29,8 @@ flowchart LR
     O -- "vectors, generated answers" --> S
     S -- "uploaded file bytes" --> C
     C -- "clean / infected" --> S
-    S -- "verification emails" --> M
-    S -- "captcha token" --> R
-    R -- "human / bot" --> S
+    S -- "Firebase ID token verification" --> F
+    F -- "verified Google identity (UID, email)" --> S
 ```
 
 ## Level 1: main processes and data stores
@@ -44,7 +42,7 @@ flowchart TB
     G([Guest])
     O[[Ollama]]
     C[[ClamAV]]
-    M[[SMTP]]
+    F[[Firebase Auth]]
 
     P1((1<br/>Authenticate<br/>and manage account))
     P2((2<br/>Upload and<br/>check document))
@@ -58,9 +56,9 @@ flowchart TB
     D3[(D3 File storage<br/>per-user and public folders)]
     D4[(D4 Redis<br/>job queue, rate limits)]
 
-    U -- "credentials" --> P1
+    U -- "Firebase ID token" --> P1
     P1 -- "JWT tokens" --> U
-    P1 -- "verification link" --> M
+    P1 <-- "verify token (Google)" --> F
     P1 <-- "user record" --> D1
 
     U -- "file + visibility" --> P2
@@ -100,7 +98,7 @@ flowchart TB
 
 | Process | What it does | Main code |
 |---|---|---|
-| 1 Authenticate | Sign-up with reCAPTCHA, email verification, login, refresh tokens, lockout, roles | `api/v1/auth.py`, `api/v1/users.py` |
+| 1 Authenticate | Firebase Google Sign-In (`POST /auth/firebase`), internal JWT issuance, refresh rotation, logout blacklist, roles | `api/v1/auth.py`, `services/firebase_auth.py`, `api/v1/users.py` |
 | 2 Upload and check | File type and size, magic-byte check, ClamAV scan, exact-duplicate check (SHA-256), store file, queue job | `api/v1/documents.py` |
 | 3 Process and index | Sandboxed parsing, OCR of images, near-duplicate check, cleaning, chunking, enrichment, embedding, storage | `tasks/document_tasks.py`, `services/document_ingest.py` |
 | 4 Search and answer | Keyword, semantic and hybrid search, filters, relevance cut-off, grounded answer, citations, history (re-ranking is in review, PR #75) | `api/v1/retrieval.py`, `api/v1/chat.py`, `services/qa.py` |

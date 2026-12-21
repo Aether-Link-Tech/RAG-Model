@@ -1,6 +1,6 @@
 # RAG Evaluation Report (EP-10: FR-052 – FR-056)
 
-Generated 2026-11-17 04:31 by `python -m backend.evaluation.run`. Models: LLM `qwen2.5:3b`, embeddings `nomic-embed-text`, both local through Ollama on a CPU-only host. Corpus: 12 IT-policy documents (12 chunks), 53 answerable questions with known answers, 8 unanswerable questions, 5 comparison scenarios, 10 follow-up scenarios (`backend/evaluation/dataset.py`).
+Generated 2026-12-08 12:59 by `python -m backend.evaluation.run`. Models: LLM `qwen2.5:3b`, embeddings `nomic-embed-text`, both local through Ollama on a CPU-only host. Corpus: 12 IT-policy documents (12 chunks), 53 answerable questions with known answers, 8 unanswerable questions, 5 comparison scenarios, 10 follow-up scenarios (`backend/evaluation/dataset.py`).
 
 ## Retrieval quality (FR-052)
 
@@ -20,13 +20,13 @@ Same questions, same retrieval and the same model. *Standard* sends the top 5 pa
 
 | Metric | Standard | Context-aware | Better |
 | --- | --- | --- | --- |
-| Correct answer (contains the expected fact) | 91% | 94% | context-aware |
+| Correct answer (contains the expected fact) | 89% | 94% | context-aware |
 | Citation points to the right passage | 83% | 96% | context-aware |
 | Correct refusal on unanswerable questions | 100% | 100% | same |
 | Hallucinated answer to an unanswerable question | 0% | 0% | same |
 | Answers containing unsupported statements | 0% | 0% | same |
 | False refusal on answerable questions | 9% | 2% | context-aware |
-| Answer latency P50 / P95 | 6.4 s / 8.5 s | 2.8 s / 6.7 s | context-aware |
+| Answer latency P50 / P95 | 5.9 s / 14.4 s | 2.7 s / 5.2 s | context-aware |
 
 Context-aware RAG is better on **3 of 6** quality metrics (story target: at least 3).
 
@@ -34,9 +34,9 @@ Context-aware RAG is better on **3 of 6** quality metrics (story target: at leas
 
 | Measure | Value | Target |
 | --- | --- | --- |
-| Query latency P50 / P95 (full answer, context-aware) | 2.8 s / 6.7 s | P95 < 5 s |
-| Retrieval latency P50 / P95 | 45 ms / 57 ms | |
-| Document processing (chunk + embed), mean / max | 0.44 s / 3.72 s | < 2 min per document |
+| Query latency P50 / P95 (full answer, context-aware) | 2.7 s / 5.2 s | P95 < 5 s |
+| Retrieval latency P50 / P95 | 34 ms / 52 ms | |
+| Document processing (chunk + embed), mean / max | 0.12 s / 0.98 s | < 2 min per document |
 | Failure rate | 0% | < 2% |
 
 ## Multi-document reasoning and follow-ups (FR-056)
@@ -68,7 +68,7 @@ Comparison scenarios:
 
 ## Known limitations
 
-- **P95 latency 6.7 s vs the 5 s target.** The model runs on CPU only; the median is 2.8 s. A GPU (or a smaller model) is needed to meet the target for every question.
+- **P95 latency 5.2 s vs the 5 s target.** The model runs on CPU only; the median is 2.7 s. A GPU (or a smaller model) is needed to meet the target for every question.
 - **Follow-up questions** depend on conversation memory and question rewriting (FR-037 / FR-038), which are not built yet; the follow-up rows above measure the baseline.
 - **Quoted fallback** (used when the model declines although a source sentence matches) quoted the wrong sentence 1 time(s): 'What is the name of the university VPN?'. Such answers are marked uncertain and quote the document verbatim, so the error is visible to the reader.
 - The corpus is small (12 documents, one chunk each); results on long multi-chunk documents may differ.

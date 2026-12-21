@@ -1,7 +1,9 @@
 // Documents workspace (/documents): list + detail (FR-009), upload (FR-008/077),
 // rename/replace (FR-010), delete (FR-011), rejection UX (FR-068).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CircleAlert, FileStack, Globe, Lock, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { CircleAlert, FileStack, Globe, Lock, PanelLeft, RefreshCw, Search, Trash2 } from 'lucide-react';
+import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import UploadPanel from '../components/UploadPanel';
 import DocumentDrawer from '../components/DocumentDrawer';
 import CollectionsBar, { type CollectionFilter } from '../components/CollectionsBar';
@@ -27,6 +29,8 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 export default function DocumentsPage() {
+  const outlet = useOutletContext<WorkspaceContextValue | null>();
+  const [searchParams] = useSearchParams();
   const toast = useToast();
   const { user } = useSession();
   const [docs, setDocs] = useState<Document[] | null>(null);
@@ -62,12 +66,19 @@ export default function DocumentsPage() {
   }, []);
 
   useEffect(() => {
+    const col = searchParams.get('collection');
+    if (col === 'uncategorized') setCollection('none');
+    else if (col) setCollection(col);
+    else setCollection('all');
+  }, [searchParams]);
+
+  useEffect(() => {
     void load();
     void loadCollections();
   }, [load, loadCollections]);
 
   // Keep polling while anything is still being processed.
-  const busyCount = docs?.filter((d) => d.status === 'pending' || d.status === 'processing').length ?? 0;
+  const busyCount = docs?.filter((d) => ['pending', 'queued', 'scanning', 'processing'].includes(d.status)).length ?? 0;
   useEffect(() => {
     if (!busyCount) return;
     const timer = setInterval(() => void load(true), 3000);
@@ -80,7 +91,7 @@ export default function DocumentsPage() {
       total: list.length,
       privateCount: list.filter((d) => d.visibility === 'private').length,
       publicCount: list.filter((d) => d.visibility === 'public').length,
-      failed: list.filter((d) => d.status === 'failed').length,
+      failed: list.filter((d) => d.status === 'failed' || d.status === 'rejected').length,
     };
   }, [docs]);
 
@@ -93,7 +104,7 @@ export default function DocumentsPage() {
       if (collection !== 'all' && collection !== 'none' && d.collection_id !== collection) return false;
       if (filter === 'mine') return d.is_owner;
       if (filter === 'shared') return d.visibility === 'public';
-      if (filter === 'failed') return d.status === 'failed';
+      if (filter === 'failed') return d.status === 'failed' || d.status === 'rejected';
       return true;
     });
   }, [docs, query, filter, collection]);
@@ -140,11 +151,22 @@ export default function DocumentsPage() {
   }
 
   return (
+    <div className="ws-main__scroll">
     <div className="documents-page">
       <section className="page-hero">
-        <div>
-          <h1>Your documents</h1>
-          <p className="muted">Upload files to index them for search. Private files are visible only to you.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            type="button"
+            className="ws-icon-btn ws-mobile-only"
+            aria-label="Open sidebar"
+            onClick={() => outlet?.openMobileSidebar()}
+          >
+            <PanelLeft size={16} />
+          </button>
+          <div>
+            <h1>Your documents</h1>
+            <p className="muted">Upload files to index them for search. Private files are visible only to you.</p>
+          </div>
         </div>
         <button type="button" className="button button--ghost" onClick={() => void load()} disabled={refreshing}>
           <RefreshCw size={15} className={refreshing ? 'spin' : ''} aria-hidden="true" /> Refresh
@@ -180,6 +202,7 @@ export default function DocumentsPage() {
             onChanged={() => {
               void loadCollections();
               void load(true);
+              void outlet?.refreshSidebar();
             }}
           />
           <div className="list-toolbar">
@@ -238,7 +261,7 @@ export default function DocumentsPage() {
               <h2>{docs.length === 0 ? 'No documents yet' : 'No documents match'}</h2>
               <span className="muted">
                 {docs.length === 0
-                  ? 'Upload a PDF, DOCX, or TXT file using the upload panel to get started.'
+                  ? 'Upload a PDF, DOCX, TXT, PNG or JPG file using the upload panel to get started.'
                   : 'Try adjusting your search or filter.'}
               </span>
             </div>
@@ -263,6 +286,9 @@ export default function DocumentsPage() {
                           {ext} · {formatBytes(doc.file_size)} · {relativeTime(doc.created_at)}
                           {!doc.is_owner && ' · shared'}
                         </span>
+                        {(doc.status === 'failed' || doc.status === 'rejected') && doc.is_owner && doc.error_message && (
+                          <span className="doc-row__error" data-testid="doc-error">{doc.error_message}</span>
+                        )}
                       </span>
                       <span className="doc-row__badges">
                         <VisibilityBadge visibility={doc.visibility} isOwner={doc.is_owner} />
@@ -318,7 +344,7 @@ export default function DocumentsPage() {
         }}
         onChanged={(doc) => {
           upsert(doc);
-          if (doc.status === 'processing') toast.info('Re-indexing', 'The document will be searchable again shortly.');
+          if (doc.status === 'queued' || doc.status === 'processing') toast.info('Re-indexing', 'The document will be searchable again shortly.');
         }}
         onPublished={(oldId, doc) => {
           setDocs((list) => [doc, ...(list ?? []).filter((d) => d.id !== oldId && d.id !== doc.id)]);
@@ -354,6 +380,7 @@ export default function DocumentsPage() {
           <p>This cannot be undone. The file, its search index, and all related data will be removed.</p>
         </Modal>
       )}
+    </div>
     </div>
   );
 }

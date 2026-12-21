@@ -1,14 +1,28 @@
-"""Local LLM client (FR-031 / AL-294): Ollama chat API, model settings.LLM_MODEL (qwen3:4b).
+"""Answer model client (FR-031 / AL-294, FR-089 / AL-368): hosted APIs with automatic fallback.
 
-Documents never leave the machine: Ollama runs on the host (http://host.docker.internal:11434
-from the backend container). Network or model failures surface as LLMError with a message that
-is safe to show to users.
+Providers are tried in `settings.LLM_PROVIDERS` order (default: Groq, then Alibaba Cloud Model
+Studio). Both speak the OpenAI chat-completions protocol. "ollama" is the local model, kept as
+an option for offline work; the hosted APIs replaced it because local models made laptops lag.
+
+Fallback rules:
+- a provider without an API key is skipped;
+- network errors, timeouts, HTTP 429 and 5xx are retried on the same provider (`retries`),
+  then the next provider is tried;
+- other HTTP errors (401 bad key, 404 unknown model, 400) go to the next provider at once;
+- a stream switches provider only before its first piece of text: a half-written answer is
+  never stitched together from two models.
+
+Privacy: with a hosted provider, the question and the retrieved passages leave this server.
+Prompts, answers and API keys are never logged. All failures surface as LLMError with a
+message that is safe to show to users.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import time
+from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional, Sequence
 
 import httpx
@@ -24,12 +38,61 @@ class LLMError(RuntimeError):
     """User-safe failure of the answer model."""
 
 
+class _ProviderFailed(Exception):
+    """This provider could not answer; the next one in the chain may."""
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    kind: str  # "openai" (OpenAI-compatible API) or "ollama"
+    base_url: str
+    model: str
+    api_key: str = field(default="", repr=False)
+
+
+def providers() -> list[Provider]:
+    """The configured providers in fallback order, skipping hosted ones without a key."""
+    chain: list[Provider] = []
+    for name in (part.strip().lower() for part in settings.LLM_PROVIDERS.split(",")):
+        if not name:
+            continue
+        if name == "groq":
+            if settings.GROQ_API_KEY:
+                chain.append(Provider("groq", "openai", settings.GROQ_BASE_URL.rstrip("/"),
+                                      settings.GROQ_MODEL, settings.GROQ_API_KEY))
+        elif name == "alibaba":
+            if settings.ALIBABA_API_KEY:
+                chain.append(Provider("alibaba", "openai", settings.ALIBABA_BASE_URL.rstrip("/"),
+                                      settings.ALIBABA_MODEL, settings.ALIBABA_API_KEY))
+        elif name == "ollama":
+            chain.append(Provider("ollama", "ollama", settings.OLLAMA_BASE_URL.rstrip("/"),
+                                  settings.LLM_MODEL))
+        else:
+            logger.warning("Unknown LLM provider %r in LLM_PROVIDERS; ignored", name)
+    return chain
+
+
+def _chain_or_fail() -> list[Provider]:
+    chain = providers()
+    if not chain:
+        logger.error(
+            "No answer model configured: set GROQ_API_KEY and/or ALIBABA_API_KEY "
+            "(LLM_PROVIDERS=%r)", settings.LLM_PROVIDERS,
+        )
+        raise LLMError(UNAVAILABLE)
+    return chain
+
+
+# ------------------------------------------------------------------ request building
+
 def _payload(
     messages: Sequence[dict[str, str]],
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
 ) -> dict:
+    """Ollama /api/chat request body."""
     payload = {
         "model": settings.LLM_MODEL,
         "messages": list(messages),
@@ -42,8 +105,99 @@ def _payload(
     return payload
 
 
+def _openai_payload(
+    provider: Provider,
+    messages: Sequence[dict[str, str]],
+    stream: bool,
+    options: Optional[dict] = None,
+) -> dict:
+    """OpenAI-compatible /chat/completions body. Ollama-style `num_predict` maps to max_tokens."""
+    opts = options or {}
+    payload = {
+        "model": provider.model,
+        "messages": list(messages),
+        "stream": stream,
+        "temperature": opts.get("temperature", settings.LLM_TEMPERATURE),
+    }
+    if "num_predict" in opts:
+        payload["max_tokens"] = opts["num_predict"]
+    if provider.name == "groq" and settings.GROQ_REASONING_EFFORT:
+        # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
+        payload["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+    return payload
+
+
+def _request(
+    provider: Provider,
+    messages: Sequence[dict[str, str]],
+    stream: bool,
+    options: Optional[dict] = None,
+    keep_alive: Optional[str] = None,
+) -> tuple[str, dict, dict]:
+    """URL, headers and JSON body for one call to `provider`."""
+    if provider.kind == "ollama":
+        return f"{provider.base_url}/api/chat", {}, _payload(messages, stream, options, keep_alive)
+    headers = {"Authorization": f"Bearer {provider.api_key}"}
+    return (f"{provider.base_url}/chat/completions", headers,
+            _openai_payload(provider, messages, stream, options))
+
+
 def _timeout() -> httpx.Timeout:
     return httpx.Timeout(settings.LLM_TIMEOUT_SECONDS, connect=10.0)
+
+
+def _is_transient(status_code: int) -> bool:
+    return status_code == 429 or status_code >= 500
+
+
+def _error_detail(response: httpx.Response) -> str:
+    """Short provider error message (e.g. 'model not found'), never the request or a key."""
+    try:
+        error = response.json().get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+    except (ValueError, AttributeError):
+        message = None
+    detail = f"HTTP {response.status_code}"
+    return f"{detail}: {str(message)[:200]}" if message else detail
+
+
+def _content(provider: Provider, data: dict) -> str:
+    if provider.kind == "ollama":
+        return (data.get("message") or {}).get("content", "")
+    return data["choices"][0]["message"].get("content") or ""
+
+
+# ------------------------------------------------------------------ whole answer
+
+async def _complete_with(
+    provider: Provider,
+    messages: Sequence[dict[str, str]],
+    retries: int,
+    options: Optional[dict],
+    keep_alive: Optional[str],
+) -> str:
+    url, headers, body = _request(provider, messages, False, options, keep_alive)
+    reason = "no attempt made"
+    for attempt in range(retries + 1):
+        try:
+            async with httpx.AsyncClient(timeout=_timeout()) as client:
+                response = await client.post(url, headers=headers, json=body)
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+            reason = type(exc).__name__
+        except httpx.HTTPError as exc:
+            raise _ProviderFailed(type(exc).__name__) from exc
+        else:
+            if response.status_code == 200:
+                try:
+                    return _content(provider, response.json())
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                    raise _ProviderFailed("unreadable response") from exc
+            reason = _error_detail(response)
+            if not _is_transient(response.status_code):
+                raise _ProviderFailed(reason)  # bad key, unknown model, bad request
+        if attempt < retries:
+            await asyncio.sleep(0.5 * 2**attempt)
+    raise _ProviderFailed(reason)
 
 
 async def complete(
@@ -52,52 +206,90 @@ async def complete(
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
 ) -> str:
-    """Whole answer in one response. `options` are extra Ollama options (e.g. num_predict)."""
-    url = f"{settings.OLLAMA_BASE_URL}/api/chat"
-    for attempt in range(retries + 1):
+    """Whole answer in one response from the first provider that succeeds.
+
+    `options`: temperature and Ollama-style num_predict (max tokens). `keep_alive` only
+    matters for Ollama. `retries` applies per provider, for transient failures.
+    """
+    chain = _chain_or_fail()
+    for index, provider in enumerate(chain):
+        started = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=_timeout()) as client:
-                response = await client.post(
-                    url, json=_payload(messages, stream=False, options=options, keep_alive=keep_alive)
-                )
-            if response.status_code == 404:
-                logger.error("LLM model %s is not pulled in Ollama", settings.LLM_MODEL)
-                raise LLMError(UNAVAILABLE)
-            response.raise_for_status()
-            return (response.json().get("message") or {}).get("content", "")
-        except LLMError:
-            raise
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            if attempt == retries:
-                logger.warning("LLM unreachable after %d retries: %s", retries, exc)
-                raise LLMError(UNAVAILABLE) from exc
-            await asyncio.sleep(0.5 * 2**attempt)
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.exception("LLM request failed")
-            raise LLMError(UNAVAILABLE) from exc
+            text = await _complete_with(provider, messages, retries, options, keep_alive)
+        except _ProviderFailed as exc:
+            more = index + 1 < len(chain)
+            logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, provider.model,
+                           exc, "; trying the next provider" if more else "")
+            continue
+        logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, provider.model,
+                    (time.perf_counter() - started) * 1000, " (fallback)" if index else "")
+        return text
     raise LLMError(UNAVAILABLE)
 
 
-async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
-    """Answer text piece by piece as Ollama produces it (newline-delimited JSON)."""
-    url = f"{settings.OLLAMA_BASE_URL}/api/chat"
+# ------------------------------------------------------------------ streaming
+
+def _stream_piece(provider: Provider, line: str) -> tuple[str, bool]:
+    """(text, finished) for one line of a streamed response."""
+    line = line.strip()
+    if not line:
+        return "", False
+    if provider.kind == "ollama":  # newline-delimited JSON
+        data = json.loads(line)
+        return (data.get("message") or {}).get("content", ""), bool(data.get("done"))
+    if not line.startswith("data:"):  # server-sent events: comments, event names, keep-alives
+        return "", False
+    data_text = line[len("data:"):].strip()
+    if data_text == "[DONE]":
+        return "", True
+    data = json.loads(data_text)
+    if data.get("error"):
+        raise _ProviderFailed("error in stream")
+    choices = data.get("choices") or []
+    if not choices:
+        return "", False
+    return (choices[0].get("delta") or {}).get("content") or "", False
+
+
+async def _stream_with(provider: Provider, messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
+    url, headers, body = _request(provider, messages, True)
     try:
         async with httpx.AsyncClient(timeout=_timeout()) as client:
-            async with client.stream("POST", url, json=_payload(messages, stream=True)) as response:
+            async with client.stream("POST", url, headers=headers, json=body) as response:
                 if response.status_code != 200:
-                    logger.error("LLM stream failed with HTTP %s", response.status_code)
-                    raise LLMError(UNAVAILABLE)
+                    await response.aread()
+                    raise _ProviderFailed(_error_detail(response))
                 async for line in response.aiter_lines():
-                    if not line.strip():
-                        continue
-                    data = json.loads(line)
-                    piece = (data.get("message") or {}).get("content", "")
+                    piece, finished = _stream_piece(provider, line)
                     if piece:
                         yield piece
-                    if data.get("done"):
+                    if finished:
                         return
-    except LLMError:
+    except _ProviderFailed:
         raise
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("LLM stream interrupted: %s", exc)
-        raise LLMError(UNAVAILABLE) from exc
+        raise _ProviderFailed(type(exc).__name__) from exc
+
+
+async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
+    """Answer text piece by piece from the first provider that starts answering."""
+    chain = _chain_or_fail()
+    for index, provider in enumerate(chain):
+        started_output = False
+        try:
+            async for piece in _stream_with(provider, messages):
+                started_output = True
+                yield piece
+        except _ProviderFailed as exc:
+            if started_output:
+                logger.warning("LLM stream from %s interrupted: %s", provider.name, exc)
+                raise LLMError(UNAVAILABLE) from exc
+            more = index + 1 < len(chain)
+            logger.warning("LLM provider %s (%s) failed to stream: %s%s", provider.name,
+                           provider.model, exc, "; trying the next provider" if more else "")
+            continue
+        if index:
+            logger.info("LLM stream answered by fallback provider %s (%s)",
+                        provider.name, provider.model)
+        return
+    raise LLMError(UNAVAILABLE)

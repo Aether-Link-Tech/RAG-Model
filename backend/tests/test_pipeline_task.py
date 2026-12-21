@@ -64,6 +64,7 @@ def _document(document_id: uuid.UUID):
         id=document_id,
         status="pending",
         error_message=None,
+        file_path=f"{document_id}.txt",  # already in permanent storage: no scan step (FR-091)
     )
 
 
@@ -341,7 +342,7 @@ async def test_near_duplicate_upload_is_queued_for_worker(
     )
 
     assert response.status_code == 201, response.text
-    assert response.json()["status"] == "pending"
+    assert response.json()["status"] == "queued"
     assert dispatches == [
         (response.json()["id"], str(test_user.id), test_user.role)
     ]

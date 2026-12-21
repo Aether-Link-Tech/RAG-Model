@@ -1,5 +1,15 @@
 // Mirrors DocumentResponse in backend/app/schemas/document.py
-export type DocumentStatus = 'pending' | 'processing' | 'indexed' | 'failed';
+// 'queued' waits for a processing slot (FR-087); 'pending' is the older name for it.
+// 'scanning': the staged upload is being checked for malware; 'rejected': malware was found
+// and the file was quarantined (FR-091). A rejected document cannot be retried or opened.
+export type DocumentStatus =
+  | 'pending'
+  | 'queued'
+  | 'scanning'
+  | 'processing'
+  | 'indexed'
+  | 'failed'
+  | 'rejected';
 
 export type DocumentVisibility = 'private' | 'public';
 
@@ -18,4 +28,23 @@ export interface Document {
   error_message: string | null;
   created_at: string;
   updated_at: string | null;
+}
+
+// Mirrors UploadCheckResponse in backend/app/schemas/document.py
+export interface UploadCheckFileResult {
+  name: string;
+  size: number;
+  ok: boolean;
+  reason: string | null;
+}
+
+export interface UploadCheckResponse {
+  max_files_per_batch: number;
+  max_file_size: number;
+  storage_limit: number;
+  storage_used: number;
+  storage_left: number | null;
+  uploads_left: number | null;
+  upload_bytes_left: number | null;
+  files: UploadCheckFileResult[];
 }

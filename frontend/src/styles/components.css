@@ -244,12 +244,6 @@
   font-weight: var(--weight-medium);
 }
 
-.field-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-3);
-}
-
 .field__control {
   min-height: 42px;
   display: flex;
@@ -429,13 +423,6 @@
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: var(--weight-semibold);
-}
-
-@media (max-width: 600px) {
-  .field-row {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
 }
 
 /* ---------- AL-274 admin actions on the user health page ---------- */

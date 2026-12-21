@@ -7,19 +7,25 @@ import { ToastProvider } from '../components/Toast';
 import { session } from '../services/session';
 import type { Document, User } from '../types';
 
-vi.mock('../services/documentService', () => ({
-  listDocuments: vi.fn(),
-  uploadDocument: vi.fn(),
-  deleteDocument: vi.fn(),
-  downloadDocument: vi.fn(),
-  renameDocument: vi.fn(),
-  replaceDocument: vi.fn(),
-  retryDocument: vi.fn(),
-  publishDocument: vi.fn(),
-}));
+vi.mock('../services/documentService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/documentService')>();
+  return {
+    ...actual,
+    listDocuments: vi.fn(),
+    getDocument: vi.fn(),
+    fetchDocumentContent: vi.fn(),
+    uploadDocument: vi.fn(),
+    deleteDocument: vi.fn(),
+    downloadDocument: vi.fn(),
+    renameDocument: vi.fn(),
+    replaceDocument: vi.fn(),
+    retryDocument: vi.fn(),
+    publishDocument: vi.fn(),
+    uploadCheck: vi.fn(async () => null),
+  };
+});
 vi.mock('../services/authService', () => ({
-  login: vi.fn(),
-  signup: vi.fn(),
+  loginWithGoogle: vi.fn(),
   logout: vi.fn(async () => session.clear()),
 }));
 
@@ -60,8 +66,9 @@ describe('routing & auth', () => {
     expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
   });
 
-  it('logs out from the app bar', async () => {
+  it('logs out from the sidebar user menu', async () => {
     renderAt('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: /account menu/i }));
     await userEvent.click(await screen.findByRole('button', { name: /log out/i }));
     expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
     expect(session.isAuthenticated()).toBe(false);
@@ -96,7 +103,7 @@ describe('documents page', () => {
   });
 
   it('retries an owned failed document and refreshes its status', async () => {
-    const retried = doc({ id: 'c', filename: 'Notes.txt', status: 'processing', error_message: null });
+    const retried = doc({ id: 'c', filename: 'Notes.txt', status: 'queued', error_message: null });
     vi.mocked(docs.listDocuments)
       .mockResolvedValueOnce([...DOCS])
       .mockResolvedValueOnce([DOCS[0], DOCS[1], retried]);
@@ -109,7 +116,7 @@ describe('documents page', () => {
     await waitFor(() => expect(docs.retryDocument).toHaveBeenCalledWith('c'));
     await waitFor(() => {
       const rows = screen.getAllByTestId('doc-row');
-      expect(within(rows.find((row) => row.textContent?.includes('Notes.txt'))!).getByText('Processing')).toBeInTheDocument();
+      expect(within(rows.find((row) => row.textContent?.includes('Notes.txt'))!).getByText('Queued')).toBeInTheDocument();
     });
     expect(docs.listDocuments).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: /retry processing notes\.txt/i })).not.toBeInTheDocument();
@@ -187,6 +194,28 @@ describe('documents page', () => {
     expect(within(dialog).getByTestId('rejection-reason')).toHaveTextContent(/virus detected/i);
   });
 
+  it('shows why an owned document failed in its row', async () => {
+    renderAt('/documents');
+    const errors = await screen.findAllByTestId('doc-error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toHaveTextContent('No extractable text found in document');
+  });
+
+  it('uploads an image and explains when it has no readable text (FR-084)', async () => {
+    const message = "This image doesn't contain enough readable text to search. Try a clearer image or upload the document instead.";
+    vi.mocked(docs.uploadDocument).mockResolvedValue(
+      doc({ id: 'img', filename: 'blank.png', mime_type: 'image/png', status: 'failed', error_message: message }),
+    );
+    renderAt('/documents');
+    await screen.findAllByTestId('doc-row');
+    await userEvent.upload(screen.getByTestId('file-input'), new File(['png'], 'blank.png', { type: 'image/png' }));
+    await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
+    await waitFor(() => expect(screen.getAllByTestId('doc-row')).toHaveLength(4));
+    expect(await screen.findByText(/could not process blank\.png/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^uploaded$/i)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('doc-error').some((el) => el.textContent === message)).toBe(true);
+  });
+
   it('uploads with the chosen visibility and shows the new document', async () => {
     vi.mocked(docs.uploadDocument).mockResolvedValue(doc({ id: 'n', filename: 'New.txt', visibility: 'public' }));
     renderAt('/documents');
@@ -216,5 +245,30 @@ describe('documents page', () => {
     await userEvent.click((await screen.findAllByTestId('doc-row'))[2]);
     const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
     expect(within(drawer).getByRole('button', { name: /publish to everyone/i })).toBeDisabled();
+  });
+
+  it('offers View document only for owned PDF and TXT files, not shared public or DOCX files', async () => {
+    vi.mocked(docs.getDocument).mockResolvedValue(DOCS[2]);
+    vi.mocked(docs.fetchDocumentContent).mockResolvedValue({
+      data: new TextEncoder().encode('Hello from Notes.txt').buffer,
+      mimeType: 'text/plain',
+    });
+
+    renderAt('/documents');
+    const rows = await screen.findAllByTestId('doc-row');
+
+    // Non-owner shared public document: no View button
+    await userEvent.click(rows[1]);
+    const sharedDrawer = await screen.findByRole('dialog', { name: /handbook\.docx/i });
+    expect(within(sharedDrawer).queryByRole('button', { name: /view document/i })).not.toBeInTheDocument();
+    await userEvent.click(within(sharedDrawer).getByRole('button', { name: /close details/i }));
+
+    // Owned TXT document: View button opens the shared Document Viewer
+    await userEvent.click(rows[2]);
+    const ownedDrawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
+    await userEvent.click(within(ownedDrawer).getByRole('button', { name: /view document/i }));
+
+    expect(await screen.findByTestId('document-viewer')).toBeInTheDocument();
+    expect(await screen.findByText('Hello from Notes.txt')).toBeInTheDocument();
   });
 });

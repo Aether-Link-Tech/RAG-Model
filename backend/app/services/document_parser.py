@@ -32,12 +32,21 @@ _UNSCOPED_PARSER_LOCAL_ENVS = frozenset({"development", "dev", "local"})
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx"}
+# Images (FR-084 / AL-344) have no text layer: their text comes from OCR in layout mode.
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+IMAGE_MIME_TYPES = {"image/png", "image/jpeg"}
+SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", *IMAGE_EXTENSIONS}
 SUPPORTED_MIME_TYPES = {
     "text/plain",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    *IMAGE_MIME_TYPES,
 }
+UNSUPPORTED_MESSAGE = "Only PDF, DOCX, TXT, PNG and JPG files can be indexed"
+
+
+def is_image_document(suffix: str, mime_type: str) -> bool:
+    return suffix.lower() in IMAGE_EXTENSIONS or mime_type in IMAGE_MIME_TYPES
 
 
 class DocumentParserError(Exception):
@@ -513,7 +522,7 @@ def extract_text_sandboxed(
             raise ParserSandboxError("Parser container terminated due to resource limit (OOM)")
         if proc.returncode == 2:
             raise UnsupportedDocumentError(
-                "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+                UNSUPPORTED_MESSAGE
             )
 
         meaningful_lines = [
@@ -537,6 +546,9 @@ def extract_text_in_process(path: Path, mime_type: str, filename: str) -> str:
     """In-process text extraction used strictly in isolated tests when sandbox is disabled."""
     suffix = path.suffix.lower() or Path(filename).suffix.lower()
 
+    if is_image_document(suffix, mime_type):
+        return ""
+
     if mime_type == "text/plain" or suffix == ".txt":
         return path.read_text(encoding="utf-8", errors="ignore")
 
@@ -551,7 +563,7 @@ def extract_text_in_process(path: Path, mime_type: str, filename: str) -> str:
         return _extract_docx(path)
 
     raise UnsupportedDocumentError(
-        "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+        UNSUPPORTED_MESSAGE
     )
 
 
@@ -581,7 +593,7 @@ def extract_text(
 
     if not _is_supported_suffix(suffix, mime_type):
         raise UnsupportedDocumentError(
-            "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+            UNSUPPORTED_MESSAGE
         )
 
     if settings.PARSER_SANDBOX_ENABLED:
@@ -660,7 +672,7 @@ def extract_layout(
     )
     suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
     if not _is_supported_suffix(suffix, mime_type):
-        raise UnsupportedDocumentError("Only PDF, DOCX, and TXT files can be indexed in this sprint")
+        raise UnsupportedDocumentError(UNSUPPORTED_MESSAGE)
 
     if settings.PARSER_SANDBOX_ENABLED:
         raw = extract_text_sandboxed(
@@ -678,9 +690,12 @@ def extract_layout(
         except ValueError as exc:
             raise ParserSandboxError("Parser returned an invalid layout") from exc
     else:
-        layout = _load_runner_module().extract_layout(
-            resolved_path, mime_type, include_images=include_images
-        )
+        try:
+            layout = _load_runner_module().extract_layout(
+                resolved_path, mime_type, include_images=include_images
+            )
+        except ValueError as exc:  # e.g. an image bomb: fail like the sandbox does (exit 1)
+            raise ParserSandboxError(f"Failed to parse document: {exc}") from exc
     if not isinstance(layout, dict) or layout.get("version") != 1:
         raise ParserSandboxError("Parser returned an unsupported layout version")
     return layout

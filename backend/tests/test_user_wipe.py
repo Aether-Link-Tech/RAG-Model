@@ -1257,12 +1257,15 @@ async def test_http_upload_pauses_then_wipe_waits_and_removes_uploaded_data(
 
     entered = threading.Event()
     release = threading.Event()
+    real_check_storage = documents_api.upload_limits.check_storage
 
-    def _blocking_scan(*args, **kwargs):
+    # FR-091: the upload no longer scans in the request; pause it at its storage check instead.
+    async def _blocking_check_storage(*args, **kwargs):
         entered.set()
-        release.wait(timeout=5)
+        await asyncio.to_thread(release.wait, 5)
+        return await real_check_storage(*args, **kwargs)
 
-    monkeypatch.setattr(documents_api, "scan_and_quarantine", _blocking_scan)
+    monkeypatch.setattr(documents_api.upload_limits, "check_storage", _blocking_check_storage)
     monkeypatch.setattr(document_tasks, "WorkerSessionLocal", TestingSessionLocal)
     bg_tasks: list[asyncio.Task] = []
 
@@ -1284,7 +1287,7 @@ async def test_http_upload_pauses_then_wipe_waits_and_removes_uploaded_data(
                 files={"file": ("concurrent_up.txt", io.BytesIO(b"hello concurrent upload"), "text/plain")},
             )
         )
-        await _wait_for_flag(entered, upload_task, label="upload_document scan_and_quarantine")
+        await _wait_for_flag(entered, upload_task, label="upload_document check_storage")
 
         wipe_task = asyncio.create_task(wipe_user_data(test_user.id))
         await asyncio.sleep(0.1)
@@ -1578,13 +1581,21 @@ async def test_http_mutation_exception_releases_lock_and_leaves_no_orphans(
     """6. Exception during HTTP upload releases advisory lock and leaves no orphaned staged/final files."""
     from backend.app.api.v1 import documents as documents_api
 
-    def _boom_scan(*args, **kwargs):
-        raise RuntimeError("simulated clamav crash")
+    real_check_storage = documents_api.upload_limits.check_storage
+    calls = []
 
-    monkeypatch.setattr(documents_api, "scan_and_quarantine", _boom_scan)
+    # FR-091: the upload no longer scans in the request; crash at the final storage check,
+    # after the file was written to its temporary staging file.
+    async def _boom_check_storage(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("simulated crash")
+        return await real_check_storage(*args, **kwargs)
+
+    monkeypatch.setattr(documents_api.upload_limits, "check_storage", _boom_check_storage)
 
     try:
-        with pytest.raises(RuntimeError, match="simulated clamav crash"):
+        with pytest.raises(RuntimeError, match="simulated crash"):
             await async_client.post(
                 "/api/v1/documents",
                 headers=bearer(test_user),

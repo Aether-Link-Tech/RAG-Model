@@ -1,11 +1,7 @@
 from datetime import datetime, timedelta, timezone
-import base64
-import hashlib
-import hmac
 from typing import Any
 import uuid
 
-import bcrypt
 import jwt
 from jwt import PyJWTError
 
@@ -16,77 +12,10 @@ from backend.app.core.roles import UserRole
 # claim existed have no `typ` and are still treated as access tokens.
 ACCESS_TOKEN_TYPE = "access"
 REFRESH_TOKEN_TYPE = "refresh"
-EMAIL_VERIFICATION_TOKEN_TYPE = "email_verification"
-
-_LEGACY_PBKDF2_ITERATIONS = 120_000
 
 
 class TokenValidationError(ValueError):
     """Raised when a JWT access token is missing required claims, expired, or invalid."""
-
-
-# --- Passwords (FR-001 / AL-116, FR-007 / AL-135) --------------------------------
-
-
-def _bcrypt_input(password: str) -> bytes:
-    """bcrypt only reads the first 72 bytes, and bcrypt>=5 rejects longer input.
-
-    Passwords may be up to 128 characters (more bytes in UTF-8), so every password
-    is first reduced to a fixed 44-byte SHA-256 digest, base64-encoded so it has no
-    NUL bytes. Every character of the password therefore counts.
-    """
-    digest = hashlib.sha256(password.encode("utf-8")).digest()
-    return base64.b64encode(digest)
-
-
-def hash_password(password: str) -> str:
-    """Hash a password with bcrypt using `settings.BCRYPT_ROUNDS` (at least 12)."""
-    salt = bcrypt.gensalt(rounds=settings.BCRYPT_ROUNDS)
-    return bcrypt.hashpw(_bcrypt_input(password), salt).decode("ascii")
-
-
-def _is_bcrypt_hash(hashed_password: str) -> bool:
-    return hashed_password.startswith(("$2a$", "$2b$", "$2y$"))
-
-
-def _verify_legacy_pbkdf2(password: str, hashed_password: str) -> bool:
-    """Accounts created before bcrypt used PBKDF2-SHA256 stored as `salt_hex:hash_hex`."""
-    salt_hex, derived_hex = hashed_password.split(":", 1)
-    expected = hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode("utf-8"),
-        bytes.fromhex(salt_hex),
-        _LEGACY_PBKDF2_ITERATIONS,
-    )
-    return hmac.compare_digest(expected.hex(), derived_hex)
-
-
-def verify_password(password: str, hashed_password: str) -> bool:
-    try:
-        if _is_bcrypt_hash(hashed_password):
-            return bcrypt.checkpw(_bcrypt_input(password), hashed_password.encode("ascii"))
-        return _verify_legacy_pbkdf2(password, hashed_password)
-    except (ValueError, TypeError):
-        return False
-
-
-def bcrypt_cost(hashed_password: str) -> int | None:
-    """Return the work factor of a bcrypt hash, or None for any other format."""
-    if not _is_bcrypt_hash(hashed_password):
-        return None
-    try:
-        return int(hashed_password.split("$")[2])
-    except (IndexError, ValueError):
-        return None
-
-
-def password_needs_rehash(hashed_password: str) -> bool:
-    """True for legacy PBKDF2 hashes and bcrypt hashes below the configured cost."""
-    cost = bcrypt_cost(hashed_password)
-    return cost is None or cost < settings.BCRYPT_ROUNDS
-
-
-# --- JWTs ------------------------------------------------------------------------
 
 
 def _encode(
@@ -156,23 +85,6 @@ def create_refresh_token(subject: uuid.UUID | str, *, expires_delta: timedelta |
     return _encode(_base_claims(subject, REFRESH_TOKEN_TYPE, delta))
 
 
-def create_email_verification_token(
-    subject: uuid.UUID | str,
-    email: str,
-    *,
-    expires_delta: timedelta | None = None,
-) -> str:
-    """Signed, 24-hour link token. Bound to the email so it dies if the email changes."""
-    delta = (
-        expires_delta
-        if expires_delta is not None
-        else timedelta(hours=settings.EMAIL_VERIFICATION_EXPIRE_HOURS)
-    )
-    payload = _base_claims(subject, EMAIL_VERIFICATION_TOKEN_TYPE, delta)
-    payload["email"] = email
-    return _encode(payload)
-
-
 def _decode(token: str, required: list[str]) -> dict[str, Any]:
     if not token or not isinstance(token, str):
         raise TokenValidationError("Missing authentication token.")
@@ -202,7 +114,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
     """Validate JWT signature, expiration, issuer, audience, UUID subject, and role claim.
 
     On success `payload["user_id"]` is a UUID and `payload["role"]` is a `UserRole`.
-    Refresh and email-verification tokens are rejected.
+    Refresh tokens are rejected.
     """
     payload = _decode(token, ["sub", "role", "exp", "iat", "iss", "aud"])
     if payload.get("typ", ACCESS_TOKEN_TYPE) != ACCESS_TOKEN_TYPE:
@@ -221,11 +133,4 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
     payload = _decode(token, ["sub", "typ", "jti", "exp", "iat", "iss", "aud"])
     if payload.get("typ") != REFRESH_TOKEN_TYPE:
         raise TokenValidationError("Token is not a refresh token.")
-    return payload
-
-
-def decode_email_verification_token(token: str) -> dict[str, Any]:
-    payload = _decode(token, ["sub", "typ", "email", "exp", "iat", "iss", "aud"])
-    if payload.get("typ") != EMAIL_VERIFICATION_TOKEN_TYPE:
-        raise TokenValidationError("Token is not an email verification token.")
     return payload

@@ -14,7 +14,6 @@ import pytest
 from redis.exceptions import RedisError
 from sqlalchemy import select, text
 
-from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.core.redis import get_redis
 from backend.app.models.audit import SecurityAuditLog
@@ -22,6 +21,7 @@ from backend.app.models.document import Document
 from backend.app.models.user import User
 from backend.app.services import audit_log, quarantine
 from backend.app.services.clamav import InfectedFileError
+from backend.app.tasks import document_tasks
 from backend.tests.conftest import TestingSessionLocal, _CleanupSessionLocal, bearer
 
 CLEAN_TXT = b"Quarterly notes: nothing suspicious in here."
@@ -45,12 +45,12 @@ async def _clear_audit_rows(test_user: User):
 
 @pytest.fixture
 def infected_scan(monkeypatch):
-    """Make the virus scanner report every upload as infected."""
+    """Make the worker's virus scan (FR-091) report every upload as infected."""
 
     def _raise(*args, **kwargs):
         raise InfectedFileError(SIGNATURE)
 
-    monkeypatch.setattr(documents_api, "scan_and_quarantine", _raise)
+    monkeypatch.setattr(document_tasks, "scan_and_quarantine", _raise)
 
 
 async def _status(user_id: uuid.UUID) -> str:
@@ -93,7 +93,8 @@ async def test_malware_upload_quarantines_the_user_and_logs_it(
 ):
     response = await _upload(async_client, test_user, "invoice.txt", CLEAN_TXT, "text/plain")
 
-    assert response.status_code == 422
+    # FR-091: accepted into staging, then rejected by the worker's scan.
+    assert response.status_code == 201, response.text
     assert await _status(test_user.id) == "quarantined"
     events = await _quarantine_events(test_user.id)
     assert len(events) == 1
@@ -110,21 +111,22 @@ async def test_quarantined_user_is_locked_out_but_keeps_their_documents(
     def _raise(*args, **kwargs):
         raise InfectedFileError(SIGNATURE)
 
-    monkeypatch.setattr(documents_api, "scan_and_quarantine", _raise)
+    monkeypatch.setattr(document_tasks, "scan_and_quarantine", _raise)
     blocked = await _upload(async_client, test_user, "invoice.txt", b"other bytes", "text/plain")
-    assert blocked.status_code == 422
+    assert blocked.status_code == 201, blocked.text  # rejected by the worker (FR-091)
 
     # Locked out: the existing token no longer works.
     listing = await async_client.get("/api/v1/documents", headers=bearer(test_user))
     assert listing.status_code == 401
     # Data preserved for review.
     async with _CleanupSessionLocal() as session:
-        count = (
+        statuses = (
             await session.execute(
-                text("SELECT count(*) FROM documents WHERE user_id = :uid"), {"uid": test_user.id}
+                text("SELECT status FROM documents WHERE user_id = :uid ORDER BY created_at"),
+                {"uid": test_user.id},
             )
-        ).scalar_one()
-    assert count == 1
+        ).scalars().all()
+    assert statuses == ["indexed", "rejected"]
 
 
 @pytest.mark.asyncio
@@ -135,7 +137,7 @@ async def test_malware_trigger_can_be_turned_off(
 
     response = await _upload(async_client, test_user, "invoice.txt", CLEAN_TXT, "text/plain")
 
-    assert response.status_code == 422
+    assert response.status_code == 201, response.text
     assert await _status(test_user.id) == "active"
     assert await _quarantine_events(test_user.id) == []
 

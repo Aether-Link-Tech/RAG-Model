@@ -16,6 +16,7 @@ vi.mock('../services/adminService', () => ({
 }));
 vi.mock('../services/documentService', () => ({
   listDocuments: vi.fn(async () => []),
+  uploadCheck: vi.fn(async () => null),
 }));
 
 import * as admin from '../services/adminService';
@@ -56,7 +57,7 @@ describe('access', () => {
   it('redirects non-admins and hides the nav link', async () => {
     session.start('tok', member, 3600);
     renderAt('/admin/users');
-    expect(await screen.findByRole('heading', { name: /documents/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /ask your knowledge base/i })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /user health/i })).not.toBeInTheDocument();
     expect(admin.fetchUserHealth).not.toHaveBeenCalled();
   });

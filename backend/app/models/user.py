@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Boolean, DateTime, CheckConstraint, Integer, func
+from sqlalchemy import BigInteger, String, Boolean, DateTime, CheckConstraint, Integer, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from backend.app.core.crypto import normalize_email
@@ -58,6 +58,8 @@ class User(Base):
         server_default="0",
         nullable=False,
     )
+    # FR-085 / AL-351: storage limit an admin set for this user; None = MAX_USER_STORAGE_BYTES.
+    storage_limit_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

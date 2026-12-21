@@ -27,6 +27,8 @@ from backend.app.schemas.user import (
     UserHealthPage,
     UserResponse,
     UserRoleUpdate,
+    UserStorageLimitResponse,
+    UserStorageLimitUpdate,
     UserWipeRequest,
     UserWipeResponse,
 )
@@ -181,6 +183,47 @@ async def admin_unquarantine_user(
         ip_address=None,
     )
     return target_user
+
+
+@router.put("/users/{user_id}/storage-limit", response_model=UserStorageLimitResponse)
+async def admin_set_storage_limit(
+    user_id: uuid.UUID,
+    payload: UserStorageLimitUpdate,
+    current_admin: AdminUser,
+    db: DbSession,
+) -> UserStorageLimitResponse:
+    """Admin-only: set one user's storage limit, or null for the default (FR-085 / AL-351).
+
+    A limit below what the user already stores is allowed: nothing is deleted, the user
+    just cannot upload more until they are under it again.
+    """
+    result = await db.execute(select(User).where(User.id == user_id, User.is_deleted.is_(False)))
+    target_user = result.scalar_one_or_none()
+    if target_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    previous = target_user.storage_limit_bytes
+    target_user.storage_limit_bytes = payload.storage_limit_bytes
+    await db.commit()
+    await db.refresh(target_user)
+
+    await audit_log.record_security_event(
+        event_type=audit_log.USER_STORAGE_LIMIT_CHANGED,
+        user_id=target_user.id,
+        filename=None,
+        reason=(
+            f"Storage limit changed by admin actor_user_id={current_admin.id} "
+            f"from={previous if previous is not None else 'default'} "
+            f"to={payload.storage_limit_bytes if payload.storage_limit_bytes is not None else 'default'}"
+        ),
+        ip_address=None,
+    )
+    return UserStorageLimitResponse(
+        user_id=target_user.id,
+        storage_limit_bytes=max(0, user_health.effective_storage_limit(target_user)),
+        storage_limit_is_default=target_user.storage_limit_bytes is None,
+        storage_used_bytes=await user_health.storage_bytes_for(db, target_user.id),
+    )
 
 
 @router.get("/roles", response_model=list[RoleResponse])

@@ -48,6 +48,8 @@ services:
     build:
       context: docker/parser
       dockerfile: Dockerfile
+      additional_contexts:
+        ocr_pipeline: backend/app/services/ocr_pipeline
     image: rag-parser-sandbox:latest
     profiles:
       - parser-build

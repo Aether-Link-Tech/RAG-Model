@@ -524,7 +524,11 @@ def _setup_worker_isolation_env(monkeypatch, tmp_path, document):
     async def _no_near_dup(db, doc, content):
         return None
 
+    async def _document_exists(db, document_id):  # AL-422 check; the fake session runs no SQL
+        return None
+
     monkeypatch.setattr(document_tasks, "WorkerSessionLocal", lambda: session)
+    monkeypatch.setattr(document_ingest, "ensure_document_exists", _document_exists)
     monkeypatch.setattr(document_tasks, "configure_rls_context", _configure_rls)
     monkeypatch.setattr(document_tasks, "clear_rls_context", lambda db: None)
     monkeypatch.setattr(near_duplicate, "check_text_for_near_duplicate", _no_near_dup)

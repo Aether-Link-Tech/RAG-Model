@@ -41,6 +41,13 @@ EXTRACTION = FIXTURES / "extraction"
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
+@pytest.fixture(autouse=True)
+def _force_legacy_ocr_pipeline(monkeypatch):
+    """These tests verify the legacy Florence-2/RapidOCR factory-injection path."""
+    monkeypatch.setenv("OCR_PIPELINE", "legacy")
+    monkeypatch.setattr(settings, "OCR_PIPELINE", "legacy")
+
+
 def _load(name: str, path: Path):
     """Import a module from a file path (registered first: dataclasses need sys.modules)."""
     spec = importlib.util.spec_from_file_location(name, path)

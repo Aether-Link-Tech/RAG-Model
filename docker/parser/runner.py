@@ -398,6 +398,81 @@ def _read_stdin_to_tmp(suffix: str) -> Path | None:
     return target
 
 
+def _run_sandbox_ocr(layout: dict) -> dict:
+    """Run the shared adaptive OCR pipeline inside the sandbox for every extracted image.
+
+    Attaches item["ocr"] = {"text", "confidence", "engine", "error"} in place so both
+    direct PNG/JPG uploads and images embedded in PDFs/DOCX share the exact same path.
+    Per-image errors are captured in `error` (FR-063) and never fail the document.
+    """
+    import base64
+    import binascii
+    import time
+
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    os.environ.setdefault("OCR_WORKERS", "1")
+
+    import ocr_pipeline  # type: ignore  # copied from backend/app/services/ocr_pipeline
+
+    lang = os.environ.get("OCR_ADAPTIVE_LANG", "eng")
+    fmt = os.environ.get("OCR_ADAPTIVE_FORMAT", "markdown")
+    try:
+        budget = float(os.environ.get("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
+    except ValueError:
+        budget = 30.0
+    deadline = time.monotonic() + max(0.0, budget)
+
+    for item in layout.get("images", []):
+        if time.monotonic() >= deadline:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": "OCR time budget for the document was used up",
+            }
+            continue
+        try:
+            raw = base64.b64decode(item["data"], validate=True)
+        except (binascii.Error, KeyError, ValueError):
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": "Image data is missing or corrupt",
+            }
+            continue
+        try:
+            result = ocr_pipeline.run(raw, lang=lang, engine="auto")
+            text = ocr_pipeline.render(result, fmt)
+            item["ocr"] = {
+                "text": text,
+                "confidence": round(result.quality, 4),
+                "engine": result.primary_engine,
+                "error": None,
+            }
+        except ValueError as exc:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": str(exc),
+            }
+        except Exception as exc:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": f"OCR failed: {type(exc).__name__}",
+            }
+    return layout
+
+
+def _sandbox_ocr_enabled() -> bool:
+    enabled = os.environ.get("OCR_ENABLED", "false").strip().lower() in ("true", "1")
+    pipeline_mode = os.environ.get("OCR_PIPELINE", "legacy").strip().lower()
+    return enabled and pipeline_mode == "adaptive"
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.stderr.write("Usage: runner.py <file_path|-> [mime_type] [suffix]\n")
@@ -425,7 +500,10 @@ def main() -> int:
             if suffix not in STDIN_SUFFIXES:
                 sys.stderr.write(f"Unsupported document type: suffix={suffix}, mime={mime_type}\n")
                 return 2
-            json.dump(extract_layout(file_path, mime_type, include_images=parser_mode == "layout"), sys.stdout)
+            layout = extract_layout(file_path, mime_type, include_images=parser_mode == "layout")
+            if parser_mode == "layout" and _sandbox_ocr_enabled() and layout.get("images"):
+                layout = _run_sandbox_ocr(layout)
+            json.dump(layout, sys.stdout)
             sys.stdout.flush()
             return 0
         except Exception as exc:

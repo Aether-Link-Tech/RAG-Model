@@ -17,12 +17,10 @@ ollama pull nomic-embed-text && ollama pull qwen2.5:3b     # Ollama runs on the 
 | Open | What |
 | --- | --- |
 | https://localhost | The app (Caddy → nginx in the `frontend` container → `/api` to the backend). Trust Caddy's local certificate once: `docker compose exec caddy caddy trust`, or accept the browser warning. |
-| http://localhost:8025 | Mailpit inbox: the verification email for every sign-up lands here. Click the link to verify. |
 | http://localhost:8000/docs | API docs (loopback only). |
 
-Sign up → open Mailpit → click the link (`https://localhost/verify-email?token=…`) → sign in.
-The link address comes from `EMAIL_VERIFICATION_URL_DOCKER` (default `https://localhost/verify-email`);
-`EMAIL_VERIFICATION_URL` in `.env` is only for `npm run dev`.
+Sign in via **Continue with Google** on `/login` (Firebase Web SDK popup → `POST /api/v1/auth/firebase` → internal JWT session).
+Ensure `.env` has the public `VITE_FIREBASE_*` values (baked into the Docker frontend build) and the server-side `FIREBASE_*` Admin credentials (loaded by the backend), and confirm `localhost` (plus any tunnel/production domain) is listed under **Firebase Console → Authentication → Settings → Authorized domains**.
 
 After changing frontend code: `docker compose up -d --build frontend`.
 
@@ -46,9 +44,7 @@ Bearer token from `services/session.ts`; a 401 triggers one silent refresh, then
 
 | Screen | Service | Endpoint |
 | --- | --- | --- |
-| Sign up `/signup` | `authService.signup` | `POST /auth/register` |
-| Verify email `/verify-email?token=` | `authService.verifyEmail`, `resendVerification` | `GET /auth/verify-email`, `POST /auth/resend-verification` |
-| Sign in `/login` | `authService.login` | `POST /auth/login` (captcha after 3 failures, 423 lockout, 403 unverified) |
+| Sign in `/login` | `authService.loginWithGoogle` (Firebase popup) | `POST /auth/firebase` (verifies Firebase ID token, issues internal JWTs) |
 | Session | `api.refreshSession`, `authService.logout` | `POST /auth/refresh`, `POST /auth/logout` |
 | Documents `/documents` | `documentService` | `GET/POST /documents`, `GET/PUT/DELETE /documents/{id}`, `GET /documents/{id}/download`, `POST /documents/{id}/publish` |
 | Collections (documents page) | `collectionService` | `GET/POST /collections`, `PUT/DELETE /collections/{id}`, `PUT /documents/{id}` (`collection_id`) |
@@ -62,7 +58,7 @@ Not used by the UI yet (backend ready): `GET /users/me`, `DELETE /users/me`, `DE
 ## Folder responsibilities
 
 - `src/pages/`: full route-level screens (one file = one screen).
-- `src/components/`: reusable UI pieces (buttons, inputs, captcha box...).
+- `src/components/`: reusable UI pieces (buttons, modals, sidebar, alerts...).
 - `src/layouts/`: shared page frames (`AuthLayout` = dark background + header for auth pages).
 - `src/services/`: everything that talks to the backend (`api.ts`, `authService.ts`...).
 - `src/hooks/`: reusable React hooks.
@@ -108,7 +104,7 @@ confirmation emails yet. The UI shows "Check your email" as the task requires.
 | `src/styles/chat.css` | Chat page styles. |
 | `src/components/DocumentDrawer.tsx` | "Publish to everyone" for your indexed private documents, with confirmation. The backend replaces the private document with a new public one (new id). |
 | `src/services/documentService.ts` | `publishDocument()` → `POST /documents/{id}/publish`. |
-| `docker-compose.yml`, `frontend/Dockerfile` | `EMAIL_VERIFICATION_URL_DOCKER` for links in Docker emails; optional `VITE_RECAPTCHA_SITE_KEY` build arg. |
+| `docker-compose.yml`, `frontend/Dockerfile` | Public `VITE_FIREBASE_*` build args baked into the frontend image; `Cross-Origin-Opener-Policy: same-origin-allow-popups` in Nginx and Caddy for Firebase popup sign-in. |
 
 ### AL-274 — Wipe and quarantine actions (`/admin/users`)
 

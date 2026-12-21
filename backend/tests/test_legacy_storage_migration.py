@@ -10,7 +10,6 @@ import pytest
 from sqlalchemy import delete, select
 
 from backend.app.core.config import settings
-from backend.app.core.crypto import email_index
 from backend.app.models.document import Document
 from backend.app.models.user import User
 from backend.app.services.legacy_storage_migration import (
@@ -413,7 +412,6 @@ async def test_database_migration_and_cli_dry_run_then_apply(tmp_path: Path, cap
             User(
                 id=user_id,
                 email=user_email,
-                email_hash=email_index(user_email),
                 hashed_password="not-a-real-hash",
                 role="user",
             )

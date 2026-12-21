@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.conversation import Citation, Conversation, Message
+from backend.app.models.document import Document
 from backend.app.schemas.chat import (
     ChatAnswer,
     ChatSource,
@@ -200,19 +202,97 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
     return defaults
 
 
-def _to_message_schema(msg: Message) -> ConversationMessage:
+def _parse_doc_uuid(raw_id: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(raw_id))
+    except (ValueError, TypeError):
+        return None
+
+
+async def _accessible_document_ids(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    document_ids: Iterable[Any],
+    *,
+    user_role: str = "user",
+) -> set[uuid.UUID]:
+    """Re-check cited document IDs against `documents` PostgreSQL RLS (FR-047 / AL-319)."""
+    parsed_ids = {doc_uuid for raw in document_ids if (doc_uuid := _parse_doc_uuid(raw)) is not None}
+    if not parsed_ids:
+        return set()
+    await configure_rls_context(db, user_id, user_role)
+    result = await db.execute(select(Document.id).where(Document.id.in_(parsed_ids)))
+    return set(result.scalars().all())
+
+
+def _filter_sources_and_claims(
+    sources: list[ChatSource],
+    claims: list[ClaimCheck],
+    accessible_ids: set[uuid.UUID],
+) -> tuple[list[ChatSource], list[ClaimCheck]]:
+    """Drop inaccessible citations and claims pointing only to dropped markers (AL-319 / AL-320)."""
+    kept_sources: list[ChatSource] = []
+    for source in sources:
+        doc_uuid = _parse_doc_uuid(source.document_id)
+        if doc_uuid is None or doc_uuid not in accessible_ids:
+            continue
+        # Re-validate through ChatSource(extra="ignore") so internal fields never survive.
+        kept_sources.append(ChatSource.model_validate(source.model_dump()))
+
+    kept_markers = {s.marker for s in kept_sources}
+    kept_claims: list[ClaimCheck] = []
+    for claim in claims:
+        if claim.markers and not any(m in kept_markers for m in claim.markers):
+            continue
+        kept_claims.append(claim.model_copy())
+    return kept_sources, kept_claims
+
+
+async def sanitize_answer_citations(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    answer: ChatAnswer,
+    *,
+    user_role: str = "user",
+) -> ChatAnswer:
+    """Filter live `ChatAnswer` citations against `documents` RLS and strip internal fields."""
+    if not answer.sources:
+        return answer
+    accessible_ids = await _accessible_document_ids(
+        db,
+        user_id,
+        (s.document_id for s in answer.sources),
+        user_role=user_role,
+    )
+    kept_sources, kept_claims = _filter_sources_and_claims(
+        answer.sources,
+        answer.claims,
+        accessible_ids,
+    )
+    return answer.model_copy(update={"sources": kept_sources, "claims": kept_claims})
+
+
+def _to_message_schema(
+    msg: Message,
+    *,
+    accessible_ids: set[uuid.UUID] | None = None,
+) -> ConversationMessage:
     meta = unpack_message_metadata(msg.citations) if msg.role == "assistant" else unpack_message_metadata(None)
+    sources = meta["sources"]
+    claims = meta["claims"]
+    if accessible_ids is not None and (sources or claims):
+        sources, claims = _filter_sources_and_claims(sources, claims, accessible_ids)
     role = msg.role if msg.role in ("user", "assistant", "system") else "assistant"
     return ConversationMessage(
         id=msg.id,
         conversation_id=msg.conversation_id,
         role=role,
         content=msg.content,
-        sources=meta["sources"],
+        sources=sources,
         insufficient=meta["insufficient"],
         uncertain=meta["uncertain"],
         uncertain_reason=meta["uncertain_reason"],
-        claims=meta["claims"],
+        claims=claims,
         removed_claims=meta["removed_claims"],
         injection_detected=meta["injection_detected"],
         comparison=meta["comparison"],
@@ -424,7 +504,20 @@ async def get_conversation_detail(
         )
         .order_by(Message.created_at.asc(), role_order.asc(), Message.id.asc())
     )
-    messages = [_to_message_schema(m) for m in msg_result.scalars().all()]
+    rows = msg_result.scalars().all()
+    cited_doc_ids = [
+        source.document_id
+        for m in rows
+        if m.role == "assistant"
+        for source in unpack_message_metadata(m.citations)["sources"]
+    ]
+    accessible_ids = await _accessible_document_ids(
+        db,
+        user_id,
+        cited_doc_ids,
+        user_role=user_role,
+    )
+    messages = [_to_message_schema(m, accessible_ids=accessible_ids) for m in rows]
     return ConversationDetail(
         id=conversation.id,
         title=conversation.title,

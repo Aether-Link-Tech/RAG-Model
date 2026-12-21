@@ -49,7 +49,7 @@ async def test_first_private_upload_succeeds(
     assert res_data["file_size"] == len(VALID_PDF_BYTES)
     assert len(res_data["file_hash"]) == 64
     assert res_data["visibility"] == "private"
-    assert res_data["status"] == "pending"
+    assert res_data["status"] == "indexed"
     assert res_data["user_id"] == str(test_user.id)
 
     doc_id = uuid.UUID(res_data["id"])

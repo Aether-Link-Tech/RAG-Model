@@ -405,7 +405,7 @@ def test_extract_text_sandboxed_unsupported_exit_code_2(tmp_path):
                return_value=("", "Unsupported document type: suffix=.zip\n")), \
          patch("backend.app.services.document_parser._kill_and_remove_container") as mock_cleanup:
 
-        with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, and TXT files"):
+        with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, TXT, PNG and JPG files"):
             extract_text_sandboxed(sample_file, "application/zip", "archive.zip")
 
         mock_cleanup.assert_called_once()
@@ -481,7 +481,7 @@ def test_unsupported_extension_rejected_immediately(tmp_path):
     sample_file = tmp_path / "payload.exe"
     sample_file.write_text("binary", encoding="utf-8")
 
-    with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, and TXT files"):
+    with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, TXT, PNG and JPG files"):
         extract_text(str(sample_file), "application/x-msdownload", "payload.exe")
 
 

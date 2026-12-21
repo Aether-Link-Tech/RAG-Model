@@ -59,6 +59,16 @@ class Settings(BaseConfig):
     CELERY_TASK_ALWAYS_EAGER: bool = os.getenv(
         "CELERY_TASK_ALWAYS_EAGER", "False"
     ).lower() in ("true", "1")
+    # Processing queue (FR-087 / AL-358): documents processing at once per user (the rest
+    # wait 'queued' and try again every PROCESSING_QUEUE_RETRY_SECONDS), and the processing
+    # time limit: base + per 100 MB of file, at most PROCESSING_TIME_LIMIT_MAX_SECONDS.
+    MAX_PROCESSING_PER_USER: int = int(os.getenv("MAX_PROCESSING_PER_USER", "2"))
+    PROCESSING_QUEUE_RETRY_SECONDS: int = int(os.getenv("PROCESSING_QUEUE_RETRY_SECONDS", "15"))
+    PROCESSING_TIME_LIMIT_BASE_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_BASE_SECONDS", "300"))
+    PROCESSING_TIME_LIMIT_PER_100MB_SECONDS: int = int(
+        os.getenv("PROCESSING_TIME_LIMIT_PER_100MB_SECONDS", "60")
+    )
+    PROCESSING_TIME_LIMIT_MAX_SECONDS: int = int(os.getenv("PROCESSING_TIME_LIMIT_MAX_SECONDS", "1800"))
 
     # ChromaDB
     CHROMA_HOST: str = os.getenv("CHROMA_HOST", "localhost")
@@ -70,7 +80,27 @@ class Settings(BaseConfig):
     )
     CHROMA_EMBEDDING_DIM: int = int(os.getenv("CHROMA_EMBEDDING_DIM", "768"))
 
-    # Ollama
+    # Answer model providers (FR-089 / AL-368), tried in this order: the first one that answers
+    # wins. Hosted APIs replace the local LLM, which made laptops lag. A provider without an
+    # API key is skipped. "ollama" (local, LLM_MODEL) can still be listed for offline work.
+    LLM_PROVIDERS: str = os.getenv("LLM_PROVIDERS", "groq,alibaba")
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    # Measured 18 Dec 2026: cites as [1] and rewrites a follow-up in ~0.3 s with reasoning off.
+    # gpt-oss-120b cited as 【1】 and spent a 32-token rewrite budget on reasoning (empty output).
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+    # Sent only to Groq. "none" = answer directly (no hidden reasoning). Leave empty for a model
+    # without reasoning support, or Groq rejects the request.
+    GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "none")
+    # Alibaba Cloud Model Studio, OpenAI-compatible mode. The key is region-specific: the
+    # default URL is the international (Singapore) endpoint.
+    ALIBABA_API_KEY: str = os.getenv("ALIBABA_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
+    ALIBABA_BASE_URL: str = os.getenv(
+        "ALIBABA_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    )
+    ALIBABA_MODEL: str = os.getenv("ALIBABA_MODEL", "qwen-plus")
+
+    # Ollama: embeddings always; answers only when "ollama" is in LLM_PROVIDERS.
     OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     # qwen2.5:3b answers in ~15 s on CPU; qwen3:4b spends minutes reasoning (see .env.example).
     LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen2.5:3b")
@@ -140,7 +170,8 @@ class Settings(BaseConfig):
     )
 
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
-    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
+    # Per provider and attempt: a hanging provider must not hold up the fallback for long.
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
     # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
     # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
@@ -195,8 +226,6 @@ class Settings(BaseConfig):
     JWT_ISSUER: str = os.getenv("JWT_ISSUER", "aether-link-rag")
     JWT_AUDIENCE: str = os.getenv("JWT_AUDIENCE", "aether-link-rag-api")
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
-    # bcrypt work factor (AL-116 / AL-135). Values below 12 are rejected at startup.
-    BCRYPT_ROUNDS: int = int(os.getenv("BCRYPT_ROUNDS", "12"))
 
     # PII encryption at rest (FR-007): AES-256-GCM key and a separate HMAC key for
     # equality lookups (blind index). Base64-encoded 32-byte values. In local
@@ -204,13 +233,14 @@ class Settings(BaseConfig):
     PII_ENCRYPTION_KEY: str = os.getenv("PII_ENCRYPTION_KEY", "")
     PII_INDEX_KEY: str = os.getenv("PII_INDEX_KEY", "")
 
+    # Firebase Admin SDK (server-side only; optional in Phase 1 foundation).
+    # FIREBASE_PRIVATE_KEY may use literal '\n' escapes in single-line .env files.
+    FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "")
+    FIREBASE_CLIENT_EMAIL: str = os.getenv("FIREBASE_CLIENT_EMAIL", "")
+    FIREBASE_PRIVATE_KEY: str = os.getenv("FIREBASE_PRIVATE_KEY", "")
+
     # Security audit log (FR-069)
     AUDIT_LOG_RETENTION_DAYS: int = int(os.getenv("AUDIT_LOG_RETENTION_DAYS", "90"))
-
-    # Login lockout (FR-002 / AL-121)
-    LOGIN_CAPTCHA_AFTER_FAILURES: int = int(os.getenv("LOGIN_CAPTCHA_AFTER_FAILURES", "3"))
-    LOGIN_MAX_FAILED_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_FAILED_ATTEMPTS", "5"))
-    LOGIN_LOCKOUT_MINUTES: int = int(os.getenv("LOGIN_LOCKOUT_MINUTES", "15"))
 
     # Automatic quarantine (FR-074 / AL-267). A quarantined account cannot sign in or
     # change data, but its documents are kept for review until an admin decides.
@@ -220,30 +250,18 @@ class Settings(BaseConfig):
     AUTO_QUARANTINE_REJECTION_LIMIT: int = int(os.getenv("AUTO_QUARANTINE_REJECTION_LIMIT", "5"))
     AUTO_QUARANTINE_WINDOW_MINUTES: int = int(os.getenv("AUTO_QUARANTINE_WINDOW_MINUTES", "10"))
 
-    # Google reCAPTCHA v2 (FR-001 / AL-118)
-    RECAPTCHA_ENABLED: bool = os.getenv("RECAPTCHA_ENABLED", "True").lower() in ("true", "1")
-    RECAPTCHA_SECRET_KEY: str = os.getenv("RECAPTCHA_SECRET_KEY", "")
-    RECAPTCHA_VERIFY_URL: str = os.getenv(
-        "RECAPTCHA_VERIFY_URL", "https://www.google.com/recaptcha/api/siteverify"
-    )
-
-    # Email verification (FR-001 / AL-117). With no SMTP_HOST in a local/dev
-    # environment, the verification link is written to the log instead.
-    EMAIL_VERIFICATION_EXPIRE_HOURS: int = int(os.getenv("EMAIL_VERIFICATION_EXPIRE_HOURS", "24"))
-    EMAIL_VERIFICATION_URL: str = os.getenv(
-        "EMAIL_VERIFICATION_URL", "http://localhost:3000/verify-email"
-    )
-    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
-    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
-    SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "")
-    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
-    SMTP_FROM: str = os.getenv("SMTP_FROM", "no-reply@aether-link.local")
-    SMTP_USE_TLS: bool = os.getenv("SMTP_USE_TLS", "True").lower() in ("true", "1")
-    SMTP_TIMEOUT_SECONDS: int = int(os.getenv("SMTP_TIMEOUT_SECONDS", "8"))
-
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
     MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+    # Multi-file uploads (FR-087 / AL-357). Files allowed in one batch pre-check, and the
+    # total size of a user's documents (0 = no storage limit).
+    UPLOAD_BATCH_MAX_FILES: int = int(os.getenv("UPLOAD_BATCH_MAX_FILES", "10"))
+    MAX_USER_STORAGE_BYTES: int = int(os.getenv("MAX_USER_STORAGE_BYTES", str(1024 * 1024 * 1024)))
+    # Per-user upload rate limits, answered with HTTP 429 + Retry-After (0 turns a limit off).
+    UPLOAD_RATE_MAX_FILES: int = int(os.getenv("UPLOAD_RATE_MAX_FILES", "20"))
+    UPLOAD_RATE_FILES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_FILES_WINDOW_MINUTES", "10"))
+    UPLOAD_RATE_MAX_BYTES: int = int(os.getenv("UPLOAD_RATE_MAX_BYTES", str(2 * 1024 * 1024 * 1024)))
+    UPLOAD_RATE_BYTES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_BYTES_WINDOW_MINUTES", "60"))
     CLAMAV_HOST: str = os.getenv("CLAMAV_HOST", "localhost")
     CLAMAV_PORT: int = int(os.getenv("CLAMAV_PORT", "3310"))
     CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "25"))
@@ -274,6 +292,9 @@ class Settings(BaseConfig):
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
+    # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text
+    # to be indexed; below it the upload fails with "not enough readable text".
+    IMAGE_MIN_TEXT_CHARS: int = int(os.getenv("IMAGE_MIN_TEXT_CHARS", "20"))
 
     @property
     def migration_database_url(self) -> str:
@@ -292,14 +313,35 @@ class Settings(BaseConfig):
         )
         return app_url.render_as_string(hide_password=False)
 
+    @property
+    def firebase_private_key_pem(self) -> str:
+        """Return FIREBASE_PRIVATE_KEY with literal '\\n' escapes converted to newlines."""
+        raw = (self.FIREBASE_PRIVATE_KEY or "").strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ('"', "'"):
+            raw = raw[1:-1]
+        return raw.replace("\\n", "\n")
+
+    @property
+    def firebase_admin_configured(self) -> bool:
+        """True when all required Firebase Admin credentials are present."""
+        return bool(
+            (self.FIREBASE_PROJECT_ID or "").strip()
+            and (self.FIREBASE_CLIENT_EMAIL or "").strip()
+            and self.firebase_private_key_pem.strip()
+        )
+
     def validate_security_settings(self) -> None:
         """Fail closed if required secrets or database credentials are missing or insecure."""
         secret = (self.SECRET_KEY or "").strip()
         if not secret:
             raise ValueError("SECRET_KEY must not be empty.")
 
-        if self.BCRYPT_ROUNDS < 12:
-            raise ValueError("BCRYPT_ROUNDS must be at least 12.")
+        pem = self.firebase_private_key_pem
+        if pem and ("-----BEGIN " not in pem or "-----END " not in pem):
+            raise ValueError(
+                "FIREBASE_PRIVATE_KEY must be a valid PEM private key "
+                "(use literal '\\n' escapes for single-line .env values)."
+            )
 
         env_normalized = (self.ENV or "").lower().strip()
         if env_normalized not in LOCAL_DEV_ENVIRONMENTS:
@@ -321,13 +363,11 @@ class Settings(BaseConfig):
                     "Invalid APP_DATABASE_URL password for non-development environment: "
                     "must not use an empty or default development password."
                 )
-            if self.RECAPTCHA_ENABLED and not self.RECAPTCHA_SECRET_KEY.strip():
+            if not self.firebase_admin_configured:
                 raise ValueError(
-                    "RECAPTCHA_SECRET_KEY is required when RECAPTCHA_ENABLED is true "
-                    "outside development."
+                    "FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY "
+                    "are required outside development."
                 )
-            if not self.SMTP_HOST.strip():
-                raise ValueError("SMTP_HOST is required outside development.")
             if not self.PII_ENCRYPTION_KEY.strip() or not self.PII_INDEX_KEY.strip():
                 raise ValueError(
                     "PII_ENCRYPTION_KEY and PII_INDEX_KEY must be set outside development "

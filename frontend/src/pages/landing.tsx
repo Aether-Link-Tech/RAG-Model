@@ -302,7 +302,7 @@ function GuestAskBox() {
           <strong>{quota.free_questions_left}</strong> of {quota.free_questions_limit} free questions left today
           <span>
             {' · '}
-            <Link to="/signup">Create a free account</Link> or <Link to="/login">sign in</Link> for unlimited questions
+            <Link to="/login">Sign in with Google</Link> for unlimited questions
           </span>
         </p>
       )}
@@ -319,8 +319,7 @@ function GuestAskBox() {
             <strong>You have used today&rsquo;s free questions</strong>
             <p>Sign in to keep asking and save your answers.</p>
           </div>
-          <Link to="/signup" className="button button--primary">Create account</Link>
-          <Link to="/login" className="button button--ghost">Sign in</Link>
+          <Link to="/login" className="button button--primary">Continue with Google</Link>
         </div>
       )}
 
@@ -458,14 +457,9 @@ export default function LandingPage() {
                 Open workspace <ArrowRight size={15} className="button__arrow" aria-hidden="true" />
               </Link>
             ) : (
-              <>
-                <Link to="/login" className="landing-nav__signin">
-                  Sign in
-                </Link>
-                <Link to="/signup" className="button button--primary button--pill button--sm">
-                  Create account <ArrowRight size={15} className="button__arrow" aria-hidden="true" />
-                </Link>
-              </>
+              <Link to="/login" className="button button--primary button--pill button--sm">
+                Sign in <ArrowRight size={15} className="button__arrow" aria-hidden="true" />
+              </Link>
             )}
 
             <button
@@ -502,17 +496,10 @@ export default function LandingPage() {
                 <div className="landing-pill-drawer__auth">
                   <Link
                     to="/login"
-                    className="button button--ghost button--sm"
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Sign in
-                  </Link>
-                  <Link
-                    to="/signup"
                     className="button button--primary button--sm"
                     onClick={() => setMobileMenuOpen(false)}
                   >
-                    Create account
+                    Continue with Google
                   </Link>
                 </div>
               )}
@@ -555,13 +542,8 @@ export default function LandingPage() {
                     Try guest Q&amp;A
                   </a>
                   <Magnet padding={100} magnetStrength={2}>
-                    <Link to="/signup" className="button button--primary button--pill button--lg">
-                      Create account <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
-                    </Link>
-                  </Magnet>
-                  <Magnet padding={100} magnetStrength={2}>
-                    <Link to="/login" className="button button--ghost button--pill button--lg">
-                      Sign in
+                    <Link to="/login" className="button button--primary button--pill button--lg">
+                      Continue with Google <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
                     </Link>
                   </Magnet>
                 </>
@@ -729,10 +711,7 @@ export default function LandingPage() {
                 <Link to="/chat">Q&amp;A Chat</Link>
               </>
             ) : (
-              <>
-                <Link to="/login">Sign in</Link>
-                <Link to="/signup">Create account</Link>
-              </>
+              <Link to="/login">Sign in</Link>
             )}
           </nav>
         </div>

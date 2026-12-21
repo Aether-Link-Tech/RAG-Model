@@ -25,6 +25,7 @@ from backend.app.services.document_parser import (
     UnsupportedDocumentError,
     extract_layout,
     extract_text,
+    is_image_document,
 )
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
@@ -35,6 +36,7 @@ from backend.app.services.document_images import (
     process_document_images,
 )
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
+from backend.app.services.processing_queue import start_processing
 from backend.app.services.vector_store import (
     Visibility,
     cleanup_stale_document_chunks,
@@ -46,6 +48,27 @@ logger = logging.getLogger(__name__)
 
 class IngestError(RuntimeError):
     pass
+
+
+IMAGE_NOT_ENOUGH_TEXT_MESSAGE = (
+    "This image doesn't contain enough readable text to search. "
+    "Try a clearer image or upload the document instead."
+)
+IMAGE_OCR_OFF_MESSAGE = "Text recognition (OCR) is turned off, so images cannot be read right now."
+IMAGE_OCR_FAILED_MESSAGE = "Text recognition could not read this image right now. Please retry."
+
+
+class ImageTextError(IngestError):
+    """FR-084 / AL-344: an uploaded image has too little readable text to index."""
+
+    def __init__(self, message: str = IMAGE_NOT_ENOUGH_TEXT_MESSAGE) -> None:
+        super().__init__(message)
+        self.user_message = message
+
+
+def _readable_chars(text: str) -> int:
+    """Letters and digits only, so OCR noise such as stray punctuation does not count."""
+    return sum(1 for char in text if char.isalnum())
 
 
 class UserQuarantinedError(RuntimeError):
@@ -61,14 +84,21 @@ async def is_user_active_for_indexing(db: AsyncSession, user_id: uuid.UUID) -> b
     return await check_user_can_mutate(db, user_id)
 
 
-_OCR_SUFFIXES = (".pdf", ".docx")
+_OCR_SUFFIXES = (".pdf", ".docx", ".png", ".jpg", ".jpeg")
 
 
 def _may_contain_images(document: Document) -> bool:
     return Path(document.file_path or document.filename).suffix.lower() in _OCR_SUFFIXES
 
 
+def _is_image(document: Document) -> bool:
+    suffix = Path(document.file_path or document.filename).suffix.lower()
+    return is_image_document(suffix, document.mime_type or "")
+
+
 def document_error_message(exc: Exception) -> str:
+    if isinstance(exc, ImageTextError):
+        return exc.user_message
     if isinstance(exc, NearDuplicateError):
         return "A similar document already exists."
     if isinstance(exc, EmbeddingError):
@@ -94,7 +124,11 @@ async def _extract_document_content(
             must_exist=True,
         )
     )
-    text = await asyncio.to_thread(
+    image = _is_image(document)
+    if image and not settings.OCR_ENABLED:
+        raise ImageTextError(IMAGE_OCR_OFF_MESSAGE)
+    # An image has no text layer, so only the layout pass (which carries the picture) runs.
+    text = "" if image else await asyncio.to_thread(
         extract_text,
         safe_file_path,
         document.mime_type,
@@ -119,7 +153,7 @@ async def _extract_document_content(
                 include_images=settings.OCR_ENABLED,
             )
         except DocumentParserError:
-            if settings.OCR_ENABLED:
+            if settings.OCR_ENABLED or image:
                 raise
             # Page and section are extras: index the sandbox-extracted text without them.
             logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)
@@ -130,6 +164,9 @@ async def _extract_document_content(
                 raise UserQuarantinedError("Owner account is quarantined or deleted")
             ocr_results = await process_document_images(db, document, layout)
             await db.flush()
+        if image and ocr_results and all(result.status != "done" for result in ocr_results.values()):
+            # The OCR engine failed (not "found no text"): say so, so the user can retry.
+            raise ImageTextError(IMAGE_OCR_FAILED_MESSAGE)
         segments = merge_layout(layout, ocr_results) or None
     return text, segments
 
@@ -176,6 +213,40 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         return await _index_document_locked(db, document, owner_id, document_id)
 
 
+async def promote_if_staged(db: AsyncSession, document: Document) -> None:
+    """Move a staged upload into permanent storage and record the new path (FR-091).
+
+    The new path is committed at once, so a later failure (near duplicate, embedding error)
+    still points at the real file. If the commit fails the file is moved back.
+    """
+    staged_path = document.file_path
+    if not is_staged_path(staged_path):
+        return
+    owner_id = document.user_id
+    visibility = "public" if document.visibility == "public" else "private"
+    final_path = await asyncio.to_thread(
+        promote_staged_file,
+        owner_id,
+        document.id,
+        staged_path,
+        document.filename,
+        visibility=visibility,
+    )
+    document.file_path = final_path
+    document.staged_at = None
+    try:
+        await db.commit()
+    except BaseException:
+        try:
+            os.replace(final_path, resolve_document_file_path(
+                owner_id, staged_path, visibility=visibility, must_exist=False
+            ))
+        except Exception:
+            logger.exception("Could not move document %s back to staging", document.id)
+        raise
+    logger.info("Document %s moved from staging to permanent storage", document.id)
+
+
 async def _index_document_locked(
     db: AsyncSession,
     document: Document,
@@ -190,11 +261,17 @@ async def _index_document_locked(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
+        # FR-091: the file passed the malware scan and the sandbox parse; only now does it
+        # leave staging for permanent storage.
+        await promote_if_staged(db, document)
         full_text = _document_text(text, segments)
 
         # FR-081: compare with the caller's own and public documents. Documents without any
         # text (e.g. a scan whose images could not be read) are not fingerprinted, otherwise
         # every such document would look identical.
+        if _is_image(document) and _readable_chars(full_text) < settings.IMAGE_MIN_TEXT_CHARS:
+            raise ImageTextError()
+
         fingerprint = await near_duplicate.check_text_for_near_duplicate(
             db, document, full_text
         )
@@ -338,6 +415,8 @@ from backend.app.services.storage_paths import (
     build_public_storage_path,
     build_staging_path,
     build_storage_path,
+    is_staged_path,
+    promote_staged_file,
     public_storage_dir,
     resolve_document_file_path,
     resolve_public_file_path,
@@ -366,6 +445,8 @@ async def reindex_document_in_background(
             if document is None:
                 logger.warning("Re-index skipped: document %s not visible to user %s", document_id, user_id)
                 return
+            # FR-087: a fresh deadline, so the stuck-document sweep leaves this run alone.
+            start_processing(document)
             try:
                 await index_document(db, document)
             except NearDuplicateError:

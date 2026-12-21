@@ -100,4 +100,20 @@ describe('EvidenceInspector', () => {
     await userEvent.click(baseElement.querySelector('.evidence-backdrop') as HTMLElement);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('renders Open document button only when canOpenViewer is true and calls onOpenViewer', async () => {
+    const onOpenViewer = vi.fn();
+    render(
+      <EvidenceInspector
+        source={source({ page: 4 })}
+        onClose={vi.fn()}
+        canOpenViewer
+        onOpenViewer={onOpenViewer}
+      />,
+    );
+
+    const openBtn = screen.getByRole('button', { name: /open document \(p\. 4\)/i });
+    await userEvent.click(openBtn);
+    expect(onOpenViewer).toHaveBeenCalledWith(expect.objectContaining({ document_id: 'd1', page: 4 }));
+  });
 });

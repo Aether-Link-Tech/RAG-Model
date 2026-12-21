@@ -48,13 +48,10 @@ describe('landing page', () => {
     expect(await screen.findByTestId('free-questions')).toHaveTextContent('5 of 5 free questions left today');
     expect(screen.getByLabelText(/ask a question/i)).toBeEnabled();
 
-    const signInLinks = screen.getAllByRole('link', { name: /^sign in$/i });
-    expect(signInLinks.length).toBeGreaterThanOrEqual(1);
+    const signInLinks = screen.getAllByRole('link', { name: /^(sign in|continue with google|sign in with google)$/i });
+    expect(signInLinks.length).toBeGreaterThanOrEqual(2);
     signInLinks.forEach((link) => expect(link).toHaveAttribute('href', '/login'));
-
-    const signUpLinks = screen.getAllByRole('link', { name: /create account/i });
-    expect(signUpLinks.length).toBeGreaterThanOrEqual(1);
-    signUpLinks.forEach((link) => expect(link).toHaveAttribute('href', '/signup'));
+    expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: /explore architecture/i })).toHaveAttribute('href', '#capabilities');
     expect(screen.getByRole('link', { name: /try guest q&a/i })).toHaveAttribute('href', '#guest-qa');
@@ -98,7 +95,7 @@ describe('landing page', () => {
     expect(screen.getByTestId('free-questions')).toHaveTextContent('4 of 5 free questions left today');
   });
 
-  it('prompts guests to sign in or create an account when the free limit is reached', async () => {
+  it('prompts guests to sign in with Google when the free limit is reached', async () => {
     vi.mocked(publicService.getFreeQuestions).mockResolvedValue({
       free_questions_left: 0,
       free_questions_limit: 5,
@@ -106,8 +103,7 @@ describe('landing page', () => {
     renderAt('/');
 
     const prompt = await screen.findByTestId('sign-in-prompt');
-    expect(within(prompt).getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/signup');
-    expect(within(prompt).getByRole('link', { name: /^sign in$/i })).toHaveAttribute('href', '/login');
+    expect(within(prompt).getByRole('link', { name: /continue with google/i })).toHaveAttribute('href', '/login');
     expect(screen.getByLabelText(/ask a question/i)).toBeDisabled();
   });
 

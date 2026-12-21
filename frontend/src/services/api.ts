@@ -8,7 +8,7 @@ const api = axios.create({
 });
 
 // Endpoints that must never trigger a silent token refresh.
-const AUTH_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/register', '/auth/captcha'];
+const AUTH_PATHS = ['/auth/firebase', '/auth/refresh', '/auth/logout'];
 const isAuthCall = (url: unknown) => AUTH_PATHS.some((path) => String(url ?? '').includes(path));
 
 let refreshing: Promise<string | null> | null = null;
@@ -83,13 +83,6 @@ export function hasStatus(error: unknown, status: number): boolean {
 
 export function statusOf(error: unknown): number | undefined {
   return axios.isAxiosError(error) ? error.response?.status : undefined;
-}
-
-/** True when the backend asks for a captcha before the next login attempt (FR-002). */
-export function captchaRequired(error: unknown): boolean {
-  if (!axios.isAxiosError(error)) return false;
-  const headers = error.response?.headers as Record<string, string> | undefined;
-  return headers?.['x-captcha-required'] === 'true';
 }
 
 export default api;

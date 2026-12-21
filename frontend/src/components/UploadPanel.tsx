@@ -18,7 +18,7 @@ interface Props {
 // Checks we can do before sending anything (the server re-checks everything)
 export function precheck(file: File): UploadRejection | null {
   if (!ALLOWED_EXTENSIONS.includes(extensionOf(file.name))) {
-    return { kind: 'type', title: 'Unsupported file type', reason: 'Only PDF, DOCX and TXT files are allowed.', security: false, retryable: false };
+    return { kind: 'type', title: 'Unsupported file type', reason: 'Only PDF, DOCX, TXT, PNG and JPG files are allowed.', security: false, retryable: false };
   }
   if (file.size === 0) {
     return { kind: 'empty', title: 'Empty file', reason: 'The file is empty (0 bytes).', security: false, retryable: false };
@@ -59,7 +59,12 @@ export default function UploadPanel({ onUploaded }: Props) {
     setProgress(0);
     try {
       const doc = await uploadDocument(file, visibility, setProgress);
-      toast.success('Uploaded', `${doc.filename} is ${doc.status === 'indexed' ? 'ready' : 'being processed'}.`);
+      if (doc.status === 'failed') {
+        // e.g. an image without enough readable text (FR-084): say why, don't claim success.
+        toast.error(`Could not process ${doc.filename}`, doc.error_message ?? 'Processing failed.');
+      } else {
+        toast.success('Uploaded', `${doc.filename} is ${doc.status === 'indexed' ? 'ready' : 'being processed'}.`);
+      }
       onUploaded(doc);
       setFile(null);
       setVisibility('private');
@@ -84,7 +89,7 @@ export default function UploadPanel({ onUploaded }: Props) {
         <h2>
           <CloudUpload size={19} /> Upload
         </h2>
-        <span className="muted">PDF, DOCX, TXT · up to {formatBytes(MAX_UPLOAD_BYTES)}</span>
+        <span className="muted">PDF, DOCX, TXT, PNG, JPG · up to {formatBytes(MAX_UPLOAD_BYTES)}</span>
       </div>
 
       {!file ? (
@@ -105,7 +110,7 @@ export default function UploadPanel({ onUploaded }: Props) {
               inputRef.current?.click();
             }
           }}
-          aria-label="Choose or drop a PDF, DOCX, or TXT file"
+          aria-label="Choose or drop a PDF, DOCX, TXT, PNG or JPG file"
           data-testid="dropzone"
         >
           <span className="dropzone__icon">

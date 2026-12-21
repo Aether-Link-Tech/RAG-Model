@@ -30,6 +30,7 @@ from backend.app.services.document_parser import (
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
+from backend.app.services.document_state import ensure_document_exists
 from backend.app.services.document_images import (
     ImageOCR,
     clear_document_images,
@@ -261,6 +262,7 @@ async def _index_document_locked(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
+        await ensure_document_exists(db, document_id)  # AL-422
         # FR-091: the file passed the malware scan and the sandbox parse; only now does it
         # leave staging for permanent storage.
         await promote_if_staged(db, document)
@@ -302,7 +304,9 @@ async def _index_document_locked(
             build_embedding_text(chunk, document.filename, metadata["section"])
             for chunk, metadata in zip(chunks, chunk_metadata)
         ]
+        await ensure_document_exists(db, document_id)  # AL-422: deleted while chunking?
         embeddings = await embed_texts(embedding_texts)
+        await ensure_document_exists(db, document_id)  # nothing goes to Chroma for a deleted document
         # Chroma rejects NULL metadata values; PostgreSQL keeps the nullable section below.
         metadatas = []
         for index, ((_, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):

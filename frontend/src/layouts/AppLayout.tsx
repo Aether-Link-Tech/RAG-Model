@@ -3,6 +3,8 @@ import { Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import AccountModal from '../components/AccountModal';
 import { useToast } from '../components/Toast';
+import { UploadManagerProvider } from '../components/UploadManager';
+import UploadTray from '../components/UploadTray';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
 import { deleteConversation, listConversations } from '../services/chatService';
@@ -65,40 +67,45 @@ export default function AppLayout() {
     }
   }
 
+  // AL-365: one upload list for every page of this session (per user: it is dropped on sign-out).
   return (
-    <div className="ws-shell">
-      <WorkspaceSidebar
-        user={user}
-        collections={collections}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        quota={quota}
-        busyDocsCount={0}
-        failedDocsCount={0}
-        mobileOpen={mobileOpen}
-        onCloseMobile={() => setMobileOpen(false)}
-        onNewChat={() => navigate(`/chat?new=${Date.now()}`)}
-        onSelectConversation={(id) => navigate(`/chat?c=${id}`)}
-        onDeleteConversation={(id) => void handleDeleteConversation(id)}
-        onOpenAccount={(tab) => setAccountModal({ open: true, tab })}
-        onLogout={() => void handleLogout()}
-      />
-
-      <main className="ws-main">
-        <Outlet
-          context={{
-            refreshSidebar,
-            openMobileSidebar: () => setMobileOpen(true),
-          } satisfies WorkspaceContextValue}
+    <UploadManagerProvider key={user?.id ?? 'none'} userId={user?.id ?? null}>
+      <div className="ws-shell">
+        <WorkspaceSidebar
+          user={user}
+          collections={collections}
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          quota={quota}
+          busyDocsCount={0}
+          failedDocsCount={0}
+          mobileOpen={mobileOpen}
+          onCloseMobile={() => setMobileOpen(false)}
+          onNewChat={() => navigate(`/chat?new=${Date.now()}`)}
+          onSelectConversation={(id) => navigate(`/chat?c=${id}`)}
+          onDeleteConversation={(id) => void handleDeleteConversation(id)}
+          onOpenAccount={(tab) => setAccountModal({ open: true, tab })}
+          onLogout={() => void handleLogout()}
         />
-      </main>
 
-      <AccountModal
-        open={accountModal.open}
-        initialTab={accountModal.tab}
-        user={user}
-        onClose={() => setAccountModal((prev) => ({ ...prev, open: false }))}
-      />
-    </div>
+        <main className="ws-main">
+          <Outlet
+            context={{
+              refreshSidebar,
+              openMobileSidebar: () => setMobileOpen(true),
+            } satisfies WorkspaceContextValue}
+          />
+        </main>
+
+        <AccountModal
+          open={accountModal.open}
+          initialTab={accountModal.tab}
+          user={user}
+          onClose={() => setAccountModal((prev) => ({ ...prev, open: false }))}
+        />
+
+        <UploadTray />
+      </div>
+    </UploadManagerProvider>
   );
 }

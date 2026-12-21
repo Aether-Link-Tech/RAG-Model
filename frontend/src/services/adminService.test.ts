@@ -3,11 +3,11 @@ import { AxiosError } from 'axios';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
 }));
 
 import api from './api';
-import { fetchUserHealth, toUserHealth, toWipeSummary, unquarantineUser, wipeUser } from './adminService';
+import { fetchUserHealth, setStorageLimit, toUserHealth, toWipeSummary, unquarantineUser, wipeUser } from './adminService';
 
 const get = vi.mocked(api.get);
 const post = vi.mocked(api.post);
@@ -23,11 +23,13 @@ describe('toUserHealth', () => {
     expect(
       toUserHealth({
         id: 'u1', email: 'a@example.com', full_name: 'A', role: 'user', status: 'quarantined',
-        document_count: 3, storage_bytes: 2048, last_activity: '2026-11-20T10:00:00Z',
+        document_count: 3, storage_bytes: 2048, storage_limit_bytes: 4096, storage_limit_is_default: false,
+        last_activity: '2026-11-20T10:00:00Z',
       }),
     ).toEqual({
       id: 'u1', email: 'a@example.com', full_name: 'A', role: 'user', status: 'quarantined', quarantined: true,
-      document_count: 3, storage_bytes: 2048, last_activity: '2026-11-20T10:00:00Z',
+      document_count: 3, storage_bytes: 2048, storage_limit_bytes: 4096, storage_limit_is_default: false,
+      last_activity: '2026-11-20T10:00:00Z',
     });
   });
 
@@ -130,5 +132,18 @@ describe('unquarantineUser', () => {
     post.mockResolvedValueOnce({ data: {} });
     await unquarantineUser('u1');
     expect(post).toHaveBeenCalledWith('/admin/users/u1/unquarantine');
+  });
+});
+
+describe('setStorageLimit', () => {
+  it('sends the limit in bytes, or null for the default', async () => {
+    const put = vi.mocked(api.put);
+    put.mockResolvedValue({ data: { storage_limit_bytes: 5, storage_limit_is_default: false, storage_used_bytes: 1 } });
+
+    await setStorageLimit('u 1', 5 * 1024 * 1024);
+    await setStorageLimit('u 1', null);
+
+    expect(put).toHaveBeenNthCalledWith(1, '/admin/users/u%201/storage-limit', { storage_limit_bytes: 5 * 1024 * 1024 });
+    expect(put).toHaveBeenNthCalledWith(2, '/admin/users/u%201/storage-limit', { storage_limit_bytes: null });
   });
 });

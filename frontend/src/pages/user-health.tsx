@@ -23,12 +23,16 @@ import {
 } from 'lucide-react';
 import ConfirmActionDialog from '../components/ConfirmActionDialog';
 import { useSession } from '../hooks/useSession';
-import { fetchUserHealth, unquarantineUser, wipeUser } from '../services/adminService';
+import { fetchUserHealth, setStorageLimit, unquarantineUser, wipeUser } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
-import { formatDate, formatMegabytes, relativeTime } from '../utils/format';
+import { formatBytes, formatDate, formatMegabytes, relativeTime } from '../utils/format';
 import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from '../types';
 
 const PAGE_SIZE = 25;
+const MB = 1024 * 1024;
+// Same range the backend accepts for a per-user storage limit (AL-351): 1 MB to 1 TB.
+const LIMIT_MIN_MB = 1;
+const LIMIT_MAX_MB = 1024 * 1024;
 
 type WipeCount = 'documents_deleted' | 'collections_deleted' | 'conversations_deleted' | 'public_files_deleted' | 'public_vectors_deleted';
 
@@ -53,7 +57,8 @@ function describeWipe(summary: WipeSummary): string[] {
 
 type ActionResult =
   | { action: 'wipe'; email: string; summary: WipeSummary }
-  | { action: 'unquarantine'; email: string };
+  | { action: 'unquarantine'; email: string }
+  | { action: 'storage-limit'; email: string; limitBytes: number; isDefault: boolean };
 
 type SortKey = 'user' | 'status' | 'documents' | 'storage' | 'activity';
 type SortDir = 'asc' | 'desc';
@@ -123,6 +128,9 @@ export default function UserHealthPage() {
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState('');
   const [result, setResult] = useState<ActionResult | null>(null);
+  // AL-351: storage limit form, in whole MB.
+  const [limitMb, setLimitMb] = useState('');
+  const [useDefaultLimit, setUseDefaultLimit] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -168,6 +176,10 @@ export default function UserHealthPage() {
 
   function openAction(action: AdminUserAction, user: UserHealth) {
     setActionError('');
+    if (action === 'storage-limit') {
+      setUseDefaultLimit(user.storage_limit_is_default ?? true);
+      setLimitMb(user.storage_limit_bytes ? String(Math.round(user.storage_limit_bytes / MB)) : '');
+    }
     setPending({ action, user });
   }
 
@@ -177,6 +189,14 @@ export default function UserHealthPage() {
 
   async function confirmAction() {
     if (!pending) return;
+    const limitBytes = useDefaultLimit ? null : Number(limitMb) * MB;
+    if (pending.action === 'storage-limit' && !useDefaultLimit) {
+      const mb = Number(limitMb);
+      if (!Number.isInteger(mb) || mb < LIMIT_MIN_MB || mb > LIMIT_MAX_MB) {
+        setActionError(`Enter a whole number of MB from ${LIMIT_MIN_MB} to ${LIMIT_MAX_MB.toLocaleString()}.`);
+        return;
+      }
+    }
     setActing(true);
     setActionError('');
     try {
@@ -184,6 +204,14 @@ export default function UserHealthPage() {
       if (pending.action === 'wipe') {
         const summary = await wipeUser(pending.user.id);
         setResult({ action: 'wipe', email, summary });
+      } else if (pending.action === 'storage-limit') {
+        const saved = await setStorageLimit(pending.user.id, limitBytes);
+        setResult({
+          action: 'storage-limit',
+          email,
+          limitBytes: saved.storage_limit_bytes,
+          isDefault: saved.storage_limit_is_default,
+        });
       } else {
         await unquarantineUser(pending.user.id);
         setResult({ action: 'unquarantine', email });
@@ -191,9 +219,12 @@ export default function UserHealthPage() {
       setPending(null);
       await load();
     } catch (err) {
-      setActionError(
-        getErrorMessage(err, pending.action === 'wipe' ? 'Could not wipe this user.' : 'Could not lift the quarantine.'),
-      );
+      const fallback = {
+        wipe: 'Could not wipe this user.',
+        unquarantine: 'Could not lift the quarantine.',
+        'storage-limit': 'Could not change the storage limit.',
+      }[pending.action];
+      setActionError(getErrorMessage(err, fallback));
     } finally {
       setActing(false);
     }
@@ -311,6 +342,12 @@ export default function UserHealthPage() {
                     <span> Nothing to remove: this user had no stored data.</span>
                   )}
                 </>
+              ) : result.action === 'storage-limit' ? (
+                <strong>
+                  Storage limit for {result.email} is now{' '}
+                  {result.limitBytes > 0 ? formatBytes(result.limitBytes) : 'unlimited'}
+                  {result.isDefault ? ' (the default)' : ''}.
+                </strong>
               ) : (
                 <strong>Quarantine lifted for {result.email}. They can sign in again.</strong>
               )}
@@ -416,6 +453,12 @@ export default function UserHealthPage() {
                           <span className="storage-bar" aria-hidden="true">
                             <span style={{ width: `${totals.maxStorage ? (user.storage_bytes / totals.maxStorage) * 100 : 0}%` }} />
                           </span>
+                          {user.storage_limit_bytes !== null && (
+                            <small className="muted" data-testid="storage-limit">
+                              of {user.storage_limit_bytes > 0 ? formatBytes(user.storage_limit_bytes) : 'unlimited'}
+                              {user.storage_limit_is_default === false ? ' · custom' : ''}
+                            </small>
+                          )}
                         </div>
                       )}
                     </td>
@@ -431,6 +474,16 @@ export default function UserHealthPage() {
                     </td>
                     <td className="is-actions">
                       <div className="health-actions">
+                        {user.storage_limit_bytes !== null && (
+                          <button
+                            type="button"
+                            className="button button--ghost button--sm"
+                            onClick={() => openAction('storage-limit', user)}
+                            aria-label={`Change storage limit for ${user.email}`}
+                          >
+                            <HardDrive size={14} /> Storage limit
+                          </button>
+                        )}
                         {user.quarantined && (
                           <button
                             type="button"
@@ -519,6 +572,45 @@ export default function UserHealthPage() {
         onCancel={closeAction}
       >
         <p>The user will be able to sign in and upload again. Only do this after you have reviewed the account.</p>
+      </ConfirmActionDialog>
+
+      <ConfirmActionDialog
+        open={pending?.action === 'storage-limit'}
+        icon={<HardDrive size={20} />}
+        title={`Storage limit for ${pending?.user.email ?? ''}`}
+        confirmLabel="Save limit"
+        busyLabel="Saving"
+        busy={acting}
+        error={actionError}
+        onConfirm={() => void confirmAction()}
+        onCancel={closeAction}
+      >
+        <p>
+          Currently using {formatMegabytes(pending?.user.storage_bytes ?? 0)}. A lower limit never deletes files; the
+          user just cannot upload more until they are under it.
+        </p>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={useDefaultLimit}
+            onChange={(e) => setUseDefaultLimit(e.target.checked)}
+          />
+          Use the default limit
+        </label>
+        <label className="field">
+          <span>Limit in MB</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min={LIMIT_MIN_MB}
+            max={LIMIT_MAX_MB}
+            step={1}
+            value={limitMb}
+            disabled={useDefaultLimit}
+            onChange={(e) => setLimitMb(e.target.value)}
+            aria-label="Limit in MB"
+          />
+        </label>
       </ConfirmActionDialog>
     </div>
   );

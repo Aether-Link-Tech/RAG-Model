@@ -16,7 +16,12 @@ from backend.app.db.rls import configure_rls_context
 from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services import document_ingest
-from backend.app.services.document_parser import ParserCancelledError, ParserTimeoutError
+from backend.app.services.document_parser import (
+    ParserCancelledError,
+    ParserResourceLimitError,
+    ParserSandboxError,
+    ParserTimeoutError,
+)
 from backend.tests.conftest import TestingSessionLocal, bearer
 
 
@@ -67,10 +72,10 @@ def ingest_without_sandbox(monkeypatch):
 async def test_pdf_is_indexed_from_its_text_when_the_image_ocr_pass_times_out(
     monkeypatch, ingest_without_sandbox, async_client, test_user, chroma_client, fake_embeddings
 ):
-    calls: list[bool] = []
+    calls: list[tuple[bool, bool]] = []
 
-    def layout(*args, include_images=True, **kwargs):
-        calls.append(include_images)
+    def layout(*args, include_images=True, ocr_fallback=True, **kwargs):
+        calls.append((include_images, ocr_fallback))
         if include_images:
             raise ParserTimeoutError("Parsing exceeded timeout of 60 seconds")
         return {"pages": [{"page": 1, "blocks": [{"text": "Every part runs in Docker on our own machine."}]}], "images": []}
@@ -80,7 +85,8 @@ async def test_pdf_is_indexed_from_its_text_when_the_image_ocr_pass_times_out(
     document, chunks = await _upload_and_index(async_client, test_user)
 
     assert document.status == "indexed", document.error_message
-    assert calls == [True, False]  # the second pass skips the pictures
+    # Tesseract-only retry first, then the text-only pass skips the pictures.
+    assert calls == [(True, True), (True, False), (False, True)]
     assert "runs in Docker" in " ".join(chunk.content for chunk in chunks)
 
 
@@ -101,3 +107,83 @@ async def test_cancelled_ocr_pass_is_not_turned_into_a_text_only_index(
     assert calls == [True]
     assert document.status != "indexed"
     assert chunks == []
+
+
+PICTURE_TEXT = "Sections of a CT report: Clinical History, Reason for Scan, Findings"
+
+
+def _layout_with_ocr_text() -> dict:
+    """What the sandbox returns when Tesseract read the page's picture."""
+    return {
+        "pages": [{"page": 1, "blocks": [{"type": "image", "image": 0}]}],
+        "images": [{
+            "index": 0, "page": 1, "ext": "png", "data": "",
+            "ocr": {"text": PICTURE_TEXT, "confidence": 0.62, "engine": "tesseract", "error": None},
+        }],
+    }
+
+
+@pytest.mark.asyncio
+async def test_out_of_memory_ocr_pass_is_retried_with_tesseract_only(
+    monkeypatch, ingest_without_sandbox, async_client, test_user, chroma_client, fake_embeddings
+):
+    """A 356x547 screenshot PDF used 667 MB with the RapidOCR fallback and was killed at 512 MB."""
+    monkeypatch.setattr(document_ingest, "extract_text", lambda *args, **kwargs: "")  # no text layer
+    calls: list[tuple[bool, bool]] = []
+
+    def layout(*args, include_images=True, ocr_fallback=True, **kwargs):
+        calls.append((include_images, ocr_fallback))
+        if ocr_fallback:
+            raise ParserResourceLimitError("Parser container terminated due to resource limit (OOM)")
+        return _layout_with_ocr_text()
+
+    monkeypatch.setattr(document_ingest, "extract_layout", layout)
+
+    document, chunks = await _upload_and_index(async_client, test_user)
+
+    assert document.status == "indexed", document.error_message
+    assert calls == [(True, True), (True, False)]
+    assert [chunk.source_type for chunk in chunks] == ["ocr"]
+    assert "Clinical History" in chunks[0].content
+
+
+@pytest.mark.asyncio
+async def test_failed_tesseract_retry_still_indexes_the_text_layer(
+    monkeypatch, ingest_without_sandbox, async_client, test_user, chroma_client, fake_embeddings
+):
+    calls: list[tuple[bool, bool]] = []
+
+    def layout(*args, include_images=True, ocr_fallback=True, **kwargs):
+        calls.append((include_images, ocr_fallback))
+        if include_images:
+            raise ParserResourceLimitError("Parser container terminated due to resource limit (OOM)")
+        return {"pages": [{"page": 1, "blocks": [{"text": "Every part runs in Docker on our own machine."}]}], "images": []}
+
+    monkeypatch.setattr(document_ingest, "extract_layout", layout)
+
+    document, chunks = await _upload_and_index(async_client, test_user)
+
+    assert document.status == "indexed", document.error_message
+    assert calls == [(True, True), (True, False), (False, True)]
+    assert "runs in Docker" in " ".join(chunk.content for chunk in chunks)
+
+
+@pytest.mark.asyncio
+async def test_other_sandbox_errors_skip_the_tesseract_retry(
+    monkeypatch, ingest_without_sandbox, async_client, test_user, chroma_client, fake_embeddings
+):
+    """Only memory and time limits are worth a lighter OCR pass; a broken file is not."""
+    calls: list[tuple[bool, bool]] = []
+
+    def layout(*args, include_images=True, ocr_fallback=True, **kwargs):
+        calls.append((include_images, ocr_fallback))
+        if include_images:
+            raise ParserSandboxError("Failed to parse document inside sandbox: bad xref")
+        return {"pages": [{"page": 1, "blocks": [{"text": "Every part runs in Docker on our own machine."}]}], "images": []}
+
+    monkeypatch.setattr(document_ingest, "extract_layout", layout)
+
+    document, _ = await _upload_and_index(async_client, test_user)
+
+    assert document.status == "indexed", document.error_message
+    assert calls == [(True, True), (False, True)]

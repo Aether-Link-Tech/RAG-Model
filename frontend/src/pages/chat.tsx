@@ -165,8 +165,10 @@ export default function ChatPage() {
         if (doc.status === 'indexed') {
           setIncludePrivate(true);
           setAttachment((current) => current && ({ ...current, phase: 'ready', progress: 100 }));
-        } else if (doc.status === 'failed') {
-          setAttachment((current) => current && ({ ...current, phase: 'error', message: doc.error_message || 'Document processing failed.' }));
+        } else if (doc.status === 'failed' || doc.status === 'rejected') {
+          // A rejected file (malware found, FR-091) never changes again: stop polling.
+          const fallback = doc.status === 'rejected' ? 'This file was blocked by the security scan.' : 'Document processing failed.';
+          setAttachment((current) => current && ({ ...current, phase: 'error', message: doc.error_message || fallback }));
         } else {
           timer = setTimeout(() => void poll(), 3000);
         }

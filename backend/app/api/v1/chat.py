@@ -428,6 +428,7 @@ async def delete_conversation(
     current_user: CurrentUser,
     db: DbSession,
 ) -> Response:
+    expected_wipe_epoch = getattr(current_user, "wipe_epoch", None)
     try:
         async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
             await require_active_user_for_mutation(db, current_user)

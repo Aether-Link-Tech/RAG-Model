@@ -644,8 +644,8 @@ def _run_sandbox_ocr(layout: dict) -> dict:
 
     import ocr_pipeline  # type: ignore  # copied from backend/app/services/ocr_pipeline
 
-    lang = os.environ.get("OCR_ADAPTIVE_LANG", "eng")
-    fmt = os.environ.get("OCR_ADAPTIVE_FORMAT", "markdown")
+    lang = os.environ.get("OCR_ADAPTIVE_LANG", "eng+ara")
+    fmt = os.environ.get("OCR_ADAPTIVE_FORMAT", "lines")
     try:
         budget = float(os.environ.get("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     except ValueError:

@@ -183,6 +183,10 @@ def _openai_payload(
     }
     if "num_predict" in opts:
         payload["max_tokens"] = opts["num_predict"]
+        if provider.fallback:
+            # Reasoning tokens count toward max_tokens: a short router or rewrite budget
+            # would be spent on gpt-oss's hidden reasoning and come back cut off.
+            payload["max_tokens"] = max(opts["num_predict"], settings.GROQ_FALLBACK_MIN_TOKENS)
     if provider.name == "groq":
         # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
         effort = (
@@ -230,6 +234,12 @@ def _is_transient(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
 
 
+def _is_bad_json(status_code: int, reason: str) -> bool:
+    """Groq's JSON mode sometimes rejects one generation ("Failed to generate JSON"):
+    the same request usually succeeds at once, so it is retried one time."""
+    return status_code == 400 and "json" in reason.lower()
+
+
 def _error_detail(response: httpx.Response) -> str:
     """Short provider error message (e.g. 'model not found'), never the request or a key."""
     try:
@@ -262,7 +272,9 @@ async def _complete_with(
         provider, messages, False, options, keep_alive, format=format, model=model
     )
     reason = "no attempt made"
-    for attempt in range(retries + 1):
+    json_retry_left = format is not None
+    attempt = 0
+    while attempt <= retries:
         try:
             async with httpx.AsyncClient(timeout=_timeout()) as client:
                 response = await client.post(url, headers=headers, json=body)
@@ -277,10 +289,14 @@ async def _complete_with(
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                     raise _ProviderFailed("unreadable response") from exc
             reason = _error_detail(response)
+            if json_retry_left and _is_bad_json(response.status_code, reason):
+                json_retry_left = False
+                continue  # one immediate retry, not counted against `retries`
             if not _is_transient(response.status_code):
                 raise _ProviderFailed(reason)  # bad key, unknown model, bad request
         if attempt < retries:
             await asyncio.sleep(0.5 * 2**attempt)
+        attempt += 1
     raise _ProviderFailed(reason)
 
 

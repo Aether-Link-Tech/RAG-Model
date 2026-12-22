@@ -192,6 +192,11 @@ async def _extract_document_content(
     return text, segments
 
 
+def _without_nul(value):
+    """Drop NUL characters: PostgreSQL rejects them in text columns ("invalid byte sequence")."""
+    return value.replace("\x00", "") if isinstance(value, str) else value
+
+
 def _document_text(text: str, segments: list | None) -> str:
     """Text for duplicate detection; the layout text is used only when it adds OCR text."""
     if segments and any(segment.source_type == "ocr" for segment in segments):
@@ -333,7 +338,7 @@ async def _index_document_locked(
         # leave staging for permanent storage, followed by its preview copy.
         await promote_if_staged(db, document)
         await store_safe_preview(db, document, preview)
-        full_text = _document_text(text, segments)
+        full_text = _without_nul(_document_text(text, segments))
 
         # FR-081: compare with the caller's own and public documents. Documents without any
         # text (e.g. a scan whose images could not be read) are not fingerprinted, otherwise
@@ -352,6 +357,12 @@ async def _index_document_locked(
                 (piece, {"source_type": "text", "page": 0, "section": ""})
                 for piece in split_text(text)
             ]
+        # PostgreSQL text cannot hold NUL characters, which some PDFs carry in their text layer.
+        chunk_items = [
+            (_without_nul(piece), {k: _without_nul(v) for k, v in extra.items()})
+            for piece, extra in chunk_items
+        ]
+        chunk_items = [(piece, extra) for piece, extra in chunk_items if piece.strip()]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]

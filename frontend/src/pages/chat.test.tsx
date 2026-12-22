@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -29,6 +29,7 @@ vi.mock('../services/documentService', async (importOriginal) => {
     getDocument: vi.fn(),
     fetchDocumentContent: vi.fn(),
     uploadCheck: vi.fn(),
+    uploadDocument: vi.fn(),
   };
 });
 

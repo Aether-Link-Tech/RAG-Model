@@ -136,6 +136,14 @@ class Settings(BaseConfig):
     RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
     RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
 
+    # Live search limits (FR-097 / AL-407), per user, counted in Redis like the upload limits.
+    # Past LIVE_SEARCH_RATE_MAX_REQUESTS searches per window the endpoint answers 429. Past
+    # LIVE_SEARCH_RATE_MAX_EMBEDDINGS it searches by keyword only, because embedding calls go
+    # to a paid API (AL-371). 0 turns a limit off.
+    LIVE_SEARCH_RATE_WINDOW_SECONDS: int = int(os.getenv("LIVE_SEARCH_RATE_WINDOW_SECONDS", "60"))
+    LIVE_SEARCH_RATE_MAX_REQUESTS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_REQUESTS", "60"))
+    LIVE_SEARCH_RATE_MAX_EMBEDDINGS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_EMBEDDINGS", "30"))
+
     # Re-ranking (FR-026): cross-encoder applied when a request asks for rerank=true. It scores
     # the best RERANK_CANDIDATES search results and keeps top_k of them.
     RERANKER_ENABLED: bool = os.getenv("RERANKER_ENABLED", "True").lower() in ("true", "1")
@@ -156,6 +164,18 @@ class Settings(BaseConfig):
     # requests: both are needed to fit the 500 ms budget on a GPU (a cold start took 18 s).
     REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
     REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
+
+    # Conversation context prioritization (FR-040 / AL-337–AL-339)
+    CONVERSATION_RECENT_TURNS: int = int(os.getenv("CONVERSATION_RECENT_TURNS", "6"))
+    CONVERSATION_MAX_RELEVANT_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_RELEVANT_TURNS", "6")
+    )
+    CONVERSATION_MAX_CONTEXT_TOKENS: int = int(
+        os.getenv("CONVERSATION_MAX_CONTEXT_TOKENS", "1500")
+    )
+    CONVERSATION_MAX_HISTORY_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_HISTORY_TURNS", "50")
+    )
 
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
@@ -275,6 +295,8 @@ class Settings(BaseConfig):
     PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
     PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
+    # Safe preview copy (FR-091 / AL-376): up to 30 MB, base64 in JSON (about 40 MB).
+    PARSER_PREVIEW_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_PREVIEW_MAX_OUTPUT_BYTES", str(48 * 1024 * 1024)))
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -18,6 +19,14 @@ logger = logging.getLogger(__name__)
 
 # Approximate allowance for each message's role and formatting.
 MESSAGE_OVERHEAD = 4
+
+# "[1]" or "[1, 3]": citation markers of an earlier answer point at that turn's passages,
+# not the current ones, so they are dropped before the answer goes back to the model.
+_CITATION_MARKER = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
+
+
+def _without_citation_markers(answer: str) -> str:
+    return _CITATION_MARKER.sub("", answer)
 
 
 @dataclass(frozen=True)
@@ -101,7 +110,7 @@ async def _load_turns(
         content = content or ""
 
         if role == "assistant":
-            pending_answer = content
+            pending_answer = _without_citation_markers(content)
         elif role == "user" and pending_answer is not None:
             turns.append(ConversationTurn(content, pending_answer))
             pending_answer = None

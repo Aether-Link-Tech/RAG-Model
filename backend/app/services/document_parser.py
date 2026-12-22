@@ -157,8 +157,9 @@ def build_docker_run_command(
             "-e",
             f"OCR_PIPELINE={ocr_pipeline_mode}",
             "-e",
-            # English + Arabic: same speed and English accuracy as "eng" in the sandbox bench.
-            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng+ara')}",
+            # English only: "eng+ara" ran out of the sandbox's 512 MB on a 1920x1080 diagram.
+            # Set OCR_ADAPTIVE_LANG=eng+ara for Arabic documents.
+            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng')}",
             "-e",
             # One text line per OCR line: no "##" headings in the indexed text (AL-419 review).
             f"OCR_ADAPTIVE_FORMAT={os.getenv('OCR_ADAPTIVE_FORMAT', 'lines')}",

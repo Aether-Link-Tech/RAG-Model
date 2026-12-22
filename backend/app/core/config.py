@@ -98,6 +98,8 @@ class Settings(BaseConfig):
     GROQ_FALLBACK_MODELS: str = os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b")
     # gpt-oss has no "none" level: "low" keeps its hidden reasoning short.
     GROQ_FALLBACK_REASONING_EFFORT: str = os.getenv("GROQ_FALLBACK_REASONING_EFFORT", "low")
+    # Smallest max_tokens sent to an extra Groq model (its hidden reasoning counts toward it).
+    GROQ_FALLBACK_MIN_TOKENS: int = int(os.getenv("GROQ_FALLBACK_MIN_TOKENS", "512"))
     # Alibaba Cloud Model Studio, OpenAI-compatible mode. The key is region-specific: the
     # default URL is the international (Singapore) endpoint.
     ALIBABA_API_KEY: str = os.getenv("ALIBABA_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))

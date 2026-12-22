@@ -250,3 +250,26 @@ async def test_load_turns_returns_latest_complete_owner_scoped_pairs(
     )
 
     assert other_user_turns == []
+
+
+@pytest.mark.asyncio
+async def test_history_answers_lose_their_old_citation_markers(db_session, test_user):
+    """#95 review: [n] in an earlier answer points at that turn's passages, not today's."""
+    conversation = Conversation(user_id=test_user.id, title="Markers test")
+    db_session.add(conversation)
+    await db_session.flush()
+    now = datetime.now(timezone.utc)
+    db_session.add_all([
+        Message(conversation_id=conversation.id, user_id=test_user.id, role="user",
+                content="When is the audit?", created_at=now),
+        Message(conversation_id=conversation.id, user_id=test_user.id, role="assistant",
+                content="The audit is on 30 June [1] and lasts two days [2, 3].",
+                created_at=now + timedelta(seconds=1)),
+    ])
+    await db_session.commit()
+
+    turns = await conversation_context._load_turns(db_session, test_user.id, conversation.id)
+
+    assert turns == [
+        conversation_context.ConversationTurn("When is the audit?", "The audit is on 30 June and lasts two days."),
+    ]

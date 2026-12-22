@@ -30,8 +30,8 @@ MAX_SIDE = int(os.getenv("OCR_MAX_IMAGE_SIDE", "2048"))
 FALLBACK_ENABLED = os.getenv("OCR_FALLBACK_ENABLED", "True").lower() in ("true", "1")
 FALLBACK_MIN_CONFIDENCE = float(os.getenv("OCR_FALLBACK_MIN_CONFIDENCE", "0.5"))
 OCR_PIPELINE_MODE = os.getenv("OCR_PIPELINE", "adaptive").strip().lower()
-OCR_ADAPTIVE_LANG = os.getenv("OCR_ADAPTIVE_LANG", "eng")
-OCR_ADAPTIVE_FORMAT = os.getenv("OCR_ADAPTIVE_FORMAT", "markdown")
+OCR_ADAPTIVE_LANG = os.getenv("OCR_ADAPTIVE_LANG", "eng+ara")
+OCR_ADAPTIVE_FORMAT = os.getenv("OCR_ADAPTIVE_FORMAT", "lines")
 
 
 @dataclass

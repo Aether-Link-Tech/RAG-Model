@@ -157,9 +157,14 @@ def build_docker_run_command(
             "-e",
             f"OCR_PIPELINE={ocr_pipeline_mode}",
             "-e",
-            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng')}",
+            # English + Arabic: same speed and English accuracy as "eng" in the sandbox bench.
+            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng+ara')}",
             "-e",
-            f"OCR_ADAPTIVE_FORMAT={os.getenv('OCR_ADAPTIVE_FORMAT', 'markdown')}",
+            # One text line per OCR line: no "##" headings in the indexed text (AL-419 review).
+            f"OCR_ADAPTIVE_FORMAT={os.getenv('OCR_ADAPTIVE_FORMAT', 'lines')}",
+            "-e",
+            # Smaller images keep OCR well inside the sandbox's 512 MB and 1 CPU.
+            f"OCR_MAX_INPUT_SIDE={os.getenv('OCR_SANDBOX_MAX_INPUT_SIDE', '2048')}",
             "-e",
             f"OCR_DOCUMENT_BUDGET_SECONDS={settings.OCR_DOCUMENT_BUDGET_SECONDS}",
             "-e",

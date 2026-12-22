@@ -67,6 +67,9 @@ services:
       - CLAMD_CONF_StreamMaxLength=30M
 
   whisper:
+    # Nothing in the backend calls Whisper yet: start it only on request
+    # (docker compose --profile whisper up -d whisper).
+    profiles: ["whisper"]
     build:
       context: docker/whisper
       dockerfile: Dockerfile

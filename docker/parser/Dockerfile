@@ -21,9 +21,9 @@ RUN pip install --no-cache-dir \
     PyPDF2==3.0.1 \
     python-docx==1.1.2 \
     pymupdf==1.24.10 \
-    pytesseract \
-    pillow \
-    numpy \
+    pytesseract==0.3.13 \
+    pillow==13.0.0 \
+    numpy==2.5.5 \
     rapidocr_onnxruntime==1.4.4 && \
     pip uninstall -y opencv-python && \
     pip install --no-cache-dir --no-deps --force-reinstall opencv-python-headless==4.10.0.84

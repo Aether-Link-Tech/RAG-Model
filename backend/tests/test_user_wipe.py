@@ -903,6 +903,43 @@ async def test_failed_wipe_lifted_by_admin_does_not_hide_a_later_security_quaran
 
 
 @pytest.mark.asyncio
+async def test_security_quarantine_during_a_wipe_is_kept_when_the_wipe_ends(
+    test_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: malware found while the wipe holds its own lock takes the lock over,
+    so the end of the wipe does not unlock the account."""
+    from backend.app.services import quarantine
+
+    try:
+        async with TestingSessionLocal() as session:
+            await session.execute(text("SELECT * FROM public.begin_user_wipe(:uid)"), {"uid": test_user.id})
+            await session.commit()
+        assert await _user_state(test_user.id) == ("quarantined", True)
+
+        assert await quarantine.quarantine_user(test_user.id, "malware detected (test)") is True
+        assert await _user_state(test_user.id) == ("quarantined", False)
+
+        res = await wipe_user_data(test_user.id)
+        assert res.status == "quarantined"
+        assert await _user_state(test_user.id) == ("quarantined", False)
+
+        async with _CleanupSessionLocal() as session:
+            events = (
+                await session.execute(
+                    select(SecurityAuditLog.reason).where(
+                        SecurityAuditLog.user_id == test_user.id,
+                        SecurityAuditLog.event_type == audit_log.USER_QUARANTINED,
+                    )
+                )
+            ).scalars().all()
+        assert len(events) == 1
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
 async def test_retry_of_a_failed_wipe_still_gives_active_back(
     test_user: User,
     chroma_client,

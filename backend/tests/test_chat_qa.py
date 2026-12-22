@@ -1192,3 +1192,42 @@ async def test_retrieve_uses_hybrid_hits_without_falling_back(monkeypatch, caplo
     assert passages[0].distance == pytest.approx(0.2)
     assert passages[1].distance == pytest.approx(0.4)  # keyword-only: 1 - relevance
     assert "falling back" not in caplog.text
+
+
+# ------------------------------------------------- questions that name a document
+
+@pytest.fixture
+def strict_thresholds(monkeypatch):
+    """Production cut-offs: the question's words alone do not reach these small files."""
+    monkeypatch.setattr(settings, "QA_MAX_DISTANCE", 0.0)
+    monkeypatch.setattr(settings, "QA_MIN_EVIDENCE_CHUNKS", 2)
+    monkeypatch.setattr(settings, "QA_STRONG_EVIDENCE_DISTANCE", 0.0)
+
+
+async def test_question_naming_a_file_reads_that_file(async_client, test_user, qa_env, strict_thresholds):
+    await _upload(async_client, test_user, b"CONFIDENTIAL - Staff leave policy. Full-time staff receive 20 paid leave days per year.", "sample_document.txt")
+
+    r = await _ask(async_client, test_user, "Summarize the key points in sample_document.txt")
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["insufficient"] is False
+    assert [s["document_name"] for s in body["sources"]] == ["sample_document.txt"]
+    assert "20 paid leave days" in body["sources"][0]["text"]
+
+
+async def test_naming_another_users_private_file_finds_nothing(async_client, test_user, test_user_2, qa_env, strict_thresholds):
+    await _upload(async_client, test_user_2, B_PRIVATE, "roadmap.txt")
+
+    r = await _ask(async_client, test_user, "Summarize the key points in roadmap.txt")
+
+    body = r.json()
+    assert body["insufficient"] is True and body["sources"] == []
+    assert "falcon" not in json.dumps(body).lower()
+    assert qa_env == []
+
+
+def test_file_is_named_by_full_name_or_name_without_extension():
+    assert qa._mentions("Summarize the key points in Sample_Document.TXT", "sample_document.txt")
+    assert qa._mentions("what does aether_link_project_guide say about docker?", "Aether_Link_Project_Guide.pdf")
+    assert not qa._mentions("what is a doc?", "doc.txt")  # names under 4 letters need the extension

@@ -13,6 +13,7 @@ from backend.app.services.clamav import (
     InfectedFileError,
     scan_and_quarantine,
 )
+from backend.app.services.document_state import DocumentDeletedError
 from backend.app.services.document_ingest import (
     UserQuarantinedError,
     document_error_message,
@@ -182,6 +183,10 @@ async def _process_document_locked(
             user_id,
             document_id,
         )
+        return False
+    except DocumentDeletedError:
+        await db.rollback()
+        logger.info("Indexing stopped: document %s was deleted while it was processed", document_id)
         return False
     except ProcessingTimeLimitExceeded:
         logger.warning("Processing of document %s passed its %s s time limit", document_id, limit)

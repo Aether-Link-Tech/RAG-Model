@@ -25,6 +25,7 @@ from backend.app.core.config import settings
 from backend.app.models.document import Document
 from backend.app.models.document_image import DocumentImage
 from backend.app.services import audit_log
+from backend.app.services.document_state import DocumentDeletedError, ensure_document_exists
 from backend.app.services.ocr import OCRFailure, get_ocr_client
 from backend.app.services.storage_paths import (
     StorageVisibility,
@@ -157,6 +158,12 @@ async def process_document_images(db: AsyncSession, document: Document, layout: 
     batch = max(1, settings.OCR_BATCH_SIZE)
     for start in range(0, len(pending), batch):
         indexes = pending[start:start + batch]
+        try:
+            await ensure_document_exists(db, document.id)  # AL-422: stop if it was deleted
+        except DocumentDeletedError:
+            for row in rows.values():
+                Path(row.file_path).unlink(missing_ok=True)
+            raise
         remaining = deadline - time.monotonic()
         if client is None:
             for index in indexes:

@@ -25,6 +25,7 @@ def both_providers(monkeypatch):
     monkeypatch.setattr(settings, "GROQ_BASE_URL", "https://groq.test/openai/v1")
     monkeypatch.setattr(settings, "GROQ_MODEL", "groq-model")
     monkeypatch.setattr(settings, "GROQ_REASONING_EFFORT", "none")
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_MODELS", "")  # extra Groq models: own tests
     monkeypatch.setattr(settings, "ALIBABA_API_KEY", ALIBABA_KEY)
     monkeypatch.setattr(settings, "ALIBABA_BASE_URL", "https://alibaba.test/compatible-mode/v1")
     monkeypatch.setattr(settings, "ALIBABA_MODEL", "qwen-test")
@@ -261,3 +262,67 @@ async def test_ollama_can_still_be_listed_for_offline_work(monkeypatch):
     body = json.loads(seen[0].content)
     assert body["keep_alive"] == "5m" and body["options"]["num_predict"] == 8
     assert "authorization" not in seen[0].headers
+
+
+# ------------------------------------------------------------------ extra Groq models
+
+@pytest.fixture
+def groq_fallback(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b, groq-model")
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_REASONING_EFFORT", "low")
+
+
+def model_of(request: httpx.Request) -> str:
+    return json.loads(request.content)["model"]
+
+
+def test_extra_groq_models_come_after_groq_model_and_before_alibaba(groq_fallback):
+    chain = [(p.name, p.model, p.fallback) for p in llm.providers()]
+    assert chain == [  # the primary model listed again is not added twice
+        ("groq", "groq-model", False),
+        ("groq", "openai/gpt-oss-120b", True),
+        ("alibaba", "qwen-test", False),
+    ]
+
+
+async def test_groq_limit_switches_to_the_extra_groq_model(groq_fallback, monkeypatch, no_sleep):
+    def handler(request):
+        if model_of(request) == "groq-model":
+            return httpx.Response(429, json={"error": {"message": "Rate limit reached for requests per day"}})
+        return answer("From gpt-oss")
+    seen = route(monkeypatch, handler)
+
+    assert await llm.complete(MESSAGES, retries=0, model="groq-model") == "From gpt-oss"
+    bodies = [json.loads(r.content) for r in seen]
+    assert [b["model"] for b in bodies] == ["groq-model", "openai/gpt-oss-120b"]
+    assert bodies[0]["reasoning_effort"] == "none"
+    assert bodies[1]["reasoning_effort"] == "low"  # gpt-oss has no "none" level
+
+
+async def test_stream_switches_to_the_extra_groq_model(groq_fallback, monkeypatch):
+    def handler(request):
+        if model_of(request) == "groq-model":
+            return httpx.Response(429)
+        return sse("Leave is 20 days ", "【", "1", "】.")
+    route(monkeypatch, handler)
+
+    assert "".join([p async for p in llm.stream(MESSAGES)]) == "Leave is 20 days [1]."
+
+
+def test_wide_citation_markers_are_normalized():
+    assert llm.normalize_markers("Yes 【1】 and 【2, 3】.") == "Yes [1] and [2, 3]."
+    assert llm.normalize_markers("No markers [1].") == "No markers [1]."
+
+
+def test_marker_stream_holds_a_split_marker_and_releases_plain_brackets():
+    stream = llm._MarkerStream()
+    assert stream.feed("Answer 【") == "Answer "
+    assert stream.feed("12") == ""
+    assert stream.feed("】 done") == "[12] done"
+    assert stream.feed("odd 【 bracket") == "odd "
+    assert stream.flush() == "【 bracket"
+
+
+async def test_complete_normalizes_wide_markers(both_providers, monkeypatch):
+    route(monkeypatch, lambda request: answer("Twenty days 【1】."))
+    assert await llm.complete(MESSAGES) == "Twenty days [1]."

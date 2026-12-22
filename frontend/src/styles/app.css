@@ -1106,6 +1106,9 @@
 
 .modal {
   width: min(460px, 100%);
+  /* Long content (e.g. many cited sources) scrolls inside the pop-up, not off screen. */
+  max-height: calc(100dvh - 2 * var(--space-4));
+  overflow-y: auto;
   padding: var(--space-6);
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);

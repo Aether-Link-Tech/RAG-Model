@@ -646,6 +646,11 @@ def _run_sandbox_ocr(layout: dict) -> dict:
 
     lang = os.environ.get("OCR_ADAPTIVE_LANG", "eng")
     fmt = os.environ.get("OCR_ADAPTIVE_FORMAT", "lines")
+    # "auto": Tesseract, with RapidOCR for weak regions or pictures Tesseract cannot read.
+    # "tesseract": Tesseract only, the light retry after an out-of-memory or timed-out pass.
+    engine = os.environ.get("OCR_ADAPTIVE_ENGINE", "auto").strip().lower()
+    if engine not in ("auto", "tesseract"):
+        engine = "auto"
     try:
         budget = float(os.environ.get("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     except ValueError:
@@ -672,7 +677,7 @@ def _run_sandbox_ocr(layout: dict) -> dict:
             }
             continue
         try:
-            result = ocr_pipeline.run(raw, lang=lang, engine="auto")
+            result = ocr_pipeline.run(raw, lang=lang, engine=engine)
             text = ocr_pipeline.render(result, fmt)
             item["ocr"] = {
                 "text": text,

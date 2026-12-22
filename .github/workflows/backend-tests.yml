@@ -62,7 +62,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Build parser sandbox image
-        run: docker build --build-context ocr_pipeline=backend/app/services/ocr_pipeline -t rag-parser-sandbox:latest docker/parser
+        run: docker build -t rag-parser-sandbox:latest docker/parser
 
       # Every owner writes their own migration: fail early, with a clear fix, if two of them
       # were added on top of the same parent (two Alembic heads).

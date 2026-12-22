@@ -17,6 +17,8 @@ _WHISPER_DIR = Path(__file__).resolve().parents[2] / "docker" / "whisper"
 if str(_WHISPER_DIR) not in sys.path:
     sys.path.insert(0, str(_WHISPER_DIR))
 
+pytest.importorskip("cv2")
+
 import ocr_pipeline  # noqa: E402
 import pdf_ocr  # noqa: E402
 from ocr_pipeline import (  # noqa: E402

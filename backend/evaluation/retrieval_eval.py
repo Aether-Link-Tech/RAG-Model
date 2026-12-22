@@ -22,7 +22,7 @@ from typing import Sequence
 import chromadb
 
 from backend.app.core.config import settings
-from backend.app.services.chunking import split_text
+from backend.app.services.text_chunking import split_text
 from backend.app.services.embedding import embed_query, embed_texts
 from backend.app.services.keyword_search import Bm25Index
 from backend.app.services.keyword_tokenizer import tokenize

@@ -59,6 +59,17 @@ def test_passages_are_taken_in_relevance_order_within_budget():
     assert total <= budget + 12
 
 
+def test_prepare_keeps_the_closest_passages_whatever_the_input_order(monkeypatch):
+    """#110 review: passages given out of order must not push the best match past K."""
+    monkeypatch.setattr(settings, "QA_RETRIEVAL_K", 2)
+    found = [_p(i, f"Filler passage number {i}.", distance=0.30) for i in range(1, 5)]
+    found.append(_p(9, "The audit deadline is 30 June.", distance=0.05))
+
+    prepared = qa.prepare_from_passages("When is the audit deadline?", found)
+
+    assert prepared.passages[0].chunk_id == "c9"
+
+
 def test_budget_is_never_exceeded_and_cut_is_at_a_sentence_end():
     long = " ".join(f"Sentence number {i} explains a rule." for i in range(200))
     chosen = select_passages([_p(1, long)], 120)

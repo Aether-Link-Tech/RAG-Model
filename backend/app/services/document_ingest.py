@@ -23,7 +23,9 @@ from backend.app.services.chunking import has_enough_text, split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
+    ParserResourceLimitError,
     ParserSandboxError,
+    ParserTimeoutError,
     PreviewBuildError,
     SafePreview,
     UnsupportedDocumentError,
@@ -173,19 +175,44 @@ async def _extract_document_content(
                 )
             except ParserCancelledError:
                 raise
-            except ParserSandboxError:
-                if image or not settings.OCR_ENABLED:
+            except ParserSandboxError as first_error:
+                if not settings.OCR_ENABLED:
                     raise
-                # A PDF/DOCX whose pictures are too slow or too big to OCR inside the sandbox
-                # (timeout, memory limit) keeps its text: read the layout again without images.
-                logger.warning(
-                    "Image OCR pass failed for document %s; indexing its text without image text",
-                    document.id,
-                    exc_info=True,
-                )
-                layout = await asyncio.to_thread(
-                    extract_layout, *layout_args, **layout_kwargs, include_images=False
-                )
+                layout = None
+                if isinstance(first_error, (ParserResourceLimitError, ParserTimeoutError)):
+                    # The OCR fallback engine (RapidOCR, ~300 MB of models) re-reads regions
+                    # Tesseract read poorly; on a hard picture that can pass the sandbox's
+                    # memory or time limit. Read the pictures again with Tesseract only.
+                    logger.warning(
+                        "Image OCR pass hit the sandbox limit for document %s; retrying with Tesseract only",
+                        document.id,
+                    )
+                    try:
+                        layout = await asyncio.to_thread(
+                            extract_layout,
+                            *layout_args,
+                            **layout_kwargs,
+                            include_images=True,
+                            ocr_fallback=False,
+                        )
+                    except ParserCancelledError:
+                        raise
+                    except ParserSandboxError:
+                        if image:
+                            raise
+                if layout is None:
+                    if image:
+                        raise first_error
+                    # A PDF/DOCX whose pictures cannot be OCR'd inside the sandbox keeps its
+                    # text: read the layout again without images.
+                    logger.warning(
+                        "Image OCR pass failed for document %s; indexing its text without image text",
+                        document.id,
+                        exc_info=True,
+                    )
+                    layout = await asyncio.to_thread(
+                        extract_layout, *layout_args, **layout_kwargs, include_images=False
+                    )
         except ParserCancelledError:
             raise
         except DocumentParserError:

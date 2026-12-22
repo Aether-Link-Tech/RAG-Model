@@ -65,6 +65,10 @@ class ParserTimeoutError(ParserSandboxError, TimeoutError):
     """Raised when sandboxed parsing exceeds the maximum execution timeout (60s)."""
 
 
+class ParserResourceLimitError(ParserSandboxError):
+    """The sandbox was killed for using too much memory (exit 137, OOM)."""
+
+
 class ParserOutputLimitExceededError(ParserSandboxError, ValueError):
     """Raised when extracted document text exceeds the configured maximum byte limit."""
 
@@ -92,6 +96,7 @@ def build_docker_run_command(
     cpu_limit: Optional[str] = None,
     input_mode: Optional[str] = None,
     parser_mode: str = "text",
+    ocr_fallback: bool = True,
 ) -> list[str]:
     """Construct hardened docker run invocation for document parsing (AL-163 & AL-164).
 
@@ -171,6 +176,12 @@ def build_docker_run_command(
             "-e",
             f"OCR_WORKERS={os.getenv('OCR_SANDBOX_WORKERS', '1')}",
         ]
+        if not ocr_fallback:
+            # Tesseract only: RapidOCR loads ONNX models (~300 MB) and re-reads weak regions,
+            # which pushed a 356x547 picture past the 512 MB limit (667 MB). Tesseract alone
+            # read it with 66 MB. The engine setting also stops "auto" from handing a picture
+            # without Tesseract text to RapidOCR, which an empty fallback list does not.
+            cmd += ["-e", "OCR_ADAPTIVE_ENGINE=tesseract"]
     mode = (input_mode or settings.PARSER_INPUT_MODE or "mount").lower()
     if mode == "stdin":
         suffix = Path(container_input_path).suffix.lower()
@@ -435,6 +446,7 @@ def extract_text_sandboxed(
     max_output_bytes: Optional[int] = None,
     cancel_event: Optional[threading.Event] = None,
     parser_mode: str = "text",
+    ocr_fallback: bool = True,
 ) -> str:
     """Execute text extraction inside an isolated Docker container with resource limits."""
     resolved_path, safe_name = _validate_parser_input_path(
@@ -458,6 +470,7 @@ def extract_text_sandboxed(
         memory_limit=memory_limit,
         cpu_limit=cpu_limit,
         parser_mode=parser_mode,
+        ocr_fallback=ocr_fallback,
     )
 
     if not use_stdin:
@@ -541,7 +554,7 @@ def extract_text_sandboxed(
         _kill_and_remove_container(container_name)
         if proc.returncode == 137:
             logger.error("Sandbox container %s terminated by OOM/SIGKILL", container_name)
-            raise ParserSandboxError("Parser container terminated due to resource limit (OOM)")
+            raise ParserResourceLimitError("Parser container terminated due to resource limit (OOM)")
         if proc.returncode == 2:
             raise UnsupportedDocumentError(
                 UNSUPPORTED_MESSAGE
@@ -680,12 +693,14 @@ def extract_layout(
     visibility: StorageVisibility = "private",
     cancel_event: Optional[threading.Event] = None,
     include_images: bool = True,
+    ocr_fallback: bool = True,
 ) -> dict:
     """Text blocks and embedded images in reading order (see docker/parser/runner.py).
 
     Runs in the same hardened sandbox as extract_text. When requested, images come back
     base64-encoded in the JSON output, capped by the runner (40 images, 20 MB) and by
     PARSER_LAYOUT_MAX_OUTPUT_BYTES. Fails closed like extract_text.
+    ocr_fallback=False runs the sandbox OCR with Tesseract only (no RapidOCR at all).
     """
     import json
 
@@ -706,6 +721,7 @@ def extract_layout(
             cancel_event=cancel_event,
             max_output_bytes=settings.PARSER_LAYOUT_MAX_OUTPUT_BYTES,
             parser_mode="layout" if include_images else "structure",
+            ocr_fallback=ocr_fallback,
         )
         try:
             layout = json.loads(raw)

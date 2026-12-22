@@ -29,6 +29,7 @@ from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
     ParserOutputLimitExceededError,
+    ParserResourceLimitError,
     ParserSandboxError,
     ParserTimeoutError,
     UnsupportedDocumentError,
@@ -488,7 +489,7 @@ def test_extract_text_sandboxed_oom_killed_exit_code_137(tmp_path):
          patch("backend.app.services.document_parser._communicate_with_limits", return_value=("", "Killed\n")), \
          patch("backend.app.services.document_parser._kill_and_remove_container") as mock_cleanup:
 
-        with pytest.raises(ParserSandboxError, match="resource limit \\(OOM\\)"):
+        with pytest.raises(ParserResourceLimitError, match="resource limit \\(OOM\\)"):
             extract_text_sandboxed(sample_file, "application/pdf", "bomb.pdf")
 
         mock_cleanup.assert_called_once()
@@ -1207,3 +1208,46 @@ class TestDockerSandboxIntegration:
         finally:
             if proof_file.exists():
                 proof_file.unlink()
+
+
+def test_tesseract_only_mode_turns_off_the_ocr_fallback_engines(monkeypatch):
+    """The retry after an out-of-memory OCR pass runs without RapidOCR; hardening is unchanged."""
+    monkeypatch.setattr(settings, "OCR_ENABLED", True)
+    common = dict(
+        container_name="test-parser-tesseract-only",
+        host_file_path="/host/data/scan.pdf",
+        container_input_path="/input/scan.pdf",
+        mime_type="application/pdf",
+        parser_mode="layout",
+    )
+    default = build_docker_run_command(**common)
+    light = build_docker_run_command(**common, ocr_fallback=False)
+
+    envs = lambda cmd: [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]  # noqa: E731
+    assert "OCR_ADAPTIVE_ENGINE=tesseract" not in envs(default)
+    assert "OCR_ADAPTIVE_ENGINE=tesseract" in envs(light)
+    for flag in ("--network", "--read-only", "--memory", "--cap-drop", "--pids-limit", "--user"):
+        assert light[light.index(flag) + 1] == default[default.index(flag) + 1]
+
+
+@pytest.mark.parametrize("setting, expected", [(None, "auto"), ("tesseract", "tesseract"), ("florence-2", "auto")])
+def test_runner_reads_the_ocr_engine_setting(monkeypatch, setting, expected):
+    """OCR_ADAPTIVE_ENGINE=tesseract keeps RapidOCR out entirely; unknown values fall back to auto."""
+    import base64
+    import sys
+    import types
+
+    seen: list[str] = []
+    fake = types.ModuleType("ocr_pipeline")
+    fake.run = lambda raw, lang, engine: (seen.append(engine), types.SimpleNamespace(quality=0.9, primary_engine="tesseract"))[1]
+    fake.render = lambda result, fmt: "text"
+    monkeypatch.setitem(sys.modules, "ocr_pipeline", fake)
+    if setting is None:
+        monkeypatch.delenv("OCR_ADAPTIVE_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("OCR_ADAPTIVE_ENGINE", setting)
+
+    layout = runner._run_sandbox_ocr({"images": [{"data": base64.b64encode(b"png").decode()}]})
+
+    assert seen == [expected]
+    assert layout["images"][0]["ocr"]["error"] is None

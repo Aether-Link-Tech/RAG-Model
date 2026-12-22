@@ -48,12 +48,15 @@ services:
     build:
       context: docker/parser
       dockerfile: Dockerfile
+      additional_contexts:
+        ocr_pipeline: backend/app/services/ocr_pipeline
     image: rag-parser-sandbox:latest
     profiles:
       - parser-build
 
   clamav:
     image: clamav/clamav:1.4
+    platform: linux/amd64
     container_name: rag_clamav
     restart: unless-stopped
     ports:
@@ -62,6 +65,22 @@ services:
       - clamav_data:/var/lib/clamav
     environment:
       - CLAMD_CONF_StreamMaxLength=30M
+
+  whisper:
+    build:
+      context: docker/whisper
+      dockerfile: Dockerfile
+      additional_contexts:
+        ocr_pipeline: backend/app/services/ocr_pipeline
+    container_name: rag_whisper
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WHISPER_PORT:-9000}:9000"
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+    volumes:
+      - whisper_cache:/root/.cache/whisper
+      - hf_cache:/root/.cache/huggingface
 
   ollama:
     build:
@@ -300,3 +319,4 @@ volumes:
   caddy_data:
   caddy_config:
   integrity_reports:
+  whisper_cache:

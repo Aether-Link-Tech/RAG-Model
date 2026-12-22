@@ -41,7 +41,7 @@ async def quarantine_user(user_id: uuid.UUID | str, reason: str, ip_address: str
             result = await session.execute(
                 update(User)
                 .where(User.id == target_id, User.status == "active", User.is_deleted.is_(False))
-                .values(status="quarantined")
+                .values(status="quarantined", wipe_in_progress=False)
                 .returning(User.id)
             )
             changed = result.scalar_one_or_none() is not None

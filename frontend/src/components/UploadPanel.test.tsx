@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import UploadPanel from './UploadPanel';
 import { ToastProvider } from './Toast';
+import { UploadManagerProvider } from './UploadManager';
 import { POLL_INTERVAL_MS } from '../hooks/useUploadQueue';
 import type { Document, UploadCheckResponse } from '../types';
 
@@ -43,7 +44,9 @@ function renderPanel() {
   const onUpdated = vi.fn();
   render(
     <ToastProvider>
-      <UploadPanel onUploaded={onUploaded} onUpdated={onUpdated} />
+      <UploadManagerProvider userId="me">
+        <UploadPanel onUploaded={onUploaded} onUpdated={onUpdated} />
+      </UploadManagerProvider>
     </ToastProvider>,
   );
   return { onUploaded, onUpdated, input: screen.getByTestId('file-input') };

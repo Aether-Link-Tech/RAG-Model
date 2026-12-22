@@ -1,0 +1,377 @@
+[
+  {
+    "id": "regression_university_assignment",
+    "path": "regression/university_assignment.jpg",
+    "category": "printed",
+    "conditions": [
+      "highlighted_headings",
+      "numbered_list",
+      "bullets"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "SFWE343 - Cryptography and Network Security\nTerm Project: Security Analysis and Secure System Design\n1. Project Purpose\nThe purpose of this project is to apply the concepts learned in Cryptography and Network Security to a realistic information system or security scenario.\nStudents are expected to analyze security threats, identify relevant security requirements, and propose appropriate cryptographic and network security controls.\nThis is primarily an analysis, design and presentation project. A complete software implementation is not required.\n2. Group Structure\nStudents should work in groups of 2-3 students.\nEach group should select one system or security scenario.\nAll group members must participate in the project and presentation.\n3. Project Topic\nEach group should select one of the following application areas:\n1. Online Banking System\n2. University Student Portal\n3. Hospital / Electronic Health Record System\n4. E-Commerce System\n5. Secure Messaging System\n6. Cloud Storage System\n7. Small Company / Enterprise Network\n8. Smart Home or IoT System\n9. Online Examination System\n10. Learning Management System\n11. Student Information System\n12. Another security-related system approved by the instructor",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "SFWE343"
+      },
+      {
+        "type": "heading",
+        "text": "1. Project Purpose"
+      },
+      {
+        "type": "heading",
+        "text": "2. Group Structure"
+      },
+      {
+        "type": "list",
+        "text": "Students should work in groups"
+      },
+      {
+        "type": "heading",
+        "text": "3. Project Topic"
+      },
+      {
+        "type": "list",
+        "text": "Online Banking System"
+      }
+    ]
+  },
+  {
+    "id": "regression_wedding_invitation",
+    "path": "regression/wedding_invitation.webp",
+    "category": "decorative",
+    "conditions": [
+      "cursive_font",
+      "floral_border",
+      "pastel_background"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "SAVE THE DATE\nMuhammad Patel\n&\nHannah Morales\nWe want to share happiness with our loved ones.\nCome and celebrate our wedding.\nJANUARY\nSUNDAY 26 AT 09 PM\n123 ANYWHERE ST., ANY\nCITY, ST 12345",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "SAVE THE DATE"
+      },
+      {
+        "type": "paragraph",
+        "text": "We want to share happiness"
+      }
+    ]
+  },
+  {
+    "id": "printed_clean_dev",
+    "path": "generated/printed_clean_dev.png",
+    "category": "printed",
+    "conditions": [
+      "clean"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "paragraph",
+        "text": "All service latency targets"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  },
+  {
+    "id": "printed_highlighted_unseen",
+    "path": "generated/printed_highlighted_unseen.png",
+    "category": "printed",
+    "conditions": [
+      "highlighted_headings"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Clinical Trial Protocol Summary\nParticipants receive randomized double-blind treatment.\nFollow-up visits occur every four weeks.\n1. Confirm informed consent\n2. Record baseline vitals\n3. Schedule lab panel",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Clinical Trial Protocol Summary"
+      },
+      {
+        "type": "list",
+        "text": "Confirm informed consent"
+      }
+    ]
+  },
+  {
+    "id": "table_ruled_dev",
+    "path": "generated/table_ruled_dev.png",
+    "category": "table",
+    "conditions": [
+      "ruled_grid"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Service Region Uptime\nGateway us-east-1 99.98%\nSearch eu-west-1 99.95%\nBilling ap-south-1 99.99%",
+    "expected_blocks": [
+      {
+        "type": "table",
+        "text": "Gateway"
+      }
+    ]
+  },
+  {
+    "id": "table_invoice_unseen",
+    "path": "generated/table_invoice_unseen.png",
+    "category": "table",
+    "conditions": [
+      "ruled_grid"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Item Qty Price\nNotebook 12 $48.00\nMarker 24 $18.50\nBinder 8 $32.00",
+    "expected_blocks": [
+      {
+        "type": "table",
+        "text": "Notebook"
+      }
+    ]
+  },
+  {
+    "id": "multicolumn_dev",
+    "path": "generated/multicolumn_dev.png",
+    "category": "multi_column",
+    "conditions": [
+      "two_columns"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Column One Overview\nFirst paragraph starts on the left.\nReading order should finish left\nbefore moving to the right side.\nColumn Two Details\nSecond section begins on the right.\nMetrics are summarized below.\nAll values are verified daily.",
+    "expected_blocks": [
+      {
+        "type": "paragraph",
+        "text": "Column One Overview"
+      },
+      {
+        "type": "paragraph",
+        "text": "Column Two Details"
+      }
+    ]
+  },
+  {
+    "id": "multicolumn_unseen",
+    "path": "generated/multicolumn_unseen.png",
+    "category": "multi_column",
+    "conditions": [
+      "two_columns"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Abstract\nDistributed caching lowers database\nload across regional clusters.\nLatency drops by forty percent.\nConclusion\nReplication lag stays under ten\nmilliseconds at peak traffic.\nFuture work covers geo-sharding.",
+    "expected_blocks": [
+      {
+        "type": "paragraph",
+        "text": "Abstract"
+      },
+      {
+        "type": "paragraph",
+        "text": "Conclusion"
+      }
+    ]
+  },
+  {
+    "id": "receipt_dev",
+    "path": "generated/receipt_dev.png",
+    "category": "receipt",
+    "conditions": [
+      "clean"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "NORTHSIDE MARKET\nDate: 2026-04-12\nReceipt #48291\nEspresso Beans $14.50\nOat Milk $4.25\nSourdough Loaf $6.75\nSubtotal $25.50\nTax $2.04\nTotal $27.54",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "NORTHSIDE MARKET"
+      }
+    ]
+  },
+  {
+    "id": "receipt_unseen",
+    "path": "generated/receipt_unseen.png",
+    "category": "receipt",
+    "conditions": [
+      "clean"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "METRO HARDWARE\nInvoice #90112\nDate: 2026-09-03\nHex Bolts Pack $9.80\nSteel Washer Set $5.40\nTotal Due $15.20",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "METRO HARDWARE"
+      }
+    ]
+  },
+  {
+    "id": "screenshot_dark_dev",
+    "path": "generated/screenshot_dark_dev.png",
+    "category": "screenshot",
+    "conditions": [
+      "dark_background"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Deployment Pipeline Status\nBuild #1042 completed in 38 seconds.\nAll 128 unit tests passed without errors.\nProduction rollout is healthy.",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Deployment Pipeline Status"
+      }
+    ]
+  },
+  {
+    "id": "screenshot_dark_unseen",
+    "path": "generated/screenshot_dark_unseen.png",
+    "category": "screenshot",
+    "conditions": [
+      "dark_background"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Cluster Alert Summary\nNode worker-04 memory usage reached 82 percent.\nAutoscaler scheduled two replacement pods.",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Cluster Alert Summary"
+      }
+    ]
+  },
+  {
+    "id": "decorative_poster_unseen",
+    "path": "generated/decorative_poster_unseen.png",
+    "category": "decorative",
+    "conditions": [
+      "pastel_background",
+      "border"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "AUTUMN SYMPHONY\nOCTOBER 18 AT 07 PM\nGrand Civic Auditorium\n450 Festival Avenue\nTickets available at the door",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "AUTUMN SYMPHONY"
+      }
+    ]
+  },
+  {
+    "id": "degraded_skew_dev",
+    "path": "generated/degraded_skew_dev.png",
+    "category": "degraded",
+    "conditions": [
+      "skew"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  },
+  {
+    "id": "degraded_blur_dev",
+    "path": "generated/degraded_blur_dev.png",
+    "category": "degraded",
+    "conditions": [
+      "blur"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  },
+  {
+    "id": "degraded_noise_dev",
+    "path": "generated/degraded_noise_dev.png",
+    "category": "degraded",
+    "conditions": [
+      "noise"
+    ],
+    "lang": "eng",
+    "split": "dev",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  },
+  {
+    "id": "degraded_low_res_unseen",
+    "path": "generated/degraded_low_res_unseen.png",
+    "category": "degraded",
+    "conditions": [
+      "low_res"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  },
+  {
+    "id": "degraded_low_contrast_unseen",
+    "path": "generated/degraded_low_contrast_unseen.png",
+    "category": "degraded",
+    "conditions": [
+      "low_contrast"
+    ],
+    "lang": "eng",
+    "split": "unseen",
+    "ground_truth": "Quarterly Engineering Review\nAll service latency targets were met during Q3.\nError budgets remain above ninety percent.\n1. Reduce cold start latency\n2. Migrate search index to v2\n3. Automate nightly backups",
+    "expected_blocks": [
+      {
+        "type": "heading",
+        "text": "Quarterly Engineering Review"
+      },
+      {
+        "type": "list",
+        "text": "Reduce cold start latency"
+      }
+    ]
+  }
+]

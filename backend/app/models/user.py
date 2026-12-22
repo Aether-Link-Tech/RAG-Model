@@ -58,6 +58,14 @@ class User(Base):
         server_default="0",
         nullable=False,
     )
+    # FR-073 / AL-263: True only while a wipe holds the quarantine it set itself, so the
+    # wipe gives 'active' back afterwards but never lifts a security quarantine.
+    wipe_in_progress: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

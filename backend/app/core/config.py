@@ -316,6 +316,7 @@ class Settings(BaseConfig):
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
+    OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "adaptive")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     # AL-421: one image per batch, so the budget is checked before every image. A running
     # batch cannot be interrupted, and a 4-image batch takes minutes on CPU.

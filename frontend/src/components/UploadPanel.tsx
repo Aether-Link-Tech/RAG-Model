@@ -1,17 +1,19 @@
 // FR-008 / FR-087 upload UI: choose or drop up to 10 files, private/public toggle (FR-077),
-// and one row per file with upload %, stage, reason and Retry (AL-359).
-import { useRef, useState, type DragEvent } from 'react';
+// and one row per file with upload %, stage, reason and Retry (AL-359). The list itself lives
+// in the app-wide UploadManager (AL-365), so it is the same on every page and survives leaving.
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { CircleHelp, CloudUpload, FileUp, Globe, Info, Lock, RotateCcw, X } from 'lucide-react';
 import Alert from './Alert';
 import Button from './Button';
 import FileIcon from './FileIcon';
 import RejectionDialog from './RejectionDialog';
 import { StatusBadge } from './Badges';
-import { useToast } from './Toast';
+import { useUploadManager } from './UploadManager';
 import { ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, UPLOAD_BATCH_MAX_FILES } from '../services/config';
-import { isFinished, useUploadQueue, type BatchResult, type UploadItem } from '../hooks/useUploadQueue';
+import { isFinished, type BatchResult, type UploadItem } from '../hooks/useUploadQueue';
 import { extensionOf, formatBytes } from '../utils/format';
-import type { Document, DocumentVisibility } from '../types';
+import { stageText } from '../utils/uploadStage';
+import type { Document } from '../types';
 
 interface Props {
   onUploaded: (doc: Document) => void; // a file was stored
@@ -19,33 +21,31 @@ interface Props {
   onFinished?: (result: BatchResult) => void; // every file of the batch was sent or refused
 }
 
-function stageText(item: UploadItem): string {
-  switch (item.status) {
-    case 'ready':
-      return 'Ready to upload';
-    case 'waiting':
-      return 'Waiting…';
-    case 'uploading':
-      return item.progress < 100 ? `Uploading… ${item.progress}%` : 'Saving…';
-    case 'queued':
-    case 'processing':
-    case 'indexed':
-    case 'failed':
-      return 'Uploaded'; // the status badge shows the processing stage
-    case 'rejected':
-      return item.doc ? 'Rejected' : 'Not uploaded'; // with a doc: the malware scan rejected it
-  }
-}
-
 export default function UploadPanel({ onUploaded, onUpdated, onFinished }: Props) {
-  const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
-  const queue = useUploadQueue({
-    onDocument: (doc, change) => (change === 'uploaded' ? onUploaded(doc) : onUpdated?.(doc)),
-  });
-  const [visibility, setVisibility] = useState<DocumentVisibility>('private');
+  const queue = useUploadManager();
+  const { visibility, setVisibility, subscribe, showPanel } = queue;
   const [dragging, setDragging] = useState(false);
   const [details, setDetails] = useState<string | null>(null);
+
+  // The page's callbacks, read when an upload started here finishes (it may have left by then).
+  const handlers = useRef({ onUploaded, onUpdated, onFinished });
+  const mounted = useRef(false);
+  useEffect(() => {
+    handlers.current = { onUploaded, onUpdated, onFinished };
+  });
+  useEffect(() => {
+    mounted.current = true;
+    const stopListening = subscribe((doc, change) =>
+      change === 'uploaded' ? handlers.current.onUploaded(doc) : handlers.current.onUpdated?.(doc),
+    );
+    const hidePanel = showPanel(); // the corner tray stays hidden while this list is shown
+    return () => {
+      mounted.current = false;
+      stopListening();
+      hidePanel();
+    };
+  }, [subscribe, showPanel]);
 
   const ready = queue.items.filter((item) => item.status === 'ready').length;
   const finished = queue.items.filter(isFinished).length;
@@ -57,30 +57,9 @@ export default function UploadPanel({ onUploaded, onUpdated, onFinished }: Props
     queue.add(Array.from(event.dataTransfer.files ?? []));
   }
 
-  function announce({ docs, rejected }: BatchResult) {
-    const total = docs.length + rejected;
-    const processingFailed = docs.filter((doc) => doc.status === 'failed');
-    if (total === 1 && docs.length === 1) {
-      const doc = docs[0];
-      if (doc.status === 'failed') {
-        // e.g. an image without enough readable text (FR-084): say why, don't claim success.
-        toast.error(`Could not process ${doc.filename}`, doc.error_message ?? 'Processing failed.');
-      } else {
-        toast.success('Uploaded', `${doc.filename} is ${doc.status === 'indexed' ? 'ready' : 'being processed'}.`);
-      }
-      return;
-    }
-    const problems = rejected + processingFailed.length;
-    if (!problems) toast.success('Uploaded', `${docs.length} files were uploaded.`);
-    else if (total > 1) toast.error(`${problems} of ${total} files had a problem`, 'The upload list shows the reason for each file.');
-  }
-
   async function upload() {
-    const result = await queue.start(visibility);
-    if (!result) return;
-    announce(result);
-    setVisibility('private');
-    onFinished?.(result);
+    const result: BatchResult | null = await queue.upload();
+    if (result && mounted.current) handlers.current.onFinished?.(result);
   }
 
   function chooseAnother(id: string) {
@@ -203,7 +182,7 @@ export default function UploadPanel({ onUploaded, onUpdated, onFinished }: Props
       </Button>
 
       <RejectionDialog
-        rejection={detailsItem?.rejection ? { ...detailsItem.rejection, filename: detailsItem.file.name } : null}
+        rejection={detailsItem?.rejection ? { ...detailsItem.rejection, filename: detailsItem.name } : null}
         onClose={() => setDetails(null)}
         onChooseAnother={() => detailsItem && chooseAnother(detailsItem.id)}
         onRetry={() => {
@@ -224,8 +203,9 @@ interface RowProps {
 }
 
 function UploadRow({ item, busy, onRemove, onRetry, onDetails }: RowProps) {
-  const name = item.file.name;
-  const canRetry = (item.status === 'rejected' && item.rejection?.retryable) || (item.status === 'failed' && item.doc);
+  const name = item.name;
+  const canRetry =
+    (item.status === 'rejected' && item.rejection?.retryable && item.file) || (item.status === 'failed' && item.doc);
   const canRemove = item.status !== 'waiting' && item.status !== 'uploading';
 
   return (
@@ -234,7 +214,7 @@ function UploadRow({ item, busy, onRemove, onRetry, onDetails }: RowProps) {
       <div className="upload-row__meta">
         <strong title={name}>{name}</strong>
         <span className="muted" data-testid="upload-row-stage">
-          {formatBytes(item.file.size)} · {extensionOf(name).slice(1).toUpperCase()} · {stageText(item)}
+          {formatBytes(item.size)} · {extensionOf(name).slice(1).toUpperCase()} · {stageText(item)}
         </span>
         {item.status === 'uploading' && (
           <div

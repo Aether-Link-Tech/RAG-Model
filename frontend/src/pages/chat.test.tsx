@@ -146,6 +146,31 @@ describe('redesigned chat workspace', () => {
     expect(await screen.findByText(/Full-time staff receive/)).toBeInTheDocument();
   });
 
+  it('lists the cited sources in the Sources pop-up', async () => {
+    vi.mocked(chatService.ask).mockResolvedValue({
+      conversation_id: 'c1',
+      message_id: 'm1',
+      answer: 'Leave is 20 days per year [1].',
+      sources: [
+        {
+          marker: 1, document_id: 'd1', document_name: 'Handbook.pdf', page: 2, section: null,
+          source_type: 'text', text: 'Full-time staff receive 20 days of paid leave.', score: 0.91,
+          highlight: '20 days of paid leave',
+        },
+      ],
+      insufficient: false, uncertain: false, claims: [], removed_claims: 0,
+      injection_detected: false, uncertain_reason: null, comparison: null,
+    });
+
+    renderAt('/chat');
+    await userEvent.click(await screen.findByRole('button', { name: /Summarize Handbook\.pdf/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /Show sources/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Cited Sources/i });
+    expect(within(dialog).getByText('Handbook.pdf')).toBeInTheDocument();
+    expect(within(dialog).getByText(/^For: /)).toBeInTheDocument();
+  });
+
   it('respects Private Docs and Public Knowledge scope toggles', async () => {
     vi.mocked(chatService.ask).mockResolvedValue({
       conversation_id: 'c2',

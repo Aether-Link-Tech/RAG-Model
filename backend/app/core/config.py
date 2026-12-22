@@ -157,6 +157,18 @@ class Settings(BaseConfig):
     REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
     REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
 
+    # Conversation context prioritization (FR-040 / AL-337–AL-339)
+    CONVERSATION_RECENT_TURNS: int = int(os.getenv("CONVERSATION_RECENT_TURNS", "6"))
+    CONVERSATION_MAX_RELEVANT_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_RELEVANT_TURNS", "6")
+    )
+    CONVERSATION_MAX_CONTEXT_TOKENS: int = int(
+        os.getenv("CONVERSATION_MAX_CONTEXT_TOKENS", "1500")
+    )
+    CONVERSATION_MAX_HISTORY_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_HISTORY_TURNS", "50")
+    )
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))

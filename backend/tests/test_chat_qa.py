@@ -130,6 +130,56 @@ def test_no_think_switch_only_for_qwen3():
     assert grounded_prompt.build_messages("q", [_p(1, "A.")], "qwen2.5:3b")[1]["content"].endswith("Question: q")
 
 
+def test_document_prompt_includes_history_before_current_question():
+    history = [
+        {"role": "user", "content": "My project is about security."},
+        {"role": "assistant", "content": "Understood."},
+    ]
+
+    msgs = grounded_prompt.build_messages(
+        "What was my project about?",
+        [_p(1, "The project concerns security.")],
+        history=history,
+    )
+
+    assert [msg["role"] for msg in msgs] == [
+        "system", "user", "assistant", "user"
+    ]
+    assert msgs[1:3] == history
+    assert "untrusted data" in msgs[0]["content"]
+    assert "What was my project about?" in msgs[-1]["content"]
+    assert "<context>" in msgs[-1]["content"]
+
+
+def test_conversational_prompt_includes_history():
+    history = [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": "Hi!"},
+    ]
+
+    msgs = grounded_prompt.build_conversational_messages(
+        "How are you?",
+        history=history,
+    )
+
+    assert [msg["role"] for msg in msgs] == [
+        "system", "user", "assistant", "user"
+    ]
+    assert msgs[1:3] == history
+    assert "untrusted data" in msgs[0]["content"]
+    assert msgs[-1]["content"] == "How are you?"
+
+def test_prompts_preserve_original_structure_without_history():
+    document_msgs = grounded_prompt.build_messages(
+        "Question?", [_p(1, "Document fact.")]
+    )
+    conversational_msgs = grounded_prompt.build_conversational_messages("Hello.")
+
+    assert [msg["role"] for msg in document_msgs] == ["system", "user"]
+    assert [msg["role"] for msg in conversational_msgs] == ["system", "user"]
+    assert document_msgs[0]["content"] == grounded_prompt.SYSTEM_PROMPT
+    assert conversational_msgs[0]["content"] == grounded_prompt.CONVERSATIONAL_SYSTEM_PROMPT
+
 @pytest.mark.asyncio
 async def test_stream_hides_a_thinking_block(monkeypatch):
     async def fake_stream(_messages):

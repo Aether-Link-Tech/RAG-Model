@@ -35,6 +35,7 @@ from backend.app.models.document import Document
 from backend.app.models.document_image import DocumentImage
 from backend.app.models.fingerprint import DocumentFingerprint
 from backend.app.services.document_images import image_folder
+from backend.app.services.document_previews import preview_file_path, preview_folder
 from backend.app.services import audit_log, near_duplicate
 from backend.app.services.document_ingest import index_document, is_user_active_for_indexing
 from backend.app.services.storage_paths import (
@@ -176,6 +177,8 @@ async def _publish_private_document_locked(
 
     old_id = found.id
     owner_id = found.user_id
+    old_preview_path = found.preview_path
+    old_preview_mime = found.preview_mime_type
     filename = found.filename
     old_path = found.file_path
     visibility = found.visibility
@@ -267,6 +270,10 @@ async def _publish_private_document_locked(
                 await _keep_fingerprint(db, new_document, fingerprint)
             if image_rows:
                 await _keep_images(db, owner_id, old_id, new_id, image_rows)
+            if old_preview_path:
+                new_document = await _keep_preview(
+                    db, new_document, owner_id, old_id, old_preview_path, old_preview_mime
+                )
     except Exception:
         logger.exception(
             "Publish: public indexing failed for new document %s (old document %s; "
@@ -332,6 +339,37 @@ async def _keep_images(db: AsyncSession, owner_id, old_id, new_id, rows: list[di
     except Exception:  # never fail a publish over image metadata
         logger.exception("Publish: could not move extracted images for %s", new_id)
         await _safe_rollback(db)
+
+
+async def _keep_preview(
+    db: AsyncSession,
+    document: Document,
+    owner_id: uuid.UUID,
+    old_id: uuid.UUID,
+    old_preview_path: str,
+    preview_mime_type: str | None,
+) -> Document:
+    """Move the safe preview copy to the public copy (FR-091 / AL-376).
+
+    Never fails a publish: without it the public document simply has no preview until it is
+    re-indexed.
+    """
+    ext = Path(old_preview_path).suffix.lstrip(".")
+    try:
+        old_file = preview_file_path(owner_id, old_id, ext, visibility="private")
+        new_file = preview_file_path(owner_id, document.id, ext, visibility="public")
+        if old_file.is_file():
+            preview_folder(owner_id, visibility="public", create=True)
+            old_file.rename(new_file)
+            document.preview_path = str(new_file)
+            document.preview_mime_type = preview_mime_type
+            await db.commit()
+            await db.refresh(document)
+    except Exception:
+        logger.exception("Publish: could not move the preview copy for %s", document.id)
+        await _safe_rollback(db)
+        document = (await db.execute(select(Document).where(Document.id == document.id))).scalar_one()
+    return document
 
 
 async def _keep_fingerprint(db: AsyncSession, document: Document, signature: bytes) -> None:

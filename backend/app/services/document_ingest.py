@@ -22,11 +22,16 @@ from backend.app.models.user import User
 from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
+    ParserCancelledError,
+    PreviewBuildError,
+    SafePreview,
     UnsupportedDocumentError,
+    build_preview,
     extract_layout,
     extract_text,
     is_image_document,
 )
+from backend.app.services.document_previews import write_preview
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
@@ -57,6 +62,19 @@ IMAGE_NOT_ENOUGH_TEXT_MESSAGE = (
 )
 IMAGE_OCR_OFF_MESSAGE = "Text recognition (OCR) is turned off, so images cannot be read right now."
 IMAGE_OCR_FAILED_MESSAGE = "Text recognition could not read this image right now. Please retry."
+
+
+PREVIEW_FAILED_MESSAGE = (
+    "A safe preview copy (proof) of this document could not be created, so the document "
+    "was not stored or indexed. Please upload it again."
+)
+
+
+class PreviewError(IngestError):
+    """FR-091 / AL-376: no safe preview copy, so the document is not kept as proof."""
+
+    def __init__(self) -> None:
+        super().__init__(PREVIEW_FAILED_MESSAGE)
 
 
 class ImageTextError(IngestError):
@@ -100,6 +118,8 @@ def _is_image(document: Document) -> bool:
 def document_error_message(exc: Exception) -> str:
     if isinstance(exc, ImageTextError):
         return exc.user_message
+    if isinstance(exc, PreviewError):
+        return PREVIEW_FAILED_MESSAGE
     if isinstance(exc, NearDuplicateError):
         return "A similar document already exists."
     if isinstance(exc, EmbeddingError):
@@ -214,6 +234,50 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         return await _index_document_locked(db, document, owner_id, document_id)
 
 
+async def build_safe_preview(document: Document, cancel_event: threading.Event) -> SafePreview:
+    """Build the safe preview copy in the sandbox (FR-091 / AL-376).
+
+    Runs before the file leaves staging. Any failure means the document is not kept: the
+    preview is the proof shown with answers, so a document without one is not indexed.
+    """
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    safe_file_path = str(
+        resolve_document_file_path(
+            document.user_id, document.file_path, visibility=visibility, must_exist=True
+        )
+    )
+    try:
+        return await asyncio.to_thread(
+            build_preview,
+            safe_file_path,
+            document.mime_type,
+            document.filename,
+            owner_id=document.user_id,
+            visibility=visibility,
+            cancel_event=cancel_event,
+        )
+    except ParserCancelledError:
+        raise
+    except (PreviewBuildError, UnsupportedDocumentError) as exc:
+        logger.warning("Safe preview could not be built for document %s: %s", document.id, exc)
+        raise PreviewError() from exc
+
+
+async def store_safe_preview(db: AsyncSession, document: Document, preview: SafePreview) -> None:
+    """Write the preview next to the verified original and record it (committed at once)."""
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    try:
+        path = await asyncio.to_thread(
+            write_preview, document.user_id, document.id, preview, visibility=visibility
+        )
+    except (OSError, UnsafeStoragePathError) as exc:
+        logger.exception("Safe preview could not be stored for document %s", document.id)
+        raise PreviewError() from exc
+    document.preview_path = path
+    document.preview_mime_type = preview.mime_type
+    await db.commit()
+
+
 async def promote_if_staged(db: AsyncSession, document: Document) -> None:
     """Move a staged upload into permanent storage and record the new path (FR-091).
 
@@ -263,9 +327,12 @@ async def _index_document_locked(
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
         await ensure_document_exists(db, document_id)  # AL-422
+        # FR-091 / AL-376: the sandbox also builds the safe preview copy shown as proof.
+        preview = await build_safe_preview(document, cancel_event)
         # FR-091: the file passed the malware scan and the sandbox parse; only now does it
-        # leave staging for permanent storage.
+        # leave staging for permanent storage, followed by its preview copy.
         await promote_if_staged(db, document)
+        await store_safe_preview(db, document, preview)
         full_text = _document_text(text, segments)
 
         # FR-081: compare with the caller's own and public documents. Documents without any

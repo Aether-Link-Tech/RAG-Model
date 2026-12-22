@@ -52,6 +52,7 @@ SEVERITY = {
 }
 # Files that belong to in-flight or staged operations, not to documents.
 _TRANSIENT_SUFFIXES = (".tmp", ".deleting")
+PREVIEW_SUFFIXES = (".pdf", ".png", ".jpg", ".txt")  # document_previews.PREVIEW_EXTENSIONS
 _PAGE = 500
 
 
@@ -213,15 +214,26 @@ def _is_document_image(path: Path, root: Path, docs: dict[uuid.UUID, DocumentRec
     doc = docs.get(doc_id) if doc_id else None
     if doc is None:
         return False
+    expected = (_namespace_folder(root, doc) / "images" / str(doc.id)).resolve()
+    return path.parent == expected
+
+
+def _is_document_preview(path: Path, root: Path, docs: dict[uuid.UUID, DocumentRecord]) -> bool:
+    """Safe preview copies (AL-376) live in <namespace folder>/previews/<document_id>.<ext>."""
+    doc_id = _uuid_or_none(path.stem)
+    doc = docs.get(doc_id) if doc_id else None
+    if doc is None or path.suffix.lower() not in PREVIEW_SUFFIXES:
+        return False
+    return path.parent == (_namespace_folder(root, doc) / "previews").resolve()
+
+
+def _namespace_folder(root: Path, doc: DocumentRecord) -> Path:
     if doc.visibility == "public":
         try:
-            base = public_storage_dir(base_dir=root, create=False)
+            return public_storage_dir(base_dir=root, create=False)
         except UnsafeStoragePathError:
-            base = root / "public" / "documents"
-    else:
-        base = owner_folders(root, doc.user_id)[0]
-    expected = (base / "images" / str(doc.id)).resolve()
-    return path.parent == expected
+            return root / "public" / "documents"
+    return owner_folders(root, doc.user_id)[0]
 
 
 def owner_folders(root: Path, user_id: uuid.UUID) -> tuple[Path, ...]:
@@ -304,7 +316,12 @@ def _check_files(report: Report, docs: dict[uuid.UUID, DocumentRecord], upload_d
         report.files_checked += 1
         if path.name.startswith(".") or path.name.endswith(_TRANSIENT_SUFFIXES):
             continue
-        if path.resolve() not in referenced and not _is_document_image(path.resolve(), root, docs):
+        resolved_path = path.resolve()
+        if (
+            resolved_path not in referenced
+            and not _is_document_image(resolved_path, root, docs)
+            and not _is_document_preview(resolved_path, root, docs)
+        ):
             report.issues.append(Issue("orphan_file", "File on disk is not referenced by any document",
                                        path=str(path.resolve())))
 

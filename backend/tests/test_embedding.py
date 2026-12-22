@@ -289,7 +289,10 @@ async def test_ingest_uses_parser_heading_for_ocr_context(monkeypatch) -> None:
 
     await document_ingest.index_document(db, document)
 
-    assert captured["texts"] == ["Document: report.pdf | Section: Results\nOCR text"]
+    assert captured["texts"] == [
+        "Document: report.pdf | Section: Results | Source: image (picture, screenshot or diagram)\n"
+        "Text read from the image by OCR:\nOCR text"
+    ]
     metadata = captured["metadatas"][0]
     assert metadata["section"] == "Results"
     assert metadata["page"] == 2

@@ -150,6 +150,84 @@ async def retrieve_from_documents(
     return [_to_passage(h) for h in hits if (h.document or "").strip()]
 
 
+# A question about a picture rather than about its words: "what does the image say",
+# "explain the diagram". "figure out" is a verb, not a figure.
+_IMAGE_REFERENCE = re.compile(
+    r"\b(?:images?|pictures?|pics?|photos?|photographs?|screen\s?shots?|diagrams?|"
+    r"figures?(?!\s+out\b)|charts?|graphs?|flow\s?charts?|infographics?|illustrations?|"
+    r"drawings?|scans?|scanned|posters?|snapshots?)\b",
+    re.IGNORECASE,
+)
+
+
+def refers_to_image(question: str) -> bool:
+    return bool(_IMAGE_REFERENCE.search(question or ""))
+
+
+async def own_documents(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    include_public: bool = True,
+    include_private: bool = True,
+    limit: int = 200,
+) -> list[str]:
+    """Ids of the caller's own indexed documents, newest first, within the chat's scope."""
+    if include_private and include_public:
+        scope = Document.user_id == user_id
+    elif include_private:
+        scope = and_(Document.user_id == user_id, Document.visibility == "private")
+    elif include_public:
+        scope = and_(Document.user_id == user_id, Document.visibility == "public")
+    else:
+        return []
+    try:
+        rows = (
+            await db.execute(
+                select(Document.id)
+                .where(Document.status == "indexed", scope)
+                .order_by(Document.created_at.desc())
+                .limit(limit)
+            )
+        ).all()
+    except Exception:
+        logger.warning("Could not list the caller's documents for an image question", exc_info=True)
+        return []
+    return [str(doc_id) for (doc_id,) in rows]
+
+
+async def retrieve_from_images(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    question: str,
+    include_public: bool = True,
+    include_private: bool = True,
+    n_results: int | None = None,
+) -> list[Passage]:
+    """Best text read from images (OCR chunks) in the caller's own documents.
+
+    Used when a question is about "the image" or "the diagram" and the normal search found
+    too little: OCR text holds only the words in the picture, so such a question shares few
+    words with it. Like a named file, the user said what to read, so there is no distance
+    cut-off; only the caller's own uploads are searched, and authorization is the same as for
+    every search (AL-128).
+    """
+    document_ids = await own_documents(db, user_id, include_public, include_private)
+    if not document_ids:
+        return []
+    vector = await embed_query(question)
+    hits = await query_authorized_chunks(
+        db=db,
+        user_id=user_id,
+        query_embedding=vector,
+        n_results=n_results or settings.QA_RETRIEVAL_K,
+        include_public=include_public,
+        include_private=include_private,
+        document_ids=document_ids,
+        source_type="ocr",
+    )
+    return [_to_passage(h) for h in hits if (h.document or "").strip()]
+
+
 async def retrieve(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -319,12 +397,21 @@ async def prepare(
     if not found:
         named = []
         found = await retrieve(db, user_id, search_query, include_public, include_private, n_results=fetch)
+    pointed_at = bool(named)
+    if not named and not evidence_is_sufficient(found) and (
+        refers_to_image(question) or refers_to_image(search_query)
+    ):
+        from_images = await retrieve_from_images(
+            db, user_id, search_query, include_public, include_private, n_results=fetch
+        )
+        if from_images:
+            found, pointed_at = from_images, True
     # FR-040 (#95): relevant earlier turns for the document prompt, within their own budget.
     doc_history = await conversation_context.select_history(
         db, user_id, conversation_id, search_query, semantic=True
     )
     return prepare_from_passages(
-        search_query, found, conversation_id, history=doc_history, named_document=bool(named)
+        search_query, found, conversation_id, history=doc_history, named_document=pointed_at
     )
 
 
@@ -348,8 +435,8 @@ def prepare_from_passages(
             best_dist = min(p.distance for p in found)
             found = [p for p in found if p.distance <= best_dist + settings.QA_RELATIVE_MARGIN]
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
-    # A document the user named is the evidence they asked about; answer verification
-    # still checks every claim against it.
+    # A document the user named, or the image text they asked about, is the evidence they
+    # pointed at; answer verification still checks every claim against it.
     enough = evidence_is_sufficient(passages) or (named_document and bool(passages))
     messages = (
     grounded_prompt.build_messages(

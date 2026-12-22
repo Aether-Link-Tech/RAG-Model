@@ -1231,3 +1231,62 @@ def test_file_is_named_by_full_name_or_name_without_extension():
     assert qa._mentions("Summarize the key points in Sample_Document.TXT", "sample_document.txt")
     assert qa._mentions("what does aether_link_project_guide say about docker?", "Aether_Link_Project_Guide.pdf")
     assert not qa._mentions("what is a doc?", "doc.txt")  # names under 4 letters need the extension
+
+
+# ------------------------------------------------------------ questions about an image (OCR text)
+
+DIAGRAM_OCR = "Upload API ClamAV scan Parser sandbox OCR Tesseract Chunker Ollama embeddings ChromaDB"
+
+
+@pytest.fixture
+def ocr_upload(monkeypatch):
+    """Uploads index their content as text read from an image (one OCR segment)."""
+    from backend.app.services import document_ingest
+    from backend.app.services.ocr_merge import Segment
+
+    other = {"shared.txt": "Quarterly ClamAV report Falcon roadmap launch milestones budget owners"}
+
+    async def extract(db, document, cancel_event):
+        return "", [Segment("ocr", other.get(document.filename, DIAGRAM_OCR), page=1, confidence=0.93)]
+
+    monkeypatch.setattr(document_ingest, "_extract_document_content", extract)
+
+
+async def test_question_about_the_image_reads_the_image_text(async_client, test_user, qa_env, strict_thresholds, ocr_upload):
+    await _upload(async_client, test_user, b"diagram bytes", "IMG_2034.txt")
+
+    r = await _ask(async_client, test_user, "What does the diagram show?")
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["insufficient"] is False
+    assert [s["source_type"] for s in body["sources"]] == ["ocr"]
+    assert "ClamAV" in body["sources"][0]["text"]
+
+
+async def test_question_without_image_words_does_not_fall_back_to_images(async_client, test_user, qa_env, strict_thresholds, ocr_upload):
+    await _upload(async_client, test_user, b"diagram bytes", "IMG_2034.txt")
+
+    body = (await _ask(async_client, test_user, "What is the refund policy?")).json()
+
+    assert body["insufficient"] is True and body["sources"] == []
+    assert qa_env == []
+
+
+async def test_image_question_never_reads_another_users_images(async_client, test_user, test_user_2, qa_env, strict_thresholds, ocr_upload):
+    await _upload(async_client, test_user_2, b"private diagram", "theirs.txt")
+    await _upload(async_client, test_user_2, b"public diagram", "shared.txt", visibility="public")
+
+    body = (await _ask(async_client, test_user, "What does the image say?")).json()
+
+    assert body["insufficient"] is True and body["sources"] == []
+    assert "clamav" not in json.dumps(body).lower()
+    assert qa_env == []
+
+
+def test_image_references_are_recognised():
+    for question in ("what does the image say", "Explain the architecture diagram", "summarize this screenshot",
+                     "what is in the photo?", "read the scanned page", "describe figure 3", "explain this flow chart"):
+        assert qa.refers_to_image(question), question
+    for question in ("help me figure out the leave policy", "what is the refund policy?", "a paragraph about leave"):
+        assert not qa.refers_to_image(question), question

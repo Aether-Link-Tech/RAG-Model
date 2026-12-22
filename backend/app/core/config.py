@@ -300,9 +300,15 @@ class Settings(BaseConfig):
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
-    # Character-based chunker used by the current upload pipeline (services/chunking.py)
+    # Character-based chunker used by the current upload pipeline (services/chunking.py).
+    # CHUNK_SIZE is the hard maximum; cuts fall between words.
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1000"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))
+    # Minimum new text per chunk: a short tail is balanced with the chunk before it, and a
+    # short chunk joins its neighbour when both have the same page, section and source type.
+    CHUNK_MIN_SIZE: int = int(os.getenv("CHUNK_MIN_SIZE", "200"))
+    # Chunks with fewer letters/digits than this are noise (page numbers, stray symbols).
+    CHUNK_MIN_READABLE_CHARS: int = int(os.getenv("CHUNK_MIN_READABLE_CHARS", "3"))
     # Token-based, section-aware chunker (FR-016, services/text_chunking.py)
     CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "800"))
     CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "100"))

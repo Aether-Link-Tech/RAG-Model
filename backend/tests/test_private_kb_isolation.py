@@ -185,3 +185,25 @@ def test_tc_iso_08_deleting_user_removes_only_their_private_collection(
 
     # Idempotent: nothing left to delete.
     assert delete_user_private_knowledge(user_a) is False
+
+
+def test_source_type_filter_returns_only_image_text_and_stays_owner_scoped(chroma_client, user_a, user_b):
+    """FR-025: the OCR filter is ANDed with the owner filter, so it can only remove results."""
+    document_id = uuid.uuid4()
+    upsert_chunks(
+        user_id=user_a,
+        ids=[f"{document_id}:0", f"{document_id}:1"],
+        embeddings=[fake_embed("diagram upload scan"), fake_embed("diagram upload scan text")],
+        documents=["body text", "Upload API ClamAV scan"],
+        metadatas=[
+            {"document_id": str(document_id), "filename": "f.pdf", "chunk_index": 0, "source_type": "text"},
+            {"document_id": str(document_id), "filename": "f.pdf", "chunk_index": 1, "source_type": "ocr"},
+        ],
+        visibility="private",
+    )
+
+    hits = _search(user_a, "diagram upload scan", source_type="ocr")
+    assert [h.document for h in hits] == ["Upload API ClamAV scan"]
+    assert len(_search(user_a, "diagram upload scan")) == 2
+    assert _search(user_b, "diagram upload scan", source_type="ocr") == []
+    assert _search(user_a, "diagram upload scan", source_type="ocr", document_ids=[str(uuid.uuid4())]) == []

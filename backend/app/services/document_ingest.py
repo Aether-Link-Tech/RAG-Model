@@ -19,7 +19,7 @@ from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
 from backend.app.models.user import User
-from backend.app.services.chunking import split_text
+from backend.app.services.chunking import has_enough_text, split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
@@ -42,7 +42,8 @@ from backend.app.services.document_images import (
     clear_document_images,
     process_document_images,
 )
-from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
+from backend.app.services.ocr_merge import chunks_from_segments, clean_segments, merge_layout, merged_text
+from backend.app.services.text_cleaning import clean_text
 from backend.app.services.processing_queue import start_processing
 from backend.app.services.vector_store import (
     Visibility,
@@ -345,6 +346,10 @@ async def _index_document_locked(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
+        # FR-015: remove extraction noise (dot leaders, symbol runs, invisible characters)
+        # before duplicate detection, chunking and embedding.
+        text = clean_text(text or "")
+        segments = clean_segments(segments) if segments else segments
         await ensure_document_exists(db, document_id)  # AL-422
         # FR-091 / AL-376: the sandbox also builds the safe preview copy shown as proof.
         preview = await build_safe_preview(document, cancel_event)
@@ -376,7 +381,8 @@ async def _index_document_locked(
             (_without_nul(piece), {k: _without_nul(v) for k, v in extra.items()})
             for piece, extra in chunk_items
         ]
-        chunk_items = [(piece, extra) for piece, extra in chunk_items if piece.strip()]
+        # Page numbers and stray symbols carry nothing to search for.
+        chunk_items = [(piece, extra) for piece, extra in chunk_items if has_enough_text(piece)]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]
@@ -393,8 +399,10 @@ async def _index_document_locked(
                 )
             )
         embedding_texts = [
-            build_embedding_text(chunk, document.filename, metadata["section"])
-            for chunk, metadata in zip(chunks, chunk_metadata)
+            build_embedding_text(
+                chunk, document.filename, metadata["section"], source_type=extra.get("source_type", "text")
+            )
+            for (chunk, extra), metadata in zip(chunk_items, chunk_metadata)
         ]
         await ensure_document_exists(db, document_id)  # AL-422: deleted while chunking?
         embeddings = await embed_texts(embedding_texts)

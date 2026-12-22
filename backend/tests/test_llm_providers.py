@@ -326,3 +326,40 @@ def test_marker_stream_holds_a_split_marker_and_releases_plain_brackets():
 async def test_complete_normalizes_wide_markers(both_providers, monkeypatch):
     route(monkeypatch, lambda request: answer("Twenty days 【1】."))
     assert await llm.complete(MESSAGES) == "Twenty days [1]."
+
+
+async def test_bad_json_generation_is_retried_once_on_the_same_model(groq_fallback, monkeypatch, no_sleep):
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(400, json={"error": {"message": "Failed to generate JSON. Please adjust your prompt."}})
+        return answer('{"intent": "document_query"}')
+    seen = route(monkeypatch, handler)
+
+    out = await llm.complete(MESSAGES, retries=0, format={"type": "object"})
+    assert out == '{"intent": "document_query"}'
+    assert [model_of(r) for r in seen] == ["groq-model", "groq-model"]
+
+
+async def test_bad_json_is_retried_only_once_then_the_next_model_answers(groq_fallback, monkeypatch, no_sleep):
+    def handler(request):
+        if model_of(request) == "groq-model":
+            return httpx.Response(400, json={"error": {"message": "Failed to validate JSON"}})
+        return answer('{"intent": "conversational"}')
+    seen = route(monkeypatch, handler)
+
+    await llm.complete(MESSAGES, retries=0, format={"type": "object"})
+    assert [model_of(r) for r in seen] == ["groq-model", "groq-model", "openai/gpt-oss-120b"]
+
+
+async def test_extra_groq_model_gets_room_for_its_reasoning(groq_fallback, monkeypatch, no_sleep):
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_MIN_TOKENS", 512)
+
+    def handler(request):
+        return httpx.Response(429) if model_of(request) == "groq-model" else answer("ok")
+    seen = route(monkeypatch, handler)
+
+    await llm.complete(MESSAGES, retries=0, options={"num_predict": 128})
+    assert [json.loads(r.content)["max_tokens"] for r in seen] == [128, 512]

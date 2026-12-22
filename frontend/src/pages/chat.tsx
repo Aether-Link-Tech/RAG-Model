@@ -137,6 +137,8 @@ export default function ChatPage() {
   const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
   const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  // Turn whose sources the pop-up shows; null means the latest answer with sources.
+  const [sourcesTurnId, setSourcesTurnId] = useState<string | null>(null);
   const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const attachmentSequence = useRef(0);
@@ -275,12 +277,15 @@ export default function ChatPage() {
   }, [turns.length]);
 
   const indexedDocs = useMemo(() => docs.filter((d) => d.status === 'indexed'), [docs]);
-  const latestSources = useMemo(() => {
+  const latestSourceTurn = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i -= 1) {
-      if (turns[i].answer?.sources?.length) return turns[i].answer!.sources;
+      if (turns[i].answer?.sources?.length) return turns[i];
     }
-    return [];
+    return null;
   }, [turns]);
+  const latestSources = latestSourceTurn?.answer?.sources ?? [];
+  const sourcesTurn =
+    turns.find((t) => t.id === sourcesTurnId && t.answer?.sources?.length) ?? latestSourceTurn;
 
   const sendQuestion = useCallback(
     async (rawQuestion: string) => {
@@ -390,7 +395,7 @@ export default function ChatPage() {
             <button
               type="button"
               className="ws-pill-btn"
-              onClick={() => setSourcesOpen((v) => !v)}
+              onClick={() => { setSourcesTurnId(null); setSourcesOpen((v) => !v); }}
             >
               <BookOpen size={14} />
               <span>Sources ({latestSources.length})</span>
@@ -536,7 +541,7 @@ export default function ChatPage() {
                             type="button"
                             className="ws-icon-btn"
                             title="Inspect sources"
-                            onClick={() => setSourcesOpen(true)}
+                            onClick={() => { setSourcesTurnId(turn.id); setSourcesOpen(true); }}
                           >
                             <BookOpen size={14} />
                           </button>
@@ -548,7 +553,7 @@ export default function ChatPage() {
                     {isLast && !turn.pending && ans && (
                       <div className="ws-pills" style={{ marginTop: 10 }}>
                         {ans.sources.length > 0 && (
-                          <button type="button" className="ws-pill-btn" onClick={() => setSourcesOpen(true)}>
+                          <button type="button" className="ws-pill-btn" onClick={() => { setSourcesTurnId(turn.id); setSourcesOpen(true); }}>
                             <span>Show sources</span>
                             <ArrowRight size={13} />
                           </button>
@@ -686,9 +691,9 @@ export default function ChatPage() {
       {/* Sources Drawer */}
       <Modal open={sourcesOpen} onClose={() => setSourcesOpen(false)} title="Cited Sources">
         <SourcesPanel
-          turnId={null}
-          question={null}
-          sources={latestSources}
+          turnId={sourcesTurn?.id ?? null}
+          question={sourcesTurn?.question ?? null}
+          sources={sourcesTurn?.answer?.sources ?? []}
           insufficient={false}
           pending={false}
           highlightedMarker={inspectorSource?.marker ?? null}

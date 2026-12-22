@@ -1,6 +1,6 @@
 // Q&A over your documents (FR-028): POST /api/v1/chat/ask
 // The answer is streamed with Server-Sent Events (Accept: text/event-stream):
-//   "token" {text} ... then "done" {ChatAnswer}  or  "error" {detail}
+//   "status" {stage} ... "token" {text} ... then "done" {ChatAnswer}  or  "error" {detail}
 // axios cannot read a streaming body in the browser, so this uses fetch with the same
 // Bearer token / refresh rules as services/api.ts.
 import { API_URL, USE_MOCK } from './config';
@@ -25,6 +25,8 @@ export class ChatError extends Error {
 }
 
 export interface AskHandlers {
+  /** Called for pipeline stage updates emitted before/during generation. */
+  onStatus?: (stage: string) => void;
   /** Called for every streamed piece of the answer. */
   onToken?: (text: string) => void;
   signal?: AbortSignal;
@@ -88,7 +90,7 @@ function parseEvent(block: string): { event: string; data: unknown } | null {
   }
 }
 
-export async function ask(request: ChatAskRequest, { onToken, signal }: AskHandlers = {}): Promise<ChatAnswer> {
+export async function ask(request: ChatAskRequest, { onStatus, onToken, signal }: AskHandlers = {}): Promise<ChatAnswer> {
   if (USE_MOCK) return mockAsk(request, onToken, signal);
 
   const response = await post(request, signal);
@@ -116,29 +118,55 @@ export async function ask(request: ChatAskRequest, { onToken, signal }: AskHandl
   let buffer = '';
   let streamed = '';
 
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    buffer += decoder.decode(value, { stream: !done });
-
-    let boundary = buffer.search(/\r?\n\r?\n/);
-    while (boundary !== -1) {
-      const block = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, '');
-      const parsed = parseEvent(block);
-      if (parsed?.event === 'token') {
-        const text = (parsed.data as { text?: string }).text ?? '';
-        streamed += text;
-        onToken?.(text);
-      } else if (parsed?.event === 'done') {
-        return parsed.data as ChatAnswer;
-      } else if (parsed?.event === 'error') {
-        throw new ChatError(messageFor(503, (parsed.data as { detail?: unknown }).detail), 503);
-      }
-      boundary = buffer.search(/\r?\n\r?\n/);
+  const handleParsed = (parsed: { event: string; data: unknown } | null): ChatAnswer | null => {
+    if (parsed?.event === 'status') {
+      const stage = (parsed.data as { stage?: string }).stage;
+      if (typeof stage === 'string' && stage) onStatus?.(stage);
+    } else if (parsed?.event === 'token') {
+      const text = (parsed.data as { text?: string }).text ?? '';
+      streamed += text;
+      onToken?.(text);
+    } else if (parsed?.event === 'done') {
+      return parsed.data as ChatAnswer;
+    } else if (parsed?.event === 'error') {
+      const errData = parsed.data as { detail?: unknown; status?: number };
+      const errStatus = typeof errData.status === 'number' ? errData.status : 500;
+      throw new ChatError(messageFor(errStatus, errData.detail), errStatus);
     }
+    return null;
+  };
 
-    if (done) break;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+
+      let boundary = buffer.search(/\r?\n\r?\n/);
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, '');
+        const answer = handleParsed(parseEvent(block));
+        if (answer) {
+          await reader.cancel().catch(() => {});
+          return answer;
+        }
+        boundary = buffer.search(/\r?\n\r?\n/);
+      }
+
+      if (done) {
+        if (buffer.trim()) {
+          const answer = handleParsed(parseEvent(buffer));
+          if (answer) return answer;
+        }
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
   }
 
   throw new ChatError(
@@ -207,8 +235,6 @@ async function mockAsk(request: ChatAskRequest, onToken?: (t: string) => void, s
     insufficient: false,
     uncertain: false,
     uncertain_reason: null,
-    claims: [],
-    removed_claims: 0,
     injection_detected: false,
     comparison: null,
   };

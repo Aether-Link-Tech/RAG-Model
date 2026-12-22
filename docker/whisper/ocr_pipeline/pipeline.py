@@ -2,7 +2,7 @@
 
     analyse -> conditional preprocessing -> page pass (Tesseract) -> layout (tables, XY-cut)
     -> region OCR (reuse page words when already reliable, otherwise re-read the region)
-    -> quality score -> per-region fallback (RapidOCR, then Florence-2) only when needed
+    -> quality score -> per-region fallback (RapidOCR) only when needed
     -> generic post-processing -> block classification -> OCRResult
 
 Engines run once per region in the normal case; a fallback engine runs only for regions whose
@@ -38,7 +38,7 @@ REUSE_CONF = float(os.getenv("OCR_REUSE_MIN_CONF", "80"))
 WORKERS = int(os.getenv("OCR_WORKERS", "4"))
 BUDGET = float(os.getenv("OCR_PIPELINE_BUDGET_SECONDS", "60"))
 MAX_INPUT_SIDE = int(os.getenv("OCR_MAX_INPUT_SIDE", "4000"))
-FALLBACK_ORDER = [e.strip() for e in os.getenv("OCR_FALLBACK_ENGINES", "rapidocr,florence-2").split(",") if e.strip()]
+FALLBACK_ORDER = [e.strip() for e in os.getenv("OCR_FALLBACK_ENGINES", "rapidocr").split(",") if e.strip()]
 
 ImageInput = Union[bytes, Image.Image, np.ndarray]
 
@@ -90,7 +90,7 @@ def _read_table(table, gray, lang, tess) -> Block:
 
 
 def run(image: ImageInput, lang: str = "eng", engine: str = "auto") -> OCRResult:
-    """engine: auto (Tesseract + quality-triggered fallback) | tesseract | rapidocr | florence-2"""
+    """engine: auto (Tesseract + quality-triggered fallback) | tesseract | rapidocr"""
     started = time.monotonic()
     deadline = started + BUDGET
     rgb = load_rgb(image)

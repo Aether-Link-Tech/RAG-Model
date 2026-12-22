@@ -51,6 +51,17 @@ class Provider:
     api_key: str = field(default="", repr=False)
 
 
+def _groq_api_keys() -> list[str]:
+    """Return configured Groq API keys in fallback order, deduplicated."""
+    raw = ",".join([settings.GROQ_API_KEY or "", getattr(settings, "GROQ_API_KEYS", "") or ""])
+    keys: list[str] = []
+    for part in raw.split(","):
+        key = part.strip()
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
 def providers() -> list[Provider]:
     """The configured providers in fallback order, skipping hosted ones without a key."""
     chain: list[Provider] = []
@@ -58,9 +69,9 @@ def providers() -> list[Provider]:
         if not name:
             continue
         if name == "groq":
-            if settings.GROQ_API_KEY:
-                chain.append(Provider("groq", "openai", settings.GROQ_BASE_URL.rstrip("/"),
-                                      settings.GROQ_MODEL, settings.GROQ_API_KEY))
+            base_url = settings.GROQ_BASE_URL.rstrip("/")
+            for key in _groq_api_keys():
+                chain.append(Provider("groq", "openai", base_url, settings.GROQ_MODEL, key))
         elif name == "alibaba":
             if settings.ALIBABA_API_KEY:
                 chain.append(Provider("alibaba", "openai", settings.ALIBABA_BASE_URL.rstrip("/"),
@@ -170,8 +181,33 @@ def _request(
     )
 
 
+_CLIENT_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50)
+_shared_client: Optional[httpx.AsyncClient] = None
+_shared_client_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
 def _timeout() -> httpx.Timeout:
     return httpx.Timeout(settings.LLM_TIMEOUT_SECONDS, connect=10.0)
+
+
+def _get_client() -> httpx.AsyncClient:
+    """Return a lazy, event-loop-safe shared AsyncClient with connection pooling."""
+    global _shared_client, _shared_client_loop
+    loop = asyncio.get_running_loop()
+    if _shared_client is None or _shared_client.is_closed or _shared_client_loop is not loop:
+        _shared_client = httpx.AsyncClient(timeout=_timeout(), limits=_CLIENT_LIMITS)
+        _shared_client_loop = loop
+    return _shared_client
+
+
+async def close_client() -> None:
+    """Close and clear the shared HTTP client pool for clean shutdown."""
+    global _shared_client, _shared_client_loop
+    client = _shared_client
+    _shared_client = None
+    _shared_client_loop = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 def _is_transient(status_code: int) -> bool:
@@ -210,10 +246,10 @@ async def _complete_with(
         provider, messages, False, options, keep_alive, format=format, model=model
     )
     reason = "no attempt made"
+    client = _get_client()
     for attempt in range(retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=_timeout()) as client:
-                response = await client.post(url, headers=headers, json=body)
+            response = await client.post(url, headers=headers, json=body, timeout=_timeout())
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
             reason = type(exc).__name__
         except httpx.HTTPError as exc:
@@ -300,24 +336,43 @@ def _stream_piece(provider: Provider, line: str) -> tuple[str, bool]:
     return (choices[0].get("delta") or {}).get("content") or "", False
 
 
-async def _stream_with(provider: Provider, messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
+async def _stream_with(
+    provider: Provider,
+    messages: Sequence[dict[str, str]],
+    retries: int = 2,
+) -> AsyncIterator[str]:
     url, headers, body = _request(provider, messages, True)
-    try:
-        async with httpx.AsyncClient(timeout=_timeout()) as client:
-            async with client.stream("POST", url, headers=headers, json=body) as response:
+    client = _get_client()
+    reason = "no attempt made"
+    for attempt in range(retries + 1):
+        started = False
+        try:
+            async with client.stream("POST", url, headers=headers, json=body, timeout=_timeout()) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise _ProviderFailed(_error_detail(response))
-                async for line in response.aiter_lines():
-                    piece, finished = _stream_piece(provider, line)
-                    if piece:
-                        yield piece
-                    if finished:
-                        return
-    except _ProviderFailed:
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        raise _ProviderFailed(type(exc).__name__) from exc
+                    reason = _error_detail(response)
+                    if not _is_transient(response.status_code):
+                        raise _ProviderFailed(reason)
+                else:
+                    async for line in response.aiter_lines():
+                        piece, finished = _stream_piece(provider, line)
+                        if piece:
+                            started = True
+                            yield piece
+                        if finished:
+                            return
+                    return
+        except _ProviderFailed:
+            raise
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+            if started:
+                raise _ProviderFailed(type(exc).__name__) from exc
+            reason = type(exc).__name__
+        except (httpx.HTTPError, ValueError) as exc:
+            raise _ProviderFailed(type(exc).__name__) from exc
+        if attempt < retries:
+            await asyncio.sleep(0.5 * 2**attempt)
+    raise _ProviderFailed(reason)
 
 
 async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
@@ -326,7 +381,11 @@ async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
     for index, provider in enumerate(chain):
         started_output = False
         try:
-            async for piece in _stream_with(provider, messages):
+            async for piece in _stream_with(
+                provider,
+                messages,
+                retries=2 if index == len(chain) - 1 else 0,
+            ):
                 started_output = True
                 yield piece
         except _ProviderFailed as exc:

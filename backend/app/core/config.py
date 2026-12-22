@@ -85,6 +85,8 @@ class Settings(BaseConfig):
     # API key is skipped. "ollama" (local, LLM_MODEL) can still be listed for offline work.
     LLM_PROVIDERS: str = os.getenv("LLM_PROVIDERS", "groq,alibaba")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    # Optional comma-separated Groq API keys tried in order (after GROQ_API_KEY) on error/429.
+    GROQ_API_KEYS: str = os.getenv("GROQ_API_KEYS", "")
     GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     # Measured 18 Dec 2026: cites as [1] and rewrites a follow-up in ~0.3 s with reasoning off.
     # gpt-oss-120b cited as 【1】 and spent a 32-token rewrite budget on reasoning (empty output).
@@ -177,6 +179,7 @@ class Settings(BaseConfig):
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
+    QA_HYBRID_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("QA_HYBRID_MIN_KEYWORD_RELEVANCE", "0.01"))
     # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
     # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
     QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
@@ -203,13 +206,11 @@ class Settings(BaseConfig):
     QA_AGREE_SIMILARITY: float = float(os.getenv("QA_AGREE_SIMILARITY", "0.83"))
     # When the model declines although a source sentence closely matches the question, answer with that
     # sentence, quoted and cited. Calibrated: answerable questions >= 0.636, unanswerable <= 0.612.
-    QA_QUOTE_FALLBACK_MIN: float = float(os.getenv("QA_QUOTE_FALLBACK_MIN", "0.65"))
-    QA_VERIFY_CLAIMS: bool = os.getenv("QA_VERIFY_CLAIMS", "True").lower() in ("true", "1")
-    # Calibrated with nomic-embed-text: faithful paraphrases 0.88-0.90; plausible-but-unsupported
-    # 0.71, wrong source 0.57, unrelated 0.54.
-    QA_CLAIM_MIN_SUPPORT: float = float(os.getenv("QA_CLAIM_MIN_SUPPORT", "0.78"))
     # Calibrated on nomic-embed-text: correct single-passage answers scored 0.64-0.72 similarity.
     QA_UNCERTAIN_MAX_DISTANCE: float = float(os.getenv("QA_UNCERTAIN_MAX_DISTANCE", "0.5"))
+
+    # Per-user rate limit on authenticated POST /api/v1/chat/ask (0 disables).
+    CHAT_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "30"))
 
     # Public landing page Q&A: guests ask questions over admin-approved showcase documents only.
     PUBLIC_ASK_ENABLED: bool = os.getenv("PUBLIC_ASK_ENABLED", "True").lower() in ("true", "1")
@@ -272,12 +273,9 @@ class Settings(BaseConfig):
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
-    # Character-based chunker used by the current upload pipeline (services/chunking.py)
-    CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1000"))
-    CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))
     # Token-based, section-aware chunker (FR-016, services/text_chunking.py)
-    CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "800"))
-    CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "100"))
+    CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "400"))
+    CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "80"))
 
     # Parser Sandbox (FR-067 / AL-163 / AL-164)
     PARSER_SANDBOX_ENABLED: bool = os.getenv("PARSER_SANDBOX_ENABLED", "True").lower() in ("true", "1")
@@ -292,9 +290,11 @@ class Settings(BaseConfig):
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
     PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
 
-    # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
+    # OCR of images inside PDF / DOCX (FR-058 – FR-063), delegated to the Whisper OCR service.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
-    OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "adaptive")
+    WHISPER_OCR_URL: str = os.getenv("WHISPER_OCR_URL", "http://whisper:9000")
+    OCR_ADAPTIVE_LANG: str = os.getenv("OCR_ADAPTIVE_LANG", "eng")
+    OCR_ADAPTIVE_FORMAT: str = os.getenv("OCR_ADAPTIVE_FORMAT", "markdown")
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text

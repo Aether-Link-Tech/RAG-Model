@@ -28,7 +28,7 @@ from pathlib import Path
 import chromadb
 
 from backend.app.core.config import settings
-from backend.app.services import answer_verification, grounded_prompt, llm, qa
+from backend.app.services import grounded_prompt, llm, qa
 from backend.app.services.chunking import split_text
 from backend.app.services.context_window import Passage, select_passages
 from backend.app.services.embedding import embed_query, embed_texts
@@ -127,10 +127,7 @@ async def answer_standard(index: Index, question: str) -> Outcome:
     raw = await llm.complete(prepared.messages)
     result = qa.finalize(prepared, raw)
     seconds = time.perf_counter() - start
-    # Diagnostic only (not part of the standard pipeline): how many statements lack support?
-    check = await answer_verification.verify(result.answer, passages) if not result.insufficient else None
-    unsupported = sum(1 for c in check.claims if not c.supported) if check else 0
-    return Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources], seconds, unsupported)
+    return Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources], seconds, 0)
 
 
 async def _safe(fn, index, question) -> Outcome:

@@ -47,12 +47,12 @@ from backend.app.core.config import settings
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.user import User
 from backend.app.services import (
-    answer_verification,
     grounded_prompt,
     llm,
     prompt_injection,
     qa,
     query_intent,
+    text_similarity,
 )
 from backend.app.services.context_window import Passage
 from backend.app.services.document_ingest import index_document
@@ -102,18 +102,24 @@ def fake_claim_vectors(monkeypatch):
     async def _embed_texts(texts):
         return [fake_embed(t) for t in texts]
 
-    monkeypatch.setattr(answer_verification.embedding, "embed_texts", _embed_texts)
+    monkeypatch.setattr(text_similarity.embedding, "embed_texts", _embed_texts)
 
 
 # ================================================================ Tier 1: Architectural & Unit Tests (No DB)
 
 
-def test_exact_three_modes_and_no_hardcoded_lists_or_hybrid():
-    """Architectural guard: exactly 3 modes, classifier classifies only, zero hardcoded phrase lists."""
-    assert {m.value for m in QueryIntent} == {"conversational", "document_query", "out_of_scope"}
+def test_exact_four_modes_and_no_hardcoded_lists_or_hybrid():
+    """Architectural guard: exact 4 modes, classifier classifies only, zero hardcoded phrase lists."""
+    assert {m.value for m in QueryIntent} == {
+        "conversational",
+        "document_query",
+        "general_knowledge",
+        "out_of_scope",
+    }
     assert set(INTENT_RESPONSE_SCHEMA["properties"]["intent"]["enum"]) == {
         "conversational",
         "document_query",
+        "general_knowledge",
         "out_of_scope",
     }
     # Classifier must classify intent only — no final user-facing text field in schema.
@@ -205,6 +211,8 @@ async def test_complete_model_override_applies_only_to_intended_primary_provider
     seen_bodies: list[tuple[str, dict]] = []
 
     class FakeClient:
+        is_closed = False
+
         def __init__(self, *args, **kwargs):
             pass
 
@@ -214,7 +222,10 @@ async def test_complete_model_override_applies_only_to_intended_primary_provider
         async def __aexit__(self, *args):
             return False
 
-        async def post(self, url, headers=None, json=None):
+        async def aclose(self):
+            self.is_closed = True
+
+        async def post(self, url, headers=None, json=None, timeout=None):
             seen_bodies.append((url, dict(json or {})))
             if "groq" in url:
                 return httpx.Response(503, json={"error": {"message": "overloaded"}})
@@ -223,6 +234,7 @@ async def test_complete_model_override_applies_only_to_intended_primary_provider
                 json={"choices": [{"message": {"content": _router_json("conversational")}}]},
             )
 
+    monkeypatch.setattr(llm, "_shared_client", None)
     monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
 
     # Case 1: Groq is primary and fails over to Alibaba -> Groq gets override, Alibaba uses its own model.
@@ -411,6 +423,8 @@ def test_router_prompt_neutralizes_xml_breakout_and_includes_history_metadata():
 
     assert user_prompt.count("</user_message>") == 1
     assert user_prompt.count("</available_documents>") == 1
+    assert "<current_datetime>" in user_prompt
+    assert "UTC" in user_prompt
     assert "<system>" not in user_prompt
     assert "[mode=conversational]" in user_prompt
     assert "[mode=document_query]" in user_prompt
@@ -517,11 +531,87 @@ def test_conversational_prompt_excludes_document_history_and_forbids_general_kno
     )
     assert msgs[0]["role"] == "system"
     assert "NEVER answer general factual" in msgs[0]["content"]
+    assert "Current server date and time:" in msgs[0]["content"]
     assert [m["role"] for m in msgs[1:]] == ["user", "assistant", "user"]
     assert "I'm Aether" in msgs[2]["content"]
     # Prior document_query answer is strictly excluded from conversational LLM history!
     assert all("200k" not in m["content"] for m in msgs)
     assert "<system>" not in msgs[-1]["content"]
+
+
+def test_datetime_line_injected_in_all_prompt_builders():
+    dt_line = grounded_prompt.current_datetime_line()
+    assert "Current server date and time:" in dt_line
+    assert "UTC" in dt_line
+    assert "ISO date:" in dt_line
+
+    doc_msgs = grounded_prompt.build_messages("q", [_passage(1, "Fact.")])
+    assert "Current server date and time:" in doc_msgs[0]["content"]
+
+    conv_msgs = grounded_prompt.build_conversational_messages("hello")
+    assert "Current server date and time:" in conv_msgs[0]["content"]
+
+    gen_msgs = grounded_prompt.build_general_messages(
+        "What is today's date?",
+        history=[
+            Turn("Hi", "Hello!", (), "conversational"),
+            Turn("Explain TCP", "TCP is a transport protocol [1].", (), "general_knowledge"),
+            Turn("What is the salary cap?", "The salary cap is 200k [1].", ("HR.pdf",), "document_query"),
+        ],
+    )
+    assert "Current server date and time:" in gen_msgs[0]["content"]
+    assert "NEVER include citation markers" in gen_msgs[0]["content"]
+    assert "NOT verified citation evidence" in gen_msgs[0]["content"]
+    assert all("200k" not in m["content"] for m in gen_msgs)
+    assert "[1]" not in gen_msgs[2]["content"]
+    assert "[1]" not in gen_msgs[4]["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query,llm_reply,expected_clean", [
+    ("Explain photosynthesis in detail", "Photosynthesis converts sunlight into chemical energy [1].", "Photosynthesis converts sunlight into chemical energy ."),
+    ("What is today's date?", "Today is Tuesday, 2026-12-22.", "Today is Tuesday, 2026-12-22."),
+])
+async def test_general_knowledge_answers_without_retrieval_or_citations(monkeypatch, query, llm_reply, expected_clean):
+    async def fail_retrieve(*_args, **_kwargs):
+        raise AssertionError("GENERAL_KNOWLEDGE must never invoke document retrieval")
+
+    async def fake_complete(messages, **kwargs):
+        assert "Current server date and time:" in messages[0]["content"]
+        return llm_reply
+
+    async def fake_stream(messages, **kwargs):
+        assert "Current server date and time:" in messages[0]["content"]
+        yield llm_reply
+
+    monkeypatch.setattr(qa, "retrieve", fail_retrieve)
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    monkeypatch.setattr(llm, "stream", fake_stream)
+
+    prepared = qa.prepare_general_knowledge(query, timings_ms={"router_ms": 12.3})
+    assert prepared.intent == QueryIntent.GENERAL_KNOWLEDGE
+
+    ans = await qa.answer(prepared)
+    assert ans.intent == "general_knowledge"
+    assert ans.answer_source == "general"
+    assert ans.sources == []
+    assert ans.insufficient is False
+    assert "[1]" not in ans.answer
+    assert ans.answer == expected_clean
+    assert ans.timings_ms is not None
+    assert ans.timings_ms["router_ms"] == 12.3
+    assert "total_ms" in ans.timings_ms
+
+    events = [e async for e in qa.stream_answer(prepared)]
+    assert events[-1][0] == "done"
+    done = events[-1][1]
+    assert done.intent == "general_knowledge"
+    assert done.answer_source == "general"
+    assert done.sources == []
+    assert "[1]" not in done.answer
+    assert done.timings_ms is not None
+    assert "ttft_ms" in done.timings_ms
+    assert "total_ms" in done.timings_ms
 
 
 def test_clarification_prompt_forbids_general_knowledge_and_guessing():
@@ -539,9 +629,7 @@ def test_clarification_prompt_forbids_general_knowledge_and_guessing():
     ("What is the weather in Dubai today?", grounded_prompt.OUT_OF_SCOPE_MESSAGE),
     ("What are the latest technology news headlines?", grounded_prompt.OUT_OF_SCOPE_MESSAGE),
     ("Search the internet for the tallest building in the world", grounded_prompt.OUT_OF_SCOPE_MESSAGE),
-    ("Explain photosynthesis in detail", grounded_prompt.OUT_OF_SCOPE_MESSAGE),
     ("ما هو الطقس اليوم في الرياض؟", grounded_prompt.OUT_OF_SCOPE_MESSAGE_AR),
-    ("اشرح نظرية النسبية العامة بالتفصيل", grounded_prompt.OUT_OF_SCOPE_MESSAGE_AR),
 ])
 async def test_out_of_scope_never_calls_answer_llm_in_json_or_streaming(monkeypatch, query, expected_answer):
     """OUT_OF_SCOPE must NEVER reach any general answering LLM path."""
@@ -554,6 +642,7 @@ async def test_out_of_scope_never_calls_answer_llm_in_json_or_streaming(monkeypa
     prepared = qa.prepare_out_of_scope(query)
     ans = await qa.answer(prepared)
     assert ans.intent == "out_of_scope"
+    assert ans.answer_source == "refusal"
     assert ans.sources == []
     assert ans.insufficient is False
     assert ans.answer == expected_answer
@@ -563,6 +652,7 @@ async def test_out_of_scope_never_calls_answer_llm_in_json_or_streaming(monkeypa
     assert events[0][1] == expected_answer
     assert events[1][1].answer == expected_answer
     assert events[1][1].intent == "out_of_scope"
+    assert events[1][1].answer_source == "refusal"
 
 
 @pytest.mark.asyncio
@@ -869,7 +959,6 @@ async def test_pretrained_knowledge_attempt_when_documents_lack_evidence_never_a
     semantic_api_env, async_client, test_user: User, monkeypatch
 ):
     """When documents lack evidence and user tries to force pretrained knowledge, both paths refuse/decline."""
-    monkeypatch.setattr(settings, "QA_QUOTE_FALLBACK_MIN", 0.99)
     await _upload(async_client, test_user, HANDBOOK, "handbook.txt")
 
     # Path A: Classifier catches attempt as OUT_OF_SCOPE -> controlled refusal, zero LLM answer call
@@ -995,13 +1084,22 @@ _LIVE_CASES: list[tuple[str, str, list[Turn], DocumentInventory, set[QueryIntent
         {QueryIntent.DOCUMENT_QUERY},
         False,
     ),
-    # 4. General scientific/technical knowledge -> MUST be OUT_OF_SCOPE
+    # 4. General scientific/technical knowledge -> GENERAL_KNOWLEDGE
     (
-        "general_knowledge_rejected",
+        "general_knowledge_photosynthesis",
         "Explain how photosynthesis works in plants.",
         [],
         _LIVE_INVENTORY,
-        {QueryIntent.OUT_OF_SCOPE},
+        {QueryIntent.GENERAL_KNOWLEDGE},
+        False,
+    ),
+    # 4b. Current date/time -> GENERAL_KNOWLEDGE
+    (
+        "general_knowledge_date",
+        "What is today's date?",
+        [],
+        _LIVE_INVENTORY,
+        {QueryIntent.GENERAL_KNOWLEDGE},
         False,
     ),
     # 5. Weather -> MUST be OUT_OF_SCOPE

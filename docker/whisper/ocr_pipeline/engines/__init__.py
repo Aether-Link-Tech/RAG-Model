@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-import os
 import shutil
 import threading
 from typing import Optional, Protocol
@@ -149,69 +148,12 @@ class RapidOCREngine:
         return group_into_lines(words)
 
 
-# --------------------------------------------------------------------------- Florence-2
-class FlorenceEngine:
-    """Optional vision-language OCR for stylised/cursive regions (needs transformers + torch)."""
-
-    name = "florence-2"
-    repo = os.getenv("OCR_FLORENCE_REPO", "florence-community/Florence-2-base")
-
-    def __init__(self) -> None:
-        self._model = None
-        self._processor = None
-        self._failed = False
-        self._lock = threading.Lock()
-
-    def available(self) -> bool:
-        if self._failed or os.getenv("OCR_FLORENCE_ENABLED", "True").lower() not in ("true", "1"):
-            return False
-        return importlib.util.find_spec("transformers") is not None and importlib.util.find_spec("torch") is not None
-
-    def _get(self):
-        with self._lock:
-            if self._model is None and not self._failed:
-                try:
-                    import torch
-                    from transformers import AutoProcessor, Florence2ForConditionalGeneration
-
-                    self._processor = AutoProcessor.from_pretrained(self.repo)
-                    self._model = Florence2ForConditionalGeneration.from_pretrained(self.repo, dtype=torch.float32).eval()
-                except Exception as exc:
-                    logger.warning("Florence-2 unavailable: %s", exc)
-                    self._failed = True
-            return self._model
-
-    def read_region(self, crop, offset, lang, single_line=False) -> list[Line]:
-        model = self._get()
-        if model is None:
-            return []
-        import torch
-        from PIL import Image
-
-        image = Image.fromarray(crop).convert("RGB")
-        inputs = self._processor(text=["<OCR>"], images=[image], return_tensors="pt")
-        with torch.inference_mode():
-            out = model.generate(**inputs, max_new_tokens=256, num_beams=1, do_sample=False,
-                                 output_scores=True, return_dict_in_generate=True)
-        text = self._processor.batch_decode(out.sequences, skip_special_tokens=True)[0].strip()
-        scores = model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
-        conf = float(torch.exp(scores[0]).mean()) * 100 if scores.numel() else 0.0
-        if not text:
-            return []
-        dx, dy = offset
-        h, w = crop.shape[:2]
-        tokens = text.split()
-        step = max(1, w // max(1, len(tokens)))
-        words = [Word(t, dx + i * step, dy, step, h, conf) for i, t in enumerate(tokens)]
-        return [Line(words)]
-
-
 _registry: dict[str, RegionEngine] = {}
 
 
 def get_engine(name: str) -> Optional[RegionEngine]:
     if name not in _registry:
-        factory = {"tesseract": TesseractEngine, "rapidocr": RapidOCREngine, "florence-2": FlorenceEngine}.get(name)
+        factory = {"tesseract": TesseractEngine, "rapidocr": RapidOCREngine}.get(name)
         if factory is None:
             return None
         _registry[name] = factory()

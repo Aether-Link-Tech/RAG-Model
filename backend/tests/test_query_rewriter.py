@@ -25,7 +25,7 @@ from sqlalchemy import text
 from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.models.user import User
-from backend.app.services import answer_verification, llm, qa, query_rewriter
+from backend.app.services import llm, qa, query_rewriter, text_similarity
 from backend.app.services.document_ingest import index_document
 from backend.app.services.query_rewriter import Turn, build_messages, clean_rewrite, needs_rewrite
 from backend.tests.conftest import bearer, fake_embed, test_engine
@@ -172,7 +172,7 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
         return [fake_embed(t) for t in texts]
 
     monkeypatch.setattr(qa, "embed_query", embed_query)
-    monkeypatch.setattr(answer_verification.embedding, "embed_texts", embed_texts)
+    monkeypatch.setattr(text_similarity.embedding, "embed_texts", embed_texts)
     state = {"rewrite": "the Aurora X200 laptop", "delay": 0.0, "fail": False, "rewrite_calls": 0}
 
     async def complete(messages, retries=2, **kwargs):

@@ -112,9 +112,9 @@ def test_build_docker_run_command_supports_structure_mode():
     assert ["-e", "PARSER_MODE=structure"] == cmd[cmd.index("-e"):cmd.index("-e") + 2]
 
 
-def test_build_docker_run_command_forwards_ocr_env_in_layout_mode(monkeypatch):
+def test_build_docker_run_command_does_not_forward_ocr_env_in_layout_mode(monkeypatch):
+    """OCR runs in rag_whisper, so the parser sandbox must not receive OCR env vars."""
     monkeypatch.setattr(settings, "OCR_ENABLED", True)
-    monkeypatch.setattr(settings, "OCR_PIPELINE", "adaptive")
     monkeypatch.setenv("OCR_PIPELINE", "adaptive")
     monkeypatch.setenv("OCR_ADAPTIVE_LANG", "eng+ara")
     cmd = build_docker_run_command(
@@ -127,10 +127,9 @@ def test_build_docker_run_command_forwards_ocr_env_in_layout_mode(monkeypatch):
 
     envs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]
     assert "PARSER_MODE=layout" in envs
-    assert "OCR_ENABLED=true" in envs
-    assert "OCR_PIPELINE=adaptive" in envs
-    assert "OCR_ADAPTIVE_LANG=eng+ara" in envs
-    assert "OCR_WORKERS=1" in envs
+    assert "OCR_ENABLED=true" not in envs
+    assert "OCR_PIPELINE=adaptive" not in envs
+    assert not any(e.startswith("OCR_") for e in envs)
     # Security hardening remains intact
     assert cmd[cmd.index("--network") + 1] == "none"
     assert "--read-only" in cmd
@@ -140,18 +139,19 @@ def test_build_docker_run_command_forwards_ocr_env_in_layout_mode(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_process_document_images_uses_sandbox_ocr_without_calling_backend_client(tmp_path, monkeypatch):
+async def test_process_document_images_delegates_extracted_images_to_ocr_client(tmp_path, monkeypatch):
     import base64
     from unittest.mock import AsyncMock, MagicMock
-    from backend.app.services import document_images, ocr
+    from backend.app.services import document_images
+    from backend.app.services.ocr import OCRText
 
     monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
 
-    def fail_if_called():
-        raise AssertionError("Backend OCR client must not be called when sandbox OCR results are present")
-
-    monkeypatch.setattr(ocr, "get_ocr_client", fail_if_called)
-    monkeypatch.setattr(document_images, "get_ocr_client", fail_if_called)
+    fake_client = MagicMock()
+    fake_client.recognize = AsyncMock(
+        return_value=[OCRText(text="Whisper extracted text", confidence=0.9412, engine="tesseract")]
+    )
+    monkeypatch.setattr(document_images, "get_ocr_client", lambda: fake_client)
 
     doc = MagicMock()
     doc.id = uuid.uuid4()
@@ -176,12 +176,6 @@ async def test_process_document_images_uses_sandbox_ocr_without_calling_backend_
                 "width": 100,
                 "height": 40,
                 "data": base64.b64encode(png_bytes).decode("ascii"),
-                "ocr": {
-                    "text": "Sandbox extracted text",
-                    "confidence": 0.9412,
-                    "engine": "tesseract",
-                    "error": None,
-                },
             }
         ],
         "skipped_images": 0,
@@ -189,9 +183,10 @@ async def test_process_document_images_uses_sandbox_ocr_without_calling_backend_
 
     results = await document_images.process_document_images(db, doc, layout)
     assert results[0].status == "done"
-    assert results[0].text == "Sandbox extracted text"
+    assert results[0].text == "Whisper extracted text"
     assert results[0].confidence == 0.9412
     assert results[0].engine == "tesseract"
+    fake_client.recognize.assert_awaited_once()
     db.add_all.assert_called_once()
 
 

@@ -67,8 +67,12 @@ export async function loginWithGoogle(): Promise<User> {
 
   try {
     const { data } = await api.post<TokenResponse>('/auth/firebase', { id_token: idToken });
-    session.start(data.access_token, data.user, data.expires_in, data.refresh_token);
-    return data.user;
+    const user: User = {
+      ...data.user,
+      avatar_url: data.user.avatar_url ?? credential.user.photoURL ?? null,
+    };
+    session.start(data.access_token, user, data.expires_in, data.refresh_token);
+    return user;
   } catch (err) {
     // Do not leave a Firebase client session active if backend session exchange failed.
     await signOut(auth).catch(() => {});

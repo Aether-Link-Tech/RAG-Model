@@ -5,30 +5,37 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
-  type ReactNode,
 } from 'react';
 import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
-  ArrowUp,
   BookOpen,
   Check,
   Copy,
+  FileText,
   Globe,
   Lock,
   PanelLeft,
   Plus,
   RotateCcw,
-  Square,
 } from 'lucide-react';
+import { AICitation } from '../components/AICitation';
 import EvidenceInspector from '../components/EvidenceInspector';
+import { Markdown } from '../components/Markdown';
+import {
+  Message,
+  MessageActions,
+  MessageAvatar,
+  MessageContent,
+} from '../components/Message';
 import Modal from '../components/Modal';
+import PromptComposer, { type PromptComposerItem } from '../components/PromptComposer';
 import SourcesPanel from '../components/SourcesPanel';
 import UploadPanel from '../components/UploadPanel';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { ask, ChatError, getConversation } from '../services/chatService';
 import { getDocument, isViewableDocument, listDocuments } from '../services/documentService';
+import { session } from '../services/session';
 import type { ChatAnswer, ChatSource, ConversationMessage, Document } from '../types';
 
 const QUESTION_MAX = 4000;
@@ -40,34 +47,30 @@ interface Turn {
   answer: ChatAnswer | null;
   error: string | null;
   pending: boolean;
+  status?: string;
   createdAt: string;
   elapsedSeconds?: number;
 }
 
-function renderWithCitations(
-  text: string,
-  sources: ChatSource[],
-  onSelect: (source: ChatSource) => void,
-): ReactNode {
-  const byMarker = new Map(sources.map((s) => [s.marker, s]));
-  const parts = text.split(/(\[\d+\])/g);
-  return parts.map((part, i) => {
-    const match = /^\[(\d+)\]$/.exec(part);
-    if (!match) return <Fragment key={i}>{part}</Fragment>;
-    const source = byMarker.get(Number(match[1]));
-    if (!source) return <Fragment key={i}>{part}</Fragment>;
-    return (
-      <button
-        key={i}
-        type="button"
-        className="ws-cite-chip"
-        title={`${source.document_name}${source.page ? ` · p.${source.page}` : ''}`}
-        onClick={() => onSelect(source)}
-      >
-        {match[1]}
-      </button>
-    );
-  });
+const STATUS_LABELS: Record<string, string> = {
+  routing: 'Understanding your question…',
+  searching: 'Searching your documents…',
+  generating: 'Writing answer…',
+};
+
+function getStatusLabel(stage?: string): string {
+  if (!stage) return 'Searching your documents…';
+  return STATUS_LABELS[stage] ?? 'Thinking…';
+}
+
+function getSourceBadge(answer: ChatAnswer | null): { label: string; variant: 'documents' | 'general' } | null {
+  if (answer?.answer_source === 'documents') {
+    return { label: 'From your documents', variant: 'documents' };
+  }
+  if (answer?.answer_source === 'general') {
+    return { label: 'General answer · not from your documents', variant: 'general' };
+  }
+  return null;
 }
 
 function mapMessagesToTurns(messages: ConversationMessage[]): Turn[] {
@@ -91,10 +94,10 @@ function mapMessagesToTurns(messages: ConversationMessage[]): Turn[] {
             insufficient: reply.insufficient,
             uncertain: reply.uncertain,
             uncertain_reason: reply.uncertain_reason,
-            claims: reply.claims ?? [],
-            removed_claims: reply.removed_claims ?? 0,
             injection_detected: reply.injection_detected,
             comparison: reply.comparison,
+            answer_source: reply.answer_source,
+            timings_ms: reply.timings_ms,
           }
         : null,
       error: null,
@@ -106,6 +109,7 @@ function mapMessagesToTurns(messages: ConversationMessage[]): Turn[] {
 }
 
 export default function ChatPage() {
+  const user = session?.user ?? null;
   const outlet = useOutletContext<WorkspaceContextValue | null>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -128,10 +132,21 @@ export default function ChatPage() {
   const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
   const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesModalTurn, setSourcesModalTurn] = useState<{
+    id: string;
+    question: string;
+    sources: ChatSource[];
+  } | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [scopeWarning, setScopeWarning] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const isStreamingRef = useRef(false);
   const streamEndRef = useRef<HTMLDivElement>(null);
+  const conversationIdRef = useRef<string | null>(conversationId);
+  const turnsLengthRef = useRef<number>(turns.length);
+  conversationIdRef.current = conversationId;
+  turnsLengthRef.current = turns.length;
 
   useEffect(() => {
     listDocuments()
@@ -170,18 +185,21 @@ export default function ChatPage() {
   useEffect(() => {
     if (newParam && !conversationParam) {
       abortRef.current?.abort();
+      setLoadingThread(false);
       setConversationId(null);
       setTitle('New chat');
       setTurns([]);
       return;
     }
     if (!conversationParam) {
+      setLoadingThread(false);
       setConversationId(null);
       setTitle('New chat');
       setTurns([]);
       return;
     }
-    if (conversationParam === conversationId && turns.length > 0) {
+    if (conversationParam === conversationIdRef.current && turnsLengthRef.current > 0) {
+      setLoadingThread(false);
       return;
     }
     let cancelled = false;
@@ -204,24 +222,59 @@ export default function ChatPage() {
     };
   }, [conversationParam, newParam]);
 
+  const lastTurnText = turns[turns.length - 1]?.text;
   useEffect(() => {
     streamEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
-  }, [turns.length]);
+  }, [turns.length, lastTurnText]);
 
   const indexedDocs = useMemo(() => docs.filter((d) => d.status === 'indexed'), [docs]);
-  const latestSources = useMemo(() => {
+  const mentionItems = useMemo<PromptComposerItem[]>(
+    () =>
+      indexedDocs.map((d) => ({
+        value: d.id,
+        label: d.filename,
+        description: d.visibility === 'public' ? 'Public' : 'Private',
+        icon: <FileText size={12} />,
+      })),
+    [indexedDocs],
+  );
+  const commandItems = useMemo<PromptComposerItem[]>(
+    () => [
+      { value: 'summarize', label: 'summarize', description: 'Summarize key points from a document' },
+      { value: 'compare', label: 'compare', description: 'Compare two indexed documents' },
+    ],
+    [],
+  );
+  const latestSourcesTurn = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i -= 1) {
-      if (turns[i].answer?.sources?.length) return turns[i].answer!.sources;
+      if (turns[i].answer?.sources?.length) {
+        return {
+          id: turns[i].id,
+          question: turns[i].question,
+          sources: turns[i].answer!.sources,
+        };
+      }
     }
-    return [];
+    return null;
   }, [turns]);
+  const latestSources = latestSourcesTurn?.sources ?? [];
 
   const sendQuestion = useCallback(
-    async (rawQuestion: string) => {
+    async (rawQuestion: string): Promise<boolean> => {
       const question = rawQuestion.trim();
-      if (!question || (!includePrivate && !includePublic)) return;
-      if (turns.some((t) => t.pending)) return;
+      if (!question) return false;
+      const lowerQuestion = question.toLowerCase();
+      const hasDocMention = indexedDocs.some((d) =>
+        lowerQuestion.includes(`@${d.filename.toLowerCase()}`),
+      );
+      if (!includePrivate && !includePublic && !hasDocMention) {
+        setScopeWarning('Select Private Docs, Public Knowledge, or @mention a document to ask.');
+        return false;
+      }
+      if (isStreamingRef.current) return false;
+      setScopeWarning(null);
 
+      isStreamingRef.current = true;
       const turnId = crypto.randomUUID();
       const startedAt = Date.now();
       setInput('');
@@ -251,6 +304,11 @@ export default function ChatPage() {
           },
           {
             signal: controller.signal,
+            onStatus: (stage) => {
+              setTurns((prev) =>
+                prev.map((t) => (t.id === turnId ? { ...t, status: stage } : t)),
+              );
+            },
             onToken: (chunk) => {
               setTurns((prev) =>
                 prev.map((t) => (t.id === turnId ? { ...t, text: t.text + chunk } : t)),
@@ -283,18 +341,13 @@ export default function ChatPage() {
           prev.map((t) => (t.id === turnId ? { ...t, error: message, pending: false } : t)),
         );
       } finally {
+        isStreamingRef.current = false;
         abortRef.current = null;
       }
+      return true;
     },
-    [conversationId, includePrivate, includePublic, navigate, outlet, turns],
+    [conversationId, includePrivate, includePublic, indexedDocs, navigate, outlet],
   );
-
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void sendQuestion(input);
-    }
-  }
 
   function handleCopy(id: string, text: string) {
     void navigator.clipboard?.writeText(text);
@@ -324,7 +377,10 @@ export default function ChatPage() {
             <button
               type="button"
               className="ws-pill-btn"
-              onClick={() => setSourcesOpen((v) => !v)}
+              onClick={() => {
+                setSourcesModalTurn(null);
+                setSourcesOpen((v) => !v);
+              }}
             >
               <BookOpen size={14} />
               <span>Sources ({latestSources.length})</span>
@@ -367,86 +423,81 @@ export default function ChatPage() {
           ) : (
             turns.map((turn, idx) => {
               const ans = turn.answer;
-              const supportedCount = ans?.claims?.filter((c) => c.supported).length ?? 0;
-              const totalClaims = ans?.claims?.length ?? 0;
               const isLast = idx === turns.length - 1;
 
               return (
                 <Fragment key={turn.id}>
                   {/* User Pill */}
-                  <div className="ws-turn-user">
-                    <div className="ws-user-pill">{turn.question}</div>
+                  <Message from="user">
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
+                      <MessageContent className="ws-user-pill">{turn.question}</MessageContent>
+                      <MessageAvatar
+                        src={user?.avatar_url}
+                        name={user?.full_name ?? user?.email}
+                        size={26}
+                      />
+                    </div>
                     <span className="ws-turn-time">
                       {new Date(turn.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
-                  </div>
+                  </Message>
 
                   {/* Assistant Card */}
-                  <div>
+                  <Message from="assistant">
                     <div className="ws-card">
                       <div className="ws-card__head">
                         <div className="ws-card__identity">
                           <span>Aether Link</span>
                           <span className="ws-card__model">· Grounded RAG</span>
+                          {!turn.pending && (() => {
+                            const badge = getSourceBadge(ans);
+                            return badge ? (
+                              <span className={`ws-source-badge ws-source-badge--${badge.variant}`}>
+                                {badge.label}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                         <div className="ws-card__meta">
                           {turn.pending
                             ? 'Thinking...'
                             : turn.elapsedSeconds
                               ? `${turn.elapsedSeconds.toFixed(1)}s`
-                              : ans?.sources?.length
-                                ? `${ans.sources.length} source${ans.sources.length === 1 ? '' : 's'}`
-                                : ''}
+                              : typeof ans?.timings_ms?.total === 'number'
+                                ? `${(ans.timings_ms.total / 1000).toFixed(1)}s`
+                                : ans?.sources?.length
+                                  ? `${ans.sources.length} source${ans.sources.length === 1 ? '' : 's'}`
+                                  : ''}
                         </div>
                       </div>
 
-                      <div className="ws-card__body">
+                      <MessageContent className="ws-card__body">
                         {turn.error ? (
                           <span style={{ color: 'var(--ws-red)' }}>{turn.error}</span>
                         ) : turn.text ? (
-                          renderWithCitations(turn.text, ans?.sources ?? [], setInspectorSource)
+                          <Markdown
+                            content={turn.text}
+                            renderCitation={(marker) => {
+                              const source = (ans?.sources ?? []).find((s) => s.marker === marker);
+                              if (!source) return null;
+                              return <AICitation source={source} onSelect={setInspectorSource} />;
+                            }}
+                          />
                         ) : (
-                          <span style={{ color: 'var(--ws-muted)' }}>Searching documents...</span>
+                          <span style={{ color: 'var(--ws-muted)' }}>{getStatusLabel(turn.status)}</span>
                         )}
-                      </div>
+                      </MessageContent>
 
-                      {ans && (ans.sources.length > 0 || totalClaims > 0 || ans.insufficient || ans.uncertain) && (
-                        <div className="ws-card__metrics">
-                          <div>
-                            <div className="ws-metric__label">Sources</div>
-                            <div className="ws-metric__val">{ans.sources.length}</div>
-                          </div>
-                          <div>
-                            <div className="ws-metric__label">Claims verified</div>
-                            <div
-                              className={`ws-metric__val${
-                                totalClaims > 0 && supportedCount < totalClaims ? ' ws-metric__val--warn' : ''
-                              }`}
-                            >
-                              {totalClaims > 0 ? `${supportedCount} of ${totalClaims}` : '—'}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="ws-metric__label">Confidence</div>
-                            <div
-                              className={`ws-metric__val${
-                                ans.insufficient
-                                  ? ' ws-metric__val--danger'
-                                  : ans.uncertain
-                                    ? ' ws-metric__val--warn'
-                                    : ' ws-metric__val--ok'
-                              }`}
-                            >
-                              {ans.insufficient ? 'Insufficient' : ans.uncertain ? 'Uncertain' : 'Verified'}
-                            </div>
-                          </div>
+                      {ans?.comparison && (
+                        <div className="ws-card__comparison" style={{ marginTop: 12, fontSize: '0.875rem', color: 'var(--ws-muted)' }}>
+                          <strong>Comparison:</strong> {`${ans.comparison.documents?.length ?? 0} documents compared`}
                         </div>
                       )}
                     </div>
 
                     {/* Action Row */}
                     {!turn.pending && (turn.text || turn.error) && (
-                      <div className="ws-card__actions">
+                      <MessageActions>
                         {turn.text && (
                           <button
                             type="button"
@@ -470,19 +521,29 @@ export default function ChatPage() {
                             type="button"
                             className="ws-icon-btn"
                             title="Inspect sources"
-                            onClick={() => setSourcesOpen(true)}
+                            onClick={() => {
+                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
+                              setSourcesOpen(true);
+                            }}
                           >
                             <BookOpen size={14} />
                           </button>
                         )}
-                      </div>
+                      </MessageActions>
                     )}
 
                     {/* Follow-up Suggestion Pills */}
                     {isLast && !turn.pending && ans && (
                       <div className="ws-pills" style={{ marginTop: 10 }}>
                         {ans.sources.length > 0 && (
-                          <button type="button" className="ws-pill-btn" onClick={() => setSourcesOpen(true)}>
+                          <button
+                            type="button"
+                            className="ws-pill-btn"
+                            onClick={() => {
+                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
+                              setSourcesOpen(true);
+                            }}
+                          >
                             <span>Show sources</span>
                             <ArrowRight size={13} />
                           </button>
@@ -499,7 +560,7 @@ export default function ChatPage() {
                         )}
                       </div>
                     )}
-                  </div>
+                  </Message>
                 </Fragment>
               );
             })
@@ -510,41 +571,46 @@ export default function ChatPage() {
 
       {/* Bottom Composer */}
       <div className="ws-composer-wrap">
-        <div className="ws-composer">
-          <div className="ws-composer__chips">
-            <button
-              type="button"
-              className={`ws-scope-chip${includePrivate ? ' ws-scope-chip--on' : ''}`}
-              onClick={() => setIncludePrivate((v) => !v)}
-              aria-pressed={includePrivate}
-            >
-              <Lock size={12} />
-              <span>Private Docs</span>
-            </button>
-            <button
-              type="button"
-              className={`ws-scope-chip${includePublic ? ' ws-scope-chip--on' : ''}`}
-              onClick={() => setIncludePublic((v) => !v)}
-              aria-pressed={includePublic}
-            >
-              <Globe size={12} />
-              <span>Public Knowledge</span>
-            </button>
-          </div>
-
-          <textarea
-            className="ws-composer__input"
-            rows={2}
-            maxLength={QUESTION_MAX}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder="Ask anything about your documents"
-            aria-label="Ask anything about your documents"
-          />
-
-          <div className="ws-composer__bar">
-            <div className="ws-composer__left">
+        <PromptComposer
+          value={input}
+          onValueChange={(val) => {
+            setInput(val);
+            if (scopeWarning) setScopeWarning(null);
+          }}
+          onSubmit={({ text }) => sendQuestion(text)}
+          onStop={() => abortRef.current?.abort()}
+          status={scopeWarning ? 'error' : isStreaming ? 'streaming' : 'ready'}
+          errorMessage={scopeWarning ?? undefined}
+          mentions={mentionItems}
+          commands={commandItems}
+          accept={false}
+          maxLength={QUESTION_MAX}
+          counter="characters"
+          placeholder="Ask anything about your documents"
+          header={
+            <div className="ws-composer__chips">
+              <button
+                type="button"
+                className={`ws-scope-chip${includePrivate ? ' ws-scope-chip--on' : ''}`}
+                onClick={() => setIncludePrivate((v) => !v)}
+                aria-pressed={includePrivate}
+              >
+                <Lock size={12} />
+                <span>Private Docs</span>
+              </button>
+              <button
+                type="button"
+                className={`ws-scope-chip${includePublic ? ' ws-scope-chip--on' : ''}`}
+                onClick={() => setIncludePublic((v) => !v)}
+                aria-pressed={includePublic}
+              >
+                <Globe size={12} />
+                <span>Public Knowledge</span>
+              </button>
+            </div>
+          }
+          actions={
+            <>
               <button
                 type="button"
                 className="ws-icon-btn"
@@ -563,43 +629,27 @@ export default function ChatPage() {
                       ? 'Public only'
                       : 'Select a scope'}
               </span>
-            </div>
-            <div className="ws-composer__right">
-              <span style={{ fontSize: 11, color: 'var(--ws-muted)' }}>Enter</span>
-              {isStreaming ? (
-                <button
-                  type="button"
-                  className="ws-send-btn"
-                  aria-label="Stop generating"
-                  onClick={() => abortRef.current?.abort()}
-                >
-                  <Square size={12} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="ws-send-btn"
-                  aria-label="Send message"
-                  disabled={!input.trim() || (!includePrivate && !includePublic)}
-                  onClick={() => void sendQuestion(input)}
-                >
-                  <ArrowUp size={15} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
         <div className="ws-disclaimer">
           Aether Link answers from your indexed documents. Check citations before you ship.
         </div>
       </div>
 
       {/* Sources Drawer */}
-      <Modal open={sourcesOpen} onClose={() => setSourcesOpen(false)} title="Cited Sources">
+      <Modal
+        open={sourcesOpen}
+        onClose={() => {
+          setSourcesOpen(false);
+          setSourcesModalTurn(null);
+        }}
+        title="Cited Sources"
+      >
         <SourcesPanel
-          turnId={null}
-          question={null}
-          sources={latestSources}
+          turnId={sourcesModalTurn?.id ?? latestSourcesTurn?.id ?? null}
+          question={sourcesModalTurn?.question ?? latestSourcesTurn?.question ?? null}
+          sources={sourcesModalTurn?.sources ?? latestSources}
           insufficient={false}
           pending={false}
           highlightedMarker={inspectorSource?.marker ?? null}

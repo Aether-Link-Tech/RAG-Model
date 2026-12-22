@@ -3,6 +3,7 @@ export interface User {
   id: string;
   email: string;
   full_name?: string | null;
+  avatar_url?: string | null;
   role: 'admin' | 'user' | string;
   is_verified?: boolean; // FR-001: false until the email link is used
   created_at: string;

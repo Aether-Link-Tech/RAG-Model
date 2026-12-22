@@ -12,7 +12,7 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.conversation import Conversation, Message
 from backend.app.models.document import Document
-from backend.app.schemas.chat import ChatAnswer, ChatSource, ClaimCheck
+from backend.app.schemas.chat import ChatAnswer, ChatSource
 from backend.app.services import conversation_store
 from backend.tests.conftest import TestingSessionLocal
 
@@ -124,7 +124,7 @@ async def _seed_conversation_with_sources(
                 user_id=owner_id,
                 role="assistant",
                 content=content,
-                citations={"sources": sources, "claims": claims or []},
+                citations={"sources": sources},
             )
         )
         await session.commit()
@@ -159,7 +159,6 @@ async def test_tc_iso_04_stored_citation_dropped_when_document_deleted(test_user
         assert len(detail.messages) == 1
         assert detail.messages[0].content == "Answer citing [1]."
         assert detail.messages[0].sources == []
-        assert detail.messages[0].claims == []
 
 
 @pytest.mark.asyncio
@@ -210,7 +209,6 @@ async def test_tc_iso_04_stored_citation_dropped_when_other_user_unpublishes_doc
     async with TestingSessionLocal() as session:
         detail = await conversation_store.get_conversation_detail(session, test_user.id, conv_id)
         assert detail.messages[0].sources == []
-        assert detail.messages[0].claims == []
 
 
 @pytest.mark.asyncio
@@ -226,16 +224,11 @@ async def test_tc_iso_04_live_answer_drops_foreign_private_citation(test_user, t
             ChatSource(marker=1, document_id=str(own_doc_id), document_name="mine.pdf", text="Mine", score=0.9),
             ChatSource(marker=2, document_id=str(foreign_doc_id), document_name="theirs.pdf", text="Theirs", score=0.9),
         ],
-        claims=[
-            ClaimCheck(text="Own claim [1].", markers=[1], supported=True, score=0.9),
-            ClaimCheck(text="Foreign claim [2].", markers=[2], supported=True, score=0.9),
-        ],
     )
 
     async with TestingSessionLocal() as session:
         filtered = await conversation_store.sanitize_answer_citations(session, test_user.id, answer)
         assert [s.document_id for s in filtered.sources] == [str(own_doc_id)]
-        assert [c.text for c in filtered.claims] == ["Own claim [1]."]
 
 
 @pytest.mark.asyncio
@@ -256,15 +249,6 @@ async def test_tc_iso_04_internal_fields_stripped_from_citations(test_user):
                 "collection_name": "private_user_x",
             }
         ],
-        claims=[
-            {
-                "text": "Clean claim [1].",
-                "markers": [1],
-                "supported": True,
-                "score": 0.95,
-                "chunk_id": f"{doc_id}:0",
-            }
-        ],
     )
 
     async with TestingSessionLocal() as session:
@@ -272,20 +256,16 @@ async def test_tc_iso_04_internal_fields_stripped_from_citations(test_user):
         dumped = detail.messages[0].sources[0].model_dump(mode="json")
         for forbidden in ("user_id", "owner_id", "storage_path", "collection_name"):
             assert forbidden not in dumped
-        dumped_claim = detail.messages[0].claims[0].model_dump(mode="json")
-        assert "chunk_id" not in dumped_claim
 
         live_answer = ChatAnswer(
             conversation_id=conv_id,
             message_id=uuid.uuid4(),
             answer="Clean [1].",
             sources=[ChatSource(marker=1, document_id=str(doc_id), document_name="clean.pdf", text="Clean", score=0.95)],
-            claims=[ClaimCheck(text="Clean claim [1].", markers=[1], supported=True, score=0.95, chunk_id=f"{doc_id}:0")],
         )
         filtered = await conversation_store.sanitize_answer_citations(session, test_user.id, live_answer)
-        assert "chunk_id" not in filtered.model_dump(mode="json")["claims"][0]
         rows = conversation_store.build_citation_rows(live_answer.message_id, test_user.id, filtered)
-        assert rows[0].chunk_id == f"{doc_id}:0"
+        assert str(rows[0].document_id) == str(doc_id)
 
 
 @pytest.mark.asyncio

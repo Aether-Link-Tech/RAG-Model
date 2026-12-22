@@ -19,7 +19,7 @@ from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
 from backend.app.models.user import User
-from backend.app.services.chunking import split_text
+from backend.app.services.text_chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
     UnsupportedDocumentError,

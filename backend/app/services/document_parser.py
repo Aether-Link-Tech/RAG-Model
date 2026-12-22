@@ -149,22 +149,6 @@ def build_docker_run_command(
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]
-    if parser_mode == "layout" and settings.OCR_ENABLED:
-        ocr_pipeline_mode = (os.getenv("OCR_PIPELINE") or settings.OCR_PIPELINE).strip().lower()
-        cmd += [
-            "-e",
-            "OCR_ENABLED=true",
-            "-e",
-            f"OCR_PIPELINE={ocr_pipeline_mode}",
-            "-e",
-            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng')}",
-            "-e",
-            f"OCR_ADAPTIVE_FORMAT={os.getenv('OCR_ADAPTIVE_FORMAT', 'markdown')}",
-            "-e",
-            f"OCR_DOCUMENT_BUDGET_SECONDS={settings.OCR_DOCUMENT_BUDGET_SECONDS}",
-            "-e",
-            f"OCR_WORKERS={os.getenv('OCR_SANDBOX_WORKERS', '1')}",
-        ]
     mode = (input_mode or settings.PARSER_INPUT_MODE or "mount").lower()
     if mode == "stdin":
         suffix = Path(container_input_path).suffix.lower()

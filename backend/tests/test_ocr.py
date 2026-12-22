@@ -1,9 +1,8 @@
-"""OCR pipeline tests (FR-058 – FR-063): extraction, storage, OCR service, merge, fallback.
+"""OCR pipeline tests (FR-058 – FR-063): extraction, storage, OCR HTTP client, merge, fallback.
 
-The OCR model is replaced by a fake client (AL-242); the real Florence-2 path is covered
-by tests/test_ocr_model.py, which only runs with RUN_OCR_MODEL_TESTS=1.
+The Whisper OCR HTTP service is replaced by a fake client in integration tests (AL-242)
+and mocked via httpx.MockTransport for WhisperOCRClient unit tests.
 """
-import base64
 import hashlib
 import importlib.util
 import io
@@ -17,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import fitz
+import httpx
 import pytest
 from docx import Document as WordDocument
 from sqlalchemy import select, text
@@ -32,7 +32,7 @@ from backend.app.services.chunk_context import build_chunk_metadata
 from backend.app.services import document_ingest, ocr
 from backend.app.services.document_images import ImageOCR, image_folder
 from backend.app.services.document_parser import extract_layout
-from backend.app.services.ocr import OCRFailure, OCRText
+from backend.app.services.ocr import OCRFailure, OCRText, WhisperOCRClient
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout
 from backend.tests.conftest import TestingSessionLocal, _CleanupSessionLocal, bearer
 
@@ -40,12 +40,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "ocr"
 EXTRACTION = FIXTURES / "extraction"
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-@pytest.fixture(autouse=True)
-def _force_legacy_ocr_pipeline(monkeypatch):
-    """These tests verify the legacy Florence-2/RapidOCR factory-injection path."""
-    monkeypatch.setenv("OCR_PIPELINE", "legacy")
-    monkeypatch.setattr(settings, "OCR_PIPELINE", "legacy")
 
 
 def _load(name: str, path: Path):
@@ -58,7 +52,6 @@ def _load(name: str, path: Path):
 
 
 generator = _load("ocr_fixture_generator", FIXTURES / "generate.py")
-from backend.app.services import ocr_engines as engines  # noqa: E402
 
 
 def fake_text(data: bytes) -> str:
@@ -342,21 +335,7 @@ def test_retrieval_source_fields():
     ) == {"page": 0, "context_summary": "notes.txt — page 0"}
 
 
-# --- FR-059 / AL-242: OCR engine logic (fake engines) -----------------------------------
-
-
-class _Engine:
-    """Fake model. fail=True always crashes; bad_width crashes on any batch containing it."""
-
-    def __init__(self, name, fail=False, bad_width=None):
-        self.name, self.fail, self.bad_width = name, fail, bad_width
-        self.calls = 0
-
-    def recognize(self, images):
-        self.calls += 1
-        if self.fail or any(img.size[0] == self.bad_width for img in images):
-            raise RuntimeError("model crashed")
-        return [(f"{self.name}:{img.size[0]}", 0.9) for img in images]
+# --- FR-059 / AL-242: WhisperOCRClient unit tests (httpx.MockTransport) -----------------
 
 
 def _png(width=120):
@@ -367,38 +346,104 @@ def _png(width=120):
     return buf.getvalue()
 
 
-def test_engine_processes_images_in_one_batch():
-    model = _Engine("florence")
-    service = engines.OCRService(lambda: model)
-    results = service.recognize([_png(100), _png(140)], timeout_seconds=10)
-    assert [r.text for r in results] == ["florence:100", "florence:140"]
-    assert all(r.engine == "florence" and r.error is None for r in results) and model.calls == 1
+async def test_whisper_client_success_and_confidence_normalization():
+    seen_requests: list[httpx.Request] = []
+    responses = [
+        httpx.Response(200, json={"text": "Hello world", "confidence": 87.5, "engine": "tesseract"}),
+        httpx.Response(200, json={"text": "Clamped high", "confidence": 150.0, "engine": ""}),
+        httpx.Response(200, json={"text": "Clamped low", "confidence": -10.0}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return responses.pop(0)
+
+    client = WhisperOCRClient(
+        base_url="http://whisper:9000/",
+        lang="eng+ara",
+        fmt="markdown",
+        transport=httpx.MockTransport(handler),
+    )
+    outcomes = await client.recognize([_png(80), _png(100), _png(120)], timeout=10.0)
+
+    assert outcomes == [
+        OCRText(text="Hello world", confidence=0.875, engine="tesseract"),
+        OCRText(text="Clamped high", confidence=1.0, engine="whisper"),
+        OCRText(text="Clamped low", confidence=0.0, engine="whisper"),
+    ]
+    assert len(seen_requests) == 3
+    first = seen_requests[0]
+    assert first.method == "POST"
+    assert str(first.url) == "http://whisper:9000/ocr"
+    body = first.content.decode("latin1")
+    assert 'name="lang"' in body and "eng+ara" in body
+    assert 'name="engine"' in body and "auto" in body
+    assert 'name="format"' in body and "markdown" in body
+    assert 'name="min_chars"' in body and "0" in body
+    assert 'name="file"; filename="image.png"' in body
 
 
-def test_failed_batch_is_retried_image_by_image():
-    """One image that crashes the model must not lose the others."""
-    service = engines.OCRService(lambda: _Engine("florence", bad_width=140))
-    results = service.recognize([_png(100), _png(140), _png(180)], timeout_seconds=10)
-    assert [r.text for r in results] == ["florence:100", "", "florence:180"]
-    assert results[1].error == "OCR failed: RuntimeError"
+async def test_whisper_client_http_500_and_400_return_failures():
+    responses = [
+        httpx.Response(500, json={"detail": "internal boom"}),
+        httpx.Response(400, json={"detail": "Unsupported image format"}),
+        httpx.Response(400, text="bad request"),
+    ]
+
+    client = WhisperOCRClient(
+        base_url="http://whisper:9000",
+        transport=httpx.MockTransport(lambda _req: responses.pop(0)),
+    )
+    outcomes = await client.recognize([_png(), _png(), _png()], timeout=10.0)
+    assert outcomes == [
+        OCRFailure("OCR service error (500)"),
+        OCRFailure("Unsupported image format"),
+        OCRFailure("OCR service error (400)"),
+    ]
 
 
-def test_model_that_cannot_load_reports_every_image():
-    def broken():
-        raise OSError("model files missing")
+async def test_whisper_client_connection_error_returns_failure():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
 
-    service = engines.OCRService(broken)
-    results = service.recognize([_png(), _png()], timeout_seconds=10)
-    assert {r.error for r in results} == {"OCR model unavailable"}
-    assert "model files missing" in service.status()["load_error"]
+    client = WhisperOCRClient(
+        base_url="http://whisper:9000",
+        transport=httpx.MockTransport(handler),
+    )
+    outcomes = await client.recognize([_png(), _png()], timeout=10.0)
+    assert outcomes == [
+        OCRFailure("OCR service unavailable"),
+        OCRFailure("OCR service unavailable"),
+    ]
 
 
-def test_engine_reports_corrupt_images_and_timeouts_per_image():
-    service = engines.OCRService(lambda: _Engine("florence"))
-    results = service.recognize([b"not an image", _png()], timeout_seconds=10)
-    assert results[0].error == "Corrupt or unsupported image" and results[1].engine == "florence"
-    timed_out = engines.OCRService(lambda: _Engine("florence", fail=True)).recognize([_png()], timeout_seconds=0)
-    assert timed_out[0].error == "OCR timed out"  # deadline already passed
+async def test_whisper_client_timeout_returns_failure():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    client = WhisperOCRClient(
+        base_url="http://whisper:9000",
+        transport=httpx.MockTransport(handler),
+    )
+    outcomes = await client.recognize([_png()], timeout=5.0)
+    assert outcomes == [OCRFailure("OCR timed out")]
+
+
+async def test_whisper_client_zero_budget_skips_without_http_call():
+    called = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called += 1
+        return httpx.Response(200, json={"text": "unexpected", "confidence": 99})
+
+    client = WhisperOCRClient(
+        base_url="http://whisper:9000",
+        transport=httpx.MockTransport(handler),
+    )
+    outcomes = await client.recognize([_png(), _png()], timeout=0.0)
+    assert outcomes == [OCRFailure("OCR timed out"), OCRFailure("OCR timed out")]
+    assert called == 0
 
 
 # --- End to end: upload -> OCR -> chunks, storage, isolation, fallback ----------------
@@ -649,19 +694,14 @@ async def test_structure_is_extracted_when_ocr_is_disabled(monkeypatch, filename
     assert segments[0].parent_heading == "Chapter"
 
 
-# --- In-process client ---------------------------------------------------------------
-
-
-async def test_local_client_maps_results():
-    client = ocr.LocalOCRClient.__new__(ocr.LocalOCRClient)
-    client.service = engines.OCRService(lambda: _Engine("primary"))
-    out = await client.recognize([_png(90), b"broken"], timeout=10)
-    assert out == [OCRText("primary:90", 0.9, "primary"), OCRFailure("Corrupt or unsupported image")]
+# --- Singleton OCR client ------------------------------------------------------------
 
 
 def test_client_is_loaded_once_per_process():
     ocr.set_ocr_client(None)
-    assert ocr.get_ocr_client() is ocr.get_ocr_client()
+    client = ocr.get_ocr_client()
+    assert isinstance(client, WhisperOCRClient)
+    assert client is ocr.get_ocr_client()
 
 
 async def test_unavailable_models_skip_images_but_index(async_client, test_user, ocr_pipeline, monkeypatch):
@@ -692,127 +732,3 @@ async def test_publishing_moves_extracted_images_to_the_public_copy(async_client
     new_folder = image_folder(test_user.id, uuid.UUID(public_id), visibility="public")
     assert all(Path(i.file_path).parent == new_folder and Path(i.file_path).exists() for i in images)
     assert not image_folder(test_user.id, uuid.UUID(private_id), visibility="private").exists()  # nothing left behind
-
-
-# --- AL-241: offline-first model loading -------------------------------------------------
-class _FakeModel:
-    def eval(self):
-        return self
-
-
-def _fake_loader(calls, cached):
-    class Loader:
-        @staticmethod
-        def from_pretrained(repo, **kwargs):
-            calls.append(kwargs.get("local_files_only", False))
-            if kwargs.get("local_files_only") and not cached:
-                raise OSError("not in local cache")
-            return _FakeModel()
-
-    return Loader
-
-
-def test_cached_florence_loads_without_network():
-    from types import SimpleNamespace
-    from backend.app.services.ocr_engines import load_florence
-
-    calls: list[bool] = []
-    load_florence(_fake_loader(calls, True), _fake_loader(calls, True), SimpleNamespace(float32="f32"))
-    assert calls == [True, True]  # cache only, never the hub
-
-
-def test_missing_florence_is_downloaded_once():
-    from types import SimpleNamespace
-    from backend.app.services.ocr_engines import load_florence
-
-    calls: list[bool] = []
-    load_florence(_fake_loader(calls, False), _fake_loader(calls, False), SimpleNamespace(float32="f32"))
-    assert calls == [True, False, False]  # cache miss, then one online load of each part
-
-
-# --- AL-283: fallback OCR engine ------------------------------------------------------------
-class _ScoredEngine:
-    """Fake model returning a fixed confidence (and optionally empty text)."""
-
-    def __init__(self, name, confidence=0.9, text=None, fail=False):
-        self.name, self.confidence, self.text, self.fail = name, confidence, text, fail
-        self.calls = 0
-
-    def recognize(self, images):
-        self.calls += 1
-        if self.fail:
-            raise RuntimeError("model crashed")
-        return [(self.text if self.text is not None else f"{self.name}:{img.size[0]}", self.confidence)
-                for img in images]
-
-
-def test_fallback_reads_every_image_when_the_primary_cannot_load():
-    def broken():
-        raise OSError("model files missing")
-
-    fallback = _ScoredEngine("rapidocr")
-    service = engines.OCRService(broken, fallback_factory=lambda: fallback)
-    results = service.recognize([_png(100), _png(140)], timeout_seconds=10)
-    assert [(r.text, r.engine, r.error) for r in results] == [("rapidocr:100", "rapidocr", None),
-                                                              ("rapidocr:140", "rapidocr", None)]
-    status = service.status()
-    assert "model files missing" in status["load_error"] and status["fallback_engine"] == "rapidocr"
-
-
-def test_forced_primary_failure_uses_the_fallback():
-    """'Done when' of AL-283: the fallback path, tested with a forced failure."""
-    primary, fallback = _ScoredEngine("florence", fail=True), _ScoredEngine("rapidocr")
-    results = engines.OCRService(lambda: primary, fallback_factory=lambda: fallback).recognize(
-        [_png(100), _png(140)], timeout_seconds=10)
-    assert [r.engine for r in results] == ["rapidocr", "rapidocr"] and all(r.error is None for r in results)
-    assert primary.calls == 3  # batch, then each image alone, before falling back
-
-
-def test_only_the_failed_image_goes_to_the_fallback():
-    fallback = _ScoredEngine("rapidocr")
-    service = engines.OCRService(lambda: _Engine("florence", bad_width=140), fallback_factory=lambda: fallback)
-    results = service.recognize([_png(100), _png(140), _png(180)], timeout_seconds=10)
-    assert [r.engine for r in results] == ["florence", "rapidocr", "florence"]
-    assert fallback.calls == 1
-
-
-@pytest.mark.parametrize("primary,fallback,winner", [
-    (_ScoredEngine("florence", confidence=0.2), _ScoredEngine("rapidocr", confidence=0.95), "rapidocr"),
-    (_ScoredEngine("florence", confidence=0.2), _ScoredEngine("rapidocr", confidence=0.1), "florence"),
-    (_ScoredEngine("florence", text=""), _ScoredEngine("rapidocr", confidence=0.3), "rapidocr"),
-    (_ScoredEngine("florence", confidence=0.9), _ScoredEngine("rapidocr", confidence=0.99), "florence"),
-])
-def test_low_confidence_or_empty_reads_keep_the_better_result(primary, fallback, winner):
-    service = engines.OCRService(lambda: primary, fallback_factory=lambda: fallback)
-    assert service.recognize([_png()], timeout_seconds=10)[0].engine == winner
-    assert fallback.calls == (0 if winner == "florence" and primary.confidence >= 0.5 else 1)
-
-
-def test_both_engines_failing_reports_the_error():
-    service = engines.OCRService(lambda: _ScoredEngine("florence", fail=True),
-                                 fallback_factory=lambda: _ScoredEngine("rapidocr", fail=True))
-    result = service.recognize([_png()], timeout_seconds=10)[0]
-    assert result.error == "OCR failed: RuntimeError" and result.text == ""
-
-
-def test_no_fallback_after_the_document_deadline():
-    fallback = _ScoredEngine("rapidocr")
-    service = engines.OCRService(lambda: _ScoredEngine("florence", fail=True), fallback_factory=lambda: fallback)
-    assert service.recognize([_png()], timeout_seconds=0)[0].error == "OCR timed out"
-    assert fallback.calls == 0
-
-
-def test_rapidocr_boxes_are_put_in_reading_order():
-    def box(x, y, text):
-        return [[[x, y], [x + 50, y], [x + 50, y + 20], [x, y + 20]], text, 0.9]
-
-    shuffled = [box(120, 2, "grew"), box(0, 0, "Quarterly"), box(60, 1, "revenue"), box(0, 40, "twelve"),
-                box(70, 41, "percent")]
-    ordered = engines.RapidOCREngine.reading_order(shuffled)
-    assert [b[1] for b in ordered] == ["Quarterly", "revenue", "grew", "twelve", "percent"]
-
-
-def test_default_service_uses_florence_with_rapidocr_fallback():
-    service = engines.OCRService()
-    assert service._primary.factory is engines.Florence2Engine
-    assert service._fallback.factory is engines.RapidOCREngine

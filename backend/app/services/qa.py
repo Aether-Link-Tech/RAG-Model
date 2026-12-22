@@ -94,10 +94,10 @@ async def retrieve(
         if hybrid_hits:
             return [
                 _to_passage(
-                    RetrievedChunk(
-                        chroma_id=h.chunk.chroma_id,
-                        document=h.chunk.document,
-                        metadata=h.chunk.metadata,
+                    # Keep every field of the authorized chunk (visibility included); only the
+                    # distance is filled in for keyword-only hits.
+                    replace(
+                        h.chunk,
                         distance=h.distance if h.distance is not None else max(0.0, 1.0 - h.relevance),
                     )
                 )

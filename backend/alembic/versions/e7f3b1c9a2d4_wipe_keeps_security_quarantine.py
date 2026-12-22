@@ -11,7 +11,7 @@ for a security reason before the wipe. That silently lifted the quarantine.
 A security quarantine stays until an admin lifts it (POST /admin/users/{id}/unquarantine).
 
 Revision ID: e7f3b1c9a2d4
-Revises: d5e1a7c3b9f2
+Revises: e8b4c2d6f1a7
 Create Date: 2026-12-21 01:00:00
 """
 from typing import Sequence, Union
@@ -20,7 +20,7 @@ from alembic import op
 
 
 revision: str = "e7f3b1c9a2d4"
-down_revision: Union[str, Sequence[str], None] = "d5e1a7c3b9f2"
+down_revision: Union[str, Sequence[str], None] = "e8b4c2d6f1a7"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

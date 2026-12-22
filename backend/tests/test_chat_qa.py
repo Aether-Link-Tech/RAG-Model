@@ -8,6 +8,8 @@ from __future__ import annotations
 import io
 import json
 
+import uuid
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
@@ -1114,3 +1116,52 @@ async def test_unknown_foreign_unauthenticated_and_admin_conversation_access_con
     del_resp = await async_client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=_auth(test_user))
     assert del_resp.status_code == 204
     assert (await async_client.get(f"/api/v1/chat/conversations/{conv_id}", headers=_auth(test_user))).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_retrieve_uses_hybrid_hits_without_falling_back(monkeypatch, caplog):
+    """qa.retrieve must turn hybrid hits into passages; a broken conversion would silently
+    fall back to vector-only search."""
+    from backend.app.services import hybrid_search
+    from backend.app.services.vector_store import RetrievedChunk
+
+    chunk = RetrievedChunk(
+        chroma_id="doc-1:0",
+        document="Report incidents within 24 hours.",
+        distance=0.2,
+        metadata={"document_id": "doc-1", "filename": "handbook.txt", "page": 1},
+        visibility="private",
+    )
+    keyword_only = RetrievedChunk(
+        chroma_id="doc-1:1",
+        document="The security desk is on floor 2.",
+        distance=0.0,
+        metadata={"document_id": "doc-1", "filename": "handbook.txt", "page": 2},
+        visibility="private",
+    )
+
+    async def fake_embed(_question):
+        return [0.1, 0.2]
+
+    async def fake_hybrid(**_kwargs):
+        return [
+            hybrid_search.HybridHit(chunk=chunk, score=1.0, distance=0.2, semantic_rank=1,
+                                    keyword_rank=1, matched_terms=("incidents",), relevance=0.8),
+            hybrid_search.HybridHit(chunk=keyword_only, score=0.5, distance=None, semantic_rank=None,
+                                    keyword_rank=2, matched_terms=("security",), relevance=0.6),
+        ]
+
+    async def vector_must_not_run(**_kwargs):
+        raise AssertionError("fell back to vector-only search")
+
+    monkeypatch.setattr(qa, "embed_query", fake_embed)
+    monkeypatch.setattr(hybrid_search, "hybrid_search", fake_hybrid)
+    monkeypatch.setattr(qa, "query_authorized_chunks", vector_must_not_run)
+
+    with caplog.at_level("WARNING"):
+        passages = await qa.retrieve(None, uuid.uuid4(), "When must incidents be reported?")
+
+    assert [p.chunk_id for p in passages] == ["doc-1:0", "doc-1:1"]
+    assert passages[0].distance == pytest.approx(0.2)
+    assert passages[1].distance == pytest.approx(0.4)  # keyword-only: 1 - relevance
+    assert "falling back" not in caplog.text

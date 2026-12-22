@@ -304,4 +304,28 @@ describe('redesigned chat workspace', () => {
     expect(screen.getByRole('dialog', { name: /handbook\.pdf/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /open document \(p\. 2\)/i })).toBeInTheDocument();
   });
+
+  it('stops checking an attached file once the security scan rejects it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const processing: Document = { ...indexedDoc, id: 'd9', filename: 'notes.txt', status: 'processing' };
+      vi.mocked(docService.uploadDocument).mockResolvedValue(processing);
+      vi.mocked(docService.getDocument).mockResolvedValue({ ...processing, status: 'rejected', error_message: null });
+      const { container } = renderAt('/chat');
+      const input = await waitFor(() => {
+        const el = container.querySelector<HTMLInputElement>('input[type="file"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      const ue = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await ue.upload(input, new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText('This file was blocked by the security scan.')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(docService.getDocument).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

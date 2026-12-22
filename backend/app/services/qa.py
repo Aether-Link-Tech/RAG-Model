@@ -261,7 +261,8 @@ def prepare_from_passages(
         found = multi_doc.per_document(found)  # FR-033: top passages per document
     else:
         comparison = False
-        found = found[: settings.QA_RETRIEVAL_K]
+        # Best matches first, whatever order the caller passes (evaluation harness, fallback).
+        found = sorted(found, key=lambda p: p.distance)[: settings.QA_RETRIEVAL_K]
         if found:  # distractors far behind the best match only confuse a small model
             best_dist = min(p.distance for p in found)
             found = [p for p in found if p.distance <= best_dist + settings.QA_RELATIVE_MARGIN]

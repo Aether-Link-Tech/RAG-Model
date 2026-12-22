@@ -87,6 +87,16 @@ class Document(Base):
         DateTime(timezone=True),
         nullable=True
     )
+    # FR-091 / AL-376: safe preview copy built in the sandbox; the viewer serves this, never
+    # the original. NULL until the document has been processed with the preview step.
+    preview_path: Mapped[Optional[str]] = mapped_column(
+        String(1024),
+        nullable=True
+    )
+    preview_mime_type: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -133,6 +143,11 @@ class Document(Base):
             postgresql_where=text("visibility = 'public'"),
         ),
     )
+
+    @property
+    def has_preview(self) -> bool:
+        """A safe preview copy exists and the document is indexed (FR-091 / AL-376)."""
+        return bool(self.preview_path) and self.status == "indexed"
 
     def __repr__(self) -> str:
         return f"<Document id={self.id} filename={self.filename} hash={self.file_hash[:8]} status={self.status}>"

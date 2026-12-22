@@ -1034,6 +1034,36 @@
   gap: 8px;
 }
 
+
+.ws-attachment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ws-border);
+  border-radius: 10px;
+  color: var(--ws-text);
+  background: var(--ws-surface);
+}
+.ws-attachment__details {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.ws-attachment__details span {
+  color: var(--ws-text-secondary);
+  font-size: 0.875rem;
+}
+.ws-attachment__details progress {
+  width: 100%;
+  accent-color: var(--ws-accent);
+}
+.ws-attachment--error {
+  border-color: var(--ws-red);
 /* Live search results in documents (FR-097 / AL-408) */
 .ws-live {
   padding-bottom: 6px;

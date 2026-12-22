@@ -18,20 +18,29 @@ import {
   Globe,
   Lock,
   PanelLeft,
-  Plus,
+  Paperclip,
   RotateCcw,
   Square,
 } from 'lucide-react';
 import EvidenceInspector from '../components/EvidenceInspector';
 import Modal from '../components/Modal';
 import SourcesPanel from '../components/SourcesPanel';
-import UploadPanel from '../components/UploadPanel';
+import { CHAT_ATTACHMENT_ACCEPT, prepareChatAttachment } from '../services/chatAttachment';
+import { getErrorMessage } from '../services/api';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { ask, ChatError, getConversation } from '../services/chatService';
-import { getDocument, isViewableDocument, listDocuments } from '../services/documentService';
+import { getDocument, isViewableDocument, listDocuments, uploadDocument } from '../services/documentService';
 import type { ChatAnswer, ChatSource, ConversationMessage, Document } from '../types';
 
 const QUESTION_MAX = 4000;
+
+interface ChatAttachment {
+  filename: string;
+  phase: 'uploading' | 'processing' | 'ready' | 'error';
+  progress: number;
+  documentId?: string;
+  message?: string;
+}
 
 interface Turn {
   id: string;
@@ -128,7 +137,9 @@ export default function ChatPage() {
   const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
   const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [attachment, setAttachment] = useState<ChatAttachment | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const attachmentSequence = useRef(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
@@ -138,6 +149,59 @@ export default function ChatPage() {
       .then(setDocs)
       .catch(() => setDocs([]));
   }, []);
+
+  useEffect(() => () => { attachmentSequence.current += 1; }, []);
+
+  const processingAttachmentId = attachment?.phase === 'processing' ? attachment.documentId : undefined;
+  useEffect(() => {
+    if (!processingAttachmentId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const doc = await getDocument(processingAttachmentId);
+        if (!active) return;
+        setDocs((list) => [doc, ...list.filter((item) => item.id !== doc.id)]);
+        if (doc.status === 'indexed') {
+          setIncludePrivate(true);
+          setAttachment((current) => current && ({ ...current, phase: 'ready', progress: 100 }));
+        } else if (doc.status === 'failed') {
+          setAttachment((current) => current && ({ ...current, phase: 'error', message: doc.error_message || 'Document processing failed.' }));
+        } else {
+          timer = setTimeout(() => void poll(), 3000);
+        }
+      } catch (error) {
+        if (active) setAttachment((current) => current && ({ ...current, phase: 'error', message: getErrorMessage(error, 'Could not check document progress.') }));
+      }
+    };
+    timer = setTimeout(() => void poll(), 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [processingAttachmentId]);
+
+  async function attachDocument(file: File) {
+    const sequence = ++attachmentSequence.current;
+    setAttachment({ filename: file.name, phase: 'uploading', progress: 0 });
+    try {
+      const prepared = await prepareChatAttachment(file);
+      if (sequence !== attachmentSequence.current) return;
+      const doc = await uploadDocument(prepared, 'private', (progress) => {
+        if (sequence === attachmentSequence.current) setAttachment((current) => current && ({ ...current, progress }));
+      });
+      if (sequence !== attachmentSequence.current) return;
+      setDocs((list) => [doc, ...list.filter((item) => item.id !== doc.id)]);
+      if (doc.status === 'indexed') setIncludePrivate(true);
+      setAttachment({
+        filename: file.name, documentId: doc.id, progress: 100,
+        phase: doc.status === 'indexed' ? 'ready' : doc.status === 'failed' ? 'error' : 'processing',
+        message: doc.status === 'failed' ? doc.error_message || 'Document processing failed.' : undefined,
+      });
+      void outlet?.refreshSidebar();
+    } catch (error) {
+      if (sequence === attachmentSequence.current) {
+        setAttachment({ filename: file.name, phase: 'error', progress: 0, message: getErrorMessage(error, 'Upload failed. Please try again.') });
+      }
+    }
+  }
 
   const matchedInspectorDoc = useMemo(
     () => (inspectorSource ? docs.find((d) => d.id === inspectorSource.document_id) ?? null : null),
@@ -545,14 +609,17 @@ export default function ChatPage() {
 
           <div className="ws-composer__bar">
             <div className="ws-composer__left">
-              <button
-                type="button"
-                className="ws-icon-btn"
-                title="Upload document"
-                aria-label="Upload document"
-                onClick={() => setUploadOpen(true)}
-              >
-                <Plus size={16} />
+              <input ref={attachmentInputRef} type="file" accept={CHAT_ATTACHMENT_ACCEPT} hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void attachDocument(file);
+                }} />
+              <button type="button" className="ws-icon-btn" title="Attach private document"
+                aria-label="Attach document"
+                disabled={attachment?.phase === 'uploading' || attachment?.phase === 'processing'}
+                onClick={() => attachmentInputRef.current?.click()}>
+                <Paperclip size={16} />
               </button>
               <span>
                 {includePrivate && includePublic
@@ -588,6 +655,26 @@ export default function ChatPage() {
               )}
             </div>
           </div>
+          {attachment && (
+            <div className={`ws-attachment ws-attachment--${attachment.phase}`} role={attachment.phase === 'error' ? 'alert' : 'status'}>
+              <Paperclip size={15} aria-hidden="true" />
+              <div className="ws-attachment__details">
+                <strong>{attachment.filename}</strong>
+                <span>
+                  {attachment.phase === 'uploading' && `Uploading ${attachment.progress}%`}
+                  {attachment.phase === 'processing' && 'Processing document…'}
+                  {attachment.phase === 'ready' && 'Ready to ask about in My private files.'}
+                  {attachment.phase === 'error' && attachment.message}
+                </span>
+                {attachment.phase === 'uploading' && (
+                  <progress value={attachment.progress} max={100} aria-label="Upload progress" />
+                )}
+              </div>
+              {(attachment.phase === 'ready' || attachment.phase === 'error') && (
+                <button type="button" className="ws-icon-btn" aria-label="Dismiss attachment status" onClick={() => setAttachment(null)}>×</button>
+              )}
+            </div>
+          )}
         </div>
         <div className="ws-disclaimer">
           Aether Link answers from your indexed documents. Check citations before you ship.
@@ -621,19 +708,6 @@ export default function ChatPage() {
         />
       )}
 
-      {/* Quick Upload Modal from Chat Composer */}
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload documents">
-        <UploadPanel
-          onUploaded={(doc) => {
-            setDocs((prev) => [doc, ...prev]);
-            void outlet?.refreshSidebar();
-          }}
-          onFinished={({ docs, rejected }) => {
-            // AL-359: close only when every file went through; otherwise keep the reasons in view.
-            if (!rejected && docs.every((doc) => doc.status !== 'failed')) setUploadOpen(false);
-          }}
-        />
-      </Modal>
     </div>
   );
 }

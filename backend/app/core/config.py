@@ -92,6 +92,12 @@ class Settings(BaseConfig):
     # Sent only to Groq. "none" = answer directly (no hidden reasoning). Leave empty for a model
     # without reasoning support, or Groq rejects the request.
     GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "none")
+    # Other Groq models tried, in order, when GROQ_MODEL fails (rate or daily limit, model
+    # error) and before the next provider. Each Groq model has its own limits, so the free
+    # tier lasts longer. Empty = no extra Groq model.
+    GROQ_FALLBACK_MODELS: str = os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b")
+    # gpt-oss has no "none" level: "low" keeps its hidden reasoning short.
+    GROQ_FALLBACK_REASONING_EFFORT: str = os.getenv("GROQ_FALLBACK_REASONING_EFFORT", "low")
     # Alibaba Cloud Model Studio, OpenAI-compatible mode. The key is region-specific: the
     # default URL is the international (Singapore) endpoint.
     ALIBABA_API_KEY: str = os.getenv("ALIBABA_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))

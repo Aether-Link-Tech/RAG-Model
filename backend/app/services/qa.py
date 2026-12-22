@@ -19,9 +19,11 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, AsyncIterator, Optional, Sequence
 
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.config import settings
+from backend.app.models.document import Document
 from backend.app.schemas.chat import ChatAnswer, ChatSource
 from backend.app.services import (
     answer_confidence,
@@ -78,6 +80,74 @@ def _to_passage(hit: RetrievedChunk) -> Passage:
         section=section if isinstance(section, str) and section else None,
         source_type="ocr" if meta.get("source_type") == "ocr" else "text",
     )
+
+
+def _mentions(question: str, filename: str) -> bool:
+    """The question names this file: its full name, or its name without the extension."""
+    text = " ".join(question.lower().split())
+    name = " ".join(filename.lower().split())
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    return bool(name) and (name in text or (len(stem) >= 4 and stem in text))
+
+
+async def named_documents(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    question: str,
+    include_public: bool = True,
+    include_private: bool = True,
+) -> list[str]:
+    """Ids of the caller's readable indexed documents that the question names by filename.
+
+    "Summarize the key points in notes.txt" must search notes.txt even when its text shares
+    no words with the question (the chat's own starter prompts are worded like this).
+    """
+    if not include_public and not include_private:
+        return []
+    own_private = and_(Document.user_id == user_id, Document.visibility == "private")
+    if include_private and include_public:
+        readable = or_(own_private, Document.visibility == "public")
+    elif include_private:
+        readable = own_private
+    else:
+        readable = Document.visibility == "public"
+    try:
+        rows = (
+            await db.execute(
+                select(Document.id, Document.filename)
+                .where(Document.status == "indexed", readable)
+                .order_by(Document.created_at.desc())
+                .limit(500)
+            )
+        ).all()
+    except Exception:
+        logger.warning("Could not list documents to match names in the question", exc_info=True)
+        return []
+    return [str(doc_id) for doc_id, filename in rows if filename and _mentions(question, filename)]
+
+
+async def retrieve_from_documents(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    question: str,
+    document_ids: Sequence[str],
+    include_public: bool = True,
+    include_private: bool = True,
+    n_results: int | None = None,
+) -> list[Passage]:
+    """Best passages of the documents the question names, without the distance cut-off:
+    the user said which file to read. Authorization is the same as for every search (AL-128)."""
+    vector = await embed_query(question)
+    hits = await query_authorized_chunks(
+        db=db,
+        user_id=user_id,
+        query_embedding=vector,
+        n_results=n_results or settings.QA_RETRIEVAL_K,
+        include_public=include_public,
+        include_private=include_private,
+        document_ids=list(document_ids),
+    )
+    return [_to_passage(h) for h in hits if (h.document or "").strip()]
 
 
 async def retrieve(
@@ -240,12 +310,22 @@ async def prepare(
 
     search_query = decision.retrieval_query(question)
     fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(search_query) else settings.QA_RETRIEVAL_K
-    found = await retrieve(db, user_id, search_query, include_public, include_private, n_results=fetch)
+    named = await named_documents(db, user_id, question, include_public, include_private)
+    found: list[Passage] = []
+    if named:
+        found = await retrieve_from_documents(
+            db, user_id, search_query, named, include_public, include_private, n_results=fetch
+        )
+    if not found:
+        named = []
+        found = await retrieve(db, user_id, search_query, include_public, include_private, n_results=fetch)
     # FR-040 (#95): relevant earlier turns for the document prompt, within their own budget.
     doc_history = await conversation_context.select_history(
         db, user_id, conversation_id, search_query, semantic=True
     )
-    return prepare_from_passages(search_query, found, conversation_id, history=doc_history)
+    return prepare_from_passages(
+        search_query, found, conversation_id, history=doc_history, named_document=bool(named)
+    )
 
 
 def prepare_from_passages(
@@ -253,6 +333,7 @@ def prepare_from_passages(
     found: list[Passage],
     conversation_id: uuid.UUID | None = None,
     history: Sequence[dict[str, str]] = (),
+    named_document: bool = False,
 ) -> PreparedQuestion:
     """Everything after retrieval (shared by the API and the evaluation harness, FR-052-FR-056)."""
     comparison = multi_doc.is_comparison(question)
@@ -267,7 +348,9 @@ def prepare_from_passages(
             best_dist = min(p.distance for p in found)
             found = [p for p in found if p.distance <= best_dist + settings.QA_RELATIVE_MARGIN]
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
-    enough = evidence_is_sufficient(passages)
+    # A document the user named is the evidence they asked about; answer verification
+    # still checks every claim against it.
+    enough = evidence_is_sufficient(passages) or (named_document and bool(passages))
     messages = (
     grounded_prompt.build_messages(
         question,

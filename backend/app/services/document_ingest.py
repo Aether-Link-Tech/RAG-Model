@@ -23,6 +23,7 @@ from backend.app.services.chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
+    ParserSandboxError,
     PreviewBuildError,
     SafePreview,
     UnsupportedDocumentError,
@@ -162,19 +163,32 @@ async def _extract_document_content(
     if _may_contain_images(document):  # PDF and DOCX: the formats with a layout
         if settings.OCR_ENABLED:
             await clear_document_images(db, document)
+        layout_args = (safe_file_path, document.mime_type, document.filename)
+        layout_kwargs = dict(owner_id=document.user_id, visibility=doc_visibility, cancel_event=cancel_event)
         try:
-            layout = await asyncio.to_thread(
-                extract_layout,
-                safe_file_path,
-                document.mime_type,
-                document.filename,
-                owner_id=document.user_id,
-                visibility=doc_visibility,
-                cancel_event=cancel_event,
-                include_images=settings.OCR_ENABLED,
-            )
+            try:
+                layout = await asyncio.to_thread(
+                    extract_layout, *layout_args, **layout_kwargs, include_images=settings.OCR_ENABLED
+                )
+            except ParserCancelledError:
+                raise
+            except ParserSandboxError:
+                if image or not settings.OCR_ENABLED:
+                    raise
+                # A PDF/DOCX whose pictures are too slow or too big to OCR inside the sandbox
+                # (timeout, memory limit) keeps its text: read the layout again without images.
+                logger.warning(
+                    "Image OCR pass failed for document %s; indexing its text without image text",
+                    document.id,
+                    exc_info=True,
+                )
+                layout = await asyncio.to_thread(
+                    extract_layout, *layout_args, **layout_kwargs, include_images=False
+                )
+        except ParserCancelledError:
+            raise
         except DocumentParserError:
-            if settings.OCR_ENABLED or image:
+            if image or (settings.OCR_ENABLED and not text.strip()):
                 raise
             # Page and section are extras: index the sandbox-extracted text without them.
             logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)

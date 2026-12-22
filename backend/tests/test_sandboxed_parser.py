@@ -112,8 +112,8 @@ def test_build_docker_run_command_supports_structure_mode():
     assert ["-e", "PARSER_MODE=structure"] == cmd[cmd.index("-e"):cmd.index("-e") + 2]
 
 
-def test_sandbox_ocr_defaults_are_plain_lines_arabic_and_small_images(monkeypatch):
-    """AL-419 review: indexed OCR text has no markdown, Arabic is read, images are capped."""
+def test_sandbox_ocr_defaults_are_plain_lines_english_and_small_images(monkeypatch):
+    """AL-419: indexed OCR text has no markdown, English by default (eng+ara ran out of memory), images are capped."""
     monkeypatch.setattr(settings, "OCR_ENABLED", True)
     for name in ("OCR_ADAPTIVE_LANG", "OCR_ADAPTIVE_FORMAT", "OCR_SANDBOX_MAX_INPUT_SIDE"):
         monkeypatch.delenv(name, raising=False)
@@ -126,7 +126,7 @@ def test_sandbox_ocr_defaults_are_plain_lines_arabic_and_small_images(monkeypatc
     )
 
     envs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]
-    assert "OCR_ADAPTIVE_LANG=eng+ara" in envs
+    assert "OCR_ADAPTIVE_LANG=eng" in envs
     assert "OCR_ADAPTIVE_FORMAT=lines" in envs
     assert "OCR_MAX_INPUT_SIDE=2048" in envs
 

@@ -19,6 +19,7 @@ from backend.app.db.locks import user_advisory_lock
 from backend.app.db.session import AsyncSessionLocal
 from backend.app.services import audit_log
 from backend.app.services.document_images import image_folder, remove_image_files
+from backend.app.services.document_previews import remove_preview_files
 from backend.app.services.storage_paths import (
     remove_user_storage_dir,
     resolve_public_file_path,
@@ -89,6 +90,7 @@ def _delete_user_filesystem_data(
         img_folder = image_folder(target_uuid, doc_id, visibility="public")
         existed = img_folder.exists()
         remove_image_files(target_uuid, doc_id, visibility="public")
+        remove_preview_files(target_uuid, doc_id, visibility="public")  # FR-091 / AL-376
         if existed and not img_folder.exists():
             public_image_dirs_deleted += 1
 
@@ -101,7 +103,11 @@ async def wipe_user_data(
     actor_user_id: uuid.UUID | str | None = None,
     db: AsyncSession | None = None,
 ) -> UserWipeResult:
-    """Quarantine a user, wipe all their DB/Chroma/filesystem data, and restore active status."""
+    """Quarantine a user, wipe all their DB/Chroma/filesystem data, then end the wipe.
+
+    The user becomes 'active' again unless they were already quarantined for a security
+    reason before the wipe; that quarantine stays until an admin lifts it (AL-263).
+    """
     # 1. Validate target_user_id as uuid.UUID before touching DB, FS, or Chroma.
     target_uuid = _parse_user_uuid(target_user_id, field_name="target_user_id")
     actor_uuid = (
@@ -231,20 +237,24 @@ async def wipe_user_data(
                     raise_on_error=True,
                 )
 
-                # 8 + 9. Atomically restore users.status = 'active' and record USER_WIPE_COMPLETED
-                # in the same PostgreSQL transaction so the user never becomes active without
-                # a durable completion audit record.
+                # 8 + 9. Atomically end the wipe and record USER_WIPE_COMPLETED in the same
+                # PostgreSQL transaction so the user never becomes active without a durable
+                # completion audit record. complete_user_wipe gives 'active' back only when the
+                # wipe set the quarantine itself; a security quarantine (FR-074) stays until an
+                # admin lifts it (AL-263). It returns the user's final status.
                 phase = "complete_user_wipe"
-                await session.execute(
-                    text("SELECT public.complete_user_wipe(:uid)"),
-                    {"uid": target_uuid},
-                )
+                final_status = (
+                    await session.execute(
+                        text("SELECT public.complete_user_wipe(:uid)"),
+                        {"uid": target_uuid},
+                    )
+                ).scalar_one()
                 phase = "audit_completed"
                 await audit_log.record_security_event(
                     event_type=audit_log.USER_WIPE_COMPLETED,
                     user_id=target_uuid,
                     filename=None,
-                    reason=counts_summary,
+                    reason=f"{counts_summary} status_after={final_status}",
                     ip_address=None,
                     raise_on_error=True,
                     session=session,
@@ -272,7 +282,7 @@ async def wipe_user_data(
     return UserWipeResult(
         target_user_id=target_uuid,
         correlation_id=correlation_id,
-        status="active",
+        status=final_status,
         documents_deleted=documents_deleted,
         collections_deleted=collections_deleted,
         conversations_deleted=conversations_deleted,

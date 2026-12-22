@@ -750,6 +750,218 @@ async def test_user_a_becomes_active_and_can_reupload_after_wipe(
         await _clear_audit_logs(test_user.id)
 
 
+async def _user_state(user_id: uuid.UUID) -> tuple[str, bool]:
+    async with _CleanupSessionLocal() as session:
+        row = (
+            await session.execute(
+                text("SELECT status, wipe_in_progress FROM public.users WHERE id = :uid"),
+                {"uid": user_id},
+            )
+        ).one()
+    return row[0], row[1]
+
+
+async def _set_security_quarantine(user_id: uuid.UUID) -> None:
+    """Quarantine the way an admin or the FR-074 trigger does: status only, no wipe mark."""
+    async with _CleanupSessionLocal() as session:
+        await session.execute(
+            text("UPDATE public.users SET status = 'quarantined' WHERE id = :uid"),
+            {"uid": user_id},
+        )
+        await session.commit()
+
+
+async def _wipe_completed_reasons(user_id: uuid.UUID) -> list[str]:
+    async with _CleanupSessionLocal() as session:
+        rows = await session.execute(
+            select(SecurityAuditLog.reason).where(
+                SecurityAuditLog.user_id == user_id,
+                SecurityAuditLog.event_type == audit_log.USER_WIPE_COMPLETED,
+            )
+        )
+        return [r or "" for r in rows.scalars().all()]
+
+
+def _upload(async_client, user: User, name: str):
+    return async_client.post(
+        "/api/v1/documents",
+        headers=bearer(user),
+        data={"visibility": "private"},
+        files={"file": (name, io.BytesIO(f"content of {name}".encode()), "text/plain")},
+    )
+
+
+@pytest.mark.asyncio
+async def test_wipe_of_active_user_reports_active_and_logs_status_for_admins(
+    test_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: a normal wipe gives 'active' back, clears its mark and tells admins the outcome."""
+    try:
+        await _seed_full_user_data(test_user, tag="active-status")
+        res = await wipe_user_data(test_user.id)
+
+        assert res.status == "active"
+        assert await _user_state(test_user.id) == ("active", False)
+        reasons = await _wipe_completed_reasons(test_user.id)
+        assert len(reasons) == 1 and "status_after=active" in reasons[0]
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
+async def test_wipe_keeps_a_security_quarantine_until_an_admin_lifts_it(
+    async_client,
+    test_user: User,
+    admin_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: wiping a quarantined user removes the data but does not unlock the account.
+
+    The user can upload again only after an admin lifts the quarantine.
+    """
+    try:
+        await _seed_full_user_data(test_user, tag="security-quarantine")
+        await _set_security_quarantine(test_user.id)
+
+        res = await wipe_user_data(test_user.id, actor_user_id=admin_user.id)
+
+        assert res.status == "quarantined"
+        assert res.documents_deleted > 0
+        assert await _user_state(test_user.id) == ("quarantined", False)
+        reasons = await _wipe_completed_reasons(test_user.id)
+        assert len(reasons) == 1 and "status_after=quarantined" in reasons[0]
+
+        blocked = await _upload(async_client, test_user, "too_early.txt")
+        assert blocked.status_code == 401
+
+        lifted = await async_client.post(
+            f"/api/v1/admin/users/{test_user.id}/unquarantine", headers=bearer(admin_user)
+        )
+        assert lifted.status_code == 200, lifted.text
+
+        after = await _upload(async_client, test_user, "after_unlock.txt")
+        assert after.status_code in (200, 201), after.text
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
+async def test_admin_wipe_endpoint_reports_kept_quarantine(
+    async_client,
+    test_user: User,
+    admin_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: the admin API returns the final status, so the admin sees the user is still locked."""
+    try:
+        await _set_security_quarantine(test_user.id)
+        resp = await async_client.post(
+            f"/api/v1/admin/users/{test_user.id}/wipe",
+            headers=bearer(admin_user),
+            json={"confirm": True},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "quarantined"
+        assert await _user_state(test_user.id) == ("quarantined", False)
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
+async def test_failed_wipe_lifted_by_admin_does_not_hide_a_later_security_quarantine(
+    async_client,
+    test_user: User,
+    admin_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: unquarantine clears the mark a failed wipe left, so a later security
+    quarantine is not lifted by the next wipe."""
+    try:
+        # A wipe starts (marks its own quarantine) and stops before completing.
+        async with TestingSessionLocal() as session:
+            await session.execute(text("SELECT * FROM public.begin_user_wipe(:uid)"), {"uid": test_user.id})
+            await session.commit()
+        assert await _user_state(test_user.id) == ("quarantined", True)
+
+        lifted = await async_client.post(
+            f"/api/v1/admin/users/{test_user.id}/unquarantine", headers=bearer(admin_user)
+        )
+        assert lifted.status_code == 200, lifted.text
+        assert await _user_state(test_user.id) == ("active", False)
+
+        await _set_security_quarantine(test_user.id)
+        res = await wipe_user_data(test_user.id)
+        assert res.status == "quarantined"
+        assert await _user_state(test_user.id) == ("quarantined", False)
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
+async def test_security_quarantine_during_a_wipe_is_kept_when_the_wipe_ends(
+    monkeypatch,
+    test_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263: malware found while the wipe holds its own lock takes the lock over,
+    so the end of the wipe does not unlock the account."""
+    from backend.app.services import quarantine
+
+    # The app's session pool may hold connections from another test's event loop (CI).
+    monkeypatch.setattr(quarantine, "AsyncSessionLocal", TestingSessionLocal)
+    try:
+        async with TestingSessionLocal() as session:
+            await session.execute(text("SELECT * FROM public.begin_user_wipe(:uid)"), {"uid": test_user.id})
+            await session.commit()
+        assert await _user_state(test_user.id) == ("quarantined", True)
+
+        assert await quarantine.quarantine_user(test_user.id, "malware detected (test)") is True
+        assert await _user_state(test_user.id) == ("quarantined", False)
+
+        res = await wipe_user_data(test_user.id)
+        assert res.status == "quarantined"
+        assert await _user_state(test_user.id) == ("quarantined", False)
+
+        async with _CleanupSessionLocal() as session:
+            events = (
+                await session.execute(
+                    select(SecurityAuditLog.reason).where(
+                        SecurityAuditLog.user_id == test_user.id,
+                        SecurityAuditLog.event_type == audit_log.USER_QUARANTINED,
+                    )
+                )
+            ).scalars().all()
+        assert len(events) == 1
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
+@pytest.mark.asyncio
+async def test_retry_of_a_failed_wipe_still_gives_active_back(
+    test_user: User,
+    chroma_client,
+    isolated_quarantine_dir: Path,
+):
+    """AL-263 must not break FR-073 retries: a wipe that stopped half-way still unlocks on retry."""
+    try:
+        async with TestingSessionLocal() as session:
+            await session.execute(text("SELECT * FROM public.begin_user_wipe(:uid)"), {"uid": test_user.id})
+            await session.commit()
+
+        res = await wipe_user_data(test_user.id)
+        assert res.is_retry is True
+        assert res.status == "active"
+        assert await _user_state(test_user.id) == ("active", False)
+    finally:
+        await _clear_audit_logs(test_user.id)
+
+
 @pytest.mark.asyncio
 async def test_celery_worker_cannot_recreate_data_while_user_is_quarantined(
     test_user: User,

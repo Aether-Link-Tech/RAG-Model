@@ -771,6 +771,181 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Multi-file upload list (FR-087 / AL-359) */
+.dropzone--compact {
+  padding: var(--space-3) var(--space-4);
+}
+
+.dropzone--compact .dropzone__icon {
+  display: none;
+}
+
+.upload-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.upload-list__head {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-xs);
+}
+
+.upload-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 340px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.upload-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--bg-surface);
+}
+
+.upload-row--rejected,
+.upload-row--failed {
+  border-color: var(--danger-border);
+}
+
+.upload-row--indexed {
+  border-color: var(--success-border);
+}
+
+.upload-row__meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.upload-row__meta > strong {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-row__meta .muted {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-row__bar {
+  height: 6px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+}
+
+.upload-row__bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms var(--ease);
+}
+
+.upload-row__error {
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.upload-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* AL-365: upload tray, in a corner of every page (below the toasts) */
+.upload-tray {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100% - 32px));
+  max-height: min(420px, calc(100vh - 32px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.upload-tray__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.upload-tray__title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+}
+
+.upload-tray__title .muted {
+  font-size: var(--text-xs);
+}
+
+.upload-tray__list {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.upload-tray__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.upload-tray__meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.upload-tray__meta > strong {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-tray__meta .muted {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-tray__link {
+  align-self: flex-start;
+  margin: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+}
+
 /* ---------- Document drawer ---------- */
 .drawer-backdrop {
   position: fixed;
@@ -931,6 +1106,9 @@
 
 .modal {
   width: min(460px, 100%);
+  /* Long content (e.g. many cited sources) scrolls inside the pop-up, not off screen. */
+  max-height: calc(100dvh - 2 * var(--space-4));
+  overflow-y: auto;
   padding: var(--space-6);
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);

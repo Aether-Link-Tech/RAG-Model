@@ -47,6 +47,7 @@ from backend.app.services.document_ingest import (
     reindex_document_in_background,
 )
 from backend.app.services.document_images import remove_image_files
+from backend.app.services.document_previews import remove_preview_files
 from backend.app.services.clamav import (
     ClamAVUnavailableError,
     InfectedFileError,
@@ -1422,6 +1423,10 @@ async def delete_document(
             ) from exc
 
         remove_image_files(owner_id, document_id, visibility=visibility)  # extracted images (FR-058); rows cascade
+        try:
+            remove_preview_files(owner_id, document_id, visibility=visibility)  # FR-091 / AL-376
+        except Exception:
+            logger.exception("Document was deleted but its preview copy could not be removed")
         if staged_file:
             try:
                 staged_path.unlink()

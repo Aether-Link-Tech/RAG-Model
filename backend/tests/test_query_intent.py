@@ -204,6 +204,8 @@ async def test_complete_model_override_applies_only_to_intended_primary_provider
 
     monkeypatch.setattr(settings, "LLM_PROVIDERS", "groq,alibaba")
     monkeypatch.setattr(settings, "GROQ_API_KEY", "groq-key")
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", "")
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_MODELS", "")
     monkeypatch.setattr(settings, "GROQ_MODEL", "qwen/qwen3.8-27b")
     monkeypatch.setattr(settings, "ALIBABA_API_KEY", "ali-key")
     monkeypatch.setattr(settings, "ALIBABA_MODEL", "qwen-plus")

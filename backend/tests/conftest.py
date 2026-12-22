@@ -158,6 +158,24 @@ def stub_rag_indexing(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def deleted_document_check_on_real_sessions_only(monkeypatch):
+    """AL-422: fake sessions in unit tests run no SQL, so they skip the deleted-document check.
+
+    Tests on a real database session still run the real check.
+    """
+    from backend.app.services import document_images, document_ingest, document_state
+
+    real_check = document_state.ensure_document_exists
+
+    async def check(db, document_id):
+        if isinstance(db, AsyncSession):
+            await real_check(db, document_id)
+
+    monkeypatch.setattr(document_ingest, "ensure_document_exists", check)
+    monkeypatch.setattr(document_images, "ensure_document_exists", check)
+
+
+@pytest.fixture(autouse=True)
 def run_document_tasks_synchronously(monkeypatch):
     """Run dispatched indexing in a separate event loop for deterministic API tests."""
     def _run_task(document_id: str, user_id: str, user_role: str = "user"):
@@ -210,6 +228,22 @@ def stub_clamav_scan(request, monkeypatch):
             lambda *args, **kwargs: None,
             raising=False,
         )
+
+
+@pytest.fixture(autouse=True)
+def stub_safe_preview(request, monkeypatch):
+    """Indexing tests use placeholder files, so the safe preview copy (FR-091 / AL-376) is a
+    small fixed text by default. Tests marked ``safe_preview`` build the real preview."""
+    if request.node.get_closest_marker("safe_preview"):
+        return
+    from backend.app.services import document_ingest
+    from backend.app.services.document_parser import SafePreview
+
+    monkeypatch.setattr(
+        document_ingest,
+        "build_preview",
+        lambda *args, **kwargs: SafePreview(b"preview", "text/plain; charset=utf-8", "txt"),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -322,6 +356,7 @@ def chroma_client(monkeypatch):
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """Replace Ollama embedding calls with the deterministic fake_embed."""
+    from backend.app.api.v1 import live_search as live_search_api
     from backend.app.api.v1 import retrieval as retrieval_api
     from backend.app.services import document_ingest
 
@@ -333,6 +368,7 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(document_ingest, "embed_texts", _embed_texts)
     monkeypatch.setattr(retrieval_api, "embed_query", _embed_query)
+    monkeypatch.setattr(live_search_api, "embed_query", _embed_query)
 
 
 @pytest_asyncio.fixture

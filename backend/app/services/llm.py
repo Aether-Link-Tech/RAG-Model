@@ -10,7 +10,9 @@ Fallback rules:
   then the next provider is tried;
 - other HTTP errors (401 bad key, 404 unknown model, 400) go to the next provider at once;
 - a stream switches provider only before its first piece of text: a half-written answer is
-  never stitched together from two models.
+  never stitched together from two models;
+- Groq models in `GROQ_FALLBACK_MODELS` are tried after `GROQ_MODEL`, before the next
+  provider (each Groq model has its own rate and daily limits).
 
 Privacy: with a hosted provider, the question and the retrieved passages leave this server.
 Prompts, answers and API keys are never logged. All failures surface as LLMError with a
@@ -21,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional, Sequence
@@ -49,6 +52,7 @@ class Provider:
     base_url: str
     model: str
     api_key: str = field(default="", repr=False)
+    fallback: bool = False  # an extra Groq model (GROQ_FALLBACK_MODELS)
 
 
 def _groq_api_keys() -> list[str]:
@@ -70,8 +74,12 @@ def providers() -> list[Provider]:
             continue
         if name == "groq":
             base_url = settings.GROQ_BASE_URL.rstrip("/")
-            for key in _groq_api_keys():
+            keys = _groq_api_keys()
+            for key in keys:
                 chain.append(Provider("groq", "openai", base_url, settings.GROQ_MODEL, key))
+            if keys:
+                for extra in _groq_fallback_models():
+                    chain.append(Provider("groq", "openai", base_url, extra, keys[0], fallback=True))
         elif name == "alibaba":
             if settings.ALIBABA_API_KEY:
                 chain.append(Provider("alibaba", "openai", settings.ALIBABA_BASE_URL.rstrip("/"),
@@ -84,6 +92,43 @@ def providers() -> list[Provider]:
     return chain
 
 
+def _groq_fallback_models() -> list[str]:
+    seen = {settings.GROQ_MODEL}
+    models = []
+    for name in (part.strip() for part in settings.GROQ_FALLBACK_MODELS.split(",")):
+        if name and name not in seen:
+            seen.add(name)
+            models.append(name)
+    return models
+
+
+# gpt-oss writes citation markers as 【1】; the rest of the pipeline reads [1].
+_WIDE_MARKER = re.compile(r"【\s*(\d+(?:\s*[,،]\s*\d+)*)\s*】")
+
+
+def normalize_markers(text: str) -> str:
+    return _WIDE_MARKER.sub(lambda m: f"[{m.group(1)}]", text) if "【" in text else text
+
+
+class _MarkerStream:
+    """Normalizes 【n】 in streamed text, holding back a marker split across pieces."""
+
+    _MAX_HELD = 16
+
+    def __init__(self) -> None:
+        self._held = ""
+
+    def feed(self, piece: str) -> str:
+        text = self._held + piece
+        self._held = ""
+        start = text.rfind("【")
+        if start != -1 and "】" not in text[start:] and len(text) - start <= self._MAX_HELD:
+            text, self._held = text[:start], text[start:]
+        return normalize_markers(text)
+
+    def flush(self) -> str:
+        text, self._held = self._held, ""
+        return normalize_markers(text)
 def _primary_provider_name() -> Optional[str]:
     """The first known provider listed in LLM_PROVIDERS (even if skipped for a missing key)."""
     for part in settings.LLM_PROVIDERS.split(","):
@@ -147,9 +192,18 @@ def _openai_payload(
     }
     if "num_predict" in opts:
         payload["max_tokens"] = opts["num_predict"]
-    if provider.name == "groq" and settings.GROQ_REASONING_EFFORT:
+        if provider.fallback:
+            # Reasoning tokens count toward max_tokens: a short router or rewrite budget
+            # would be spent on gpt-oss's hidden reasoning and come back cut off.
+            payload["max_tokens"] = max(opts["num_predict"], settings.GROQ_FALLBACK_MIN_TOKENS)
+    if provider.name == "groq":
         # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
-        payload["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+        effort = (
+            settings.GROQ_FALLBACK_REASONING_EFFORT if provider.fallback
+            else settings.GROQ_REASONING_EFFORT
+        )
+        if effort:
+            payload["reasoning_effort"] = effort
     if format is not None:
         # Both Groq and Alibaba DashScope support json_object mode universally; callers
         # validate the exact schema in Python (e.g. query_intent.parse_router_response).
@@ -179,8 +233,6 @@ def _request(
         headers,
         _openai_payload(provider, messages, stream, options, format=format, model=model),
     )
-
-
 _CLIENT_LIMITS = httpx.Limits(max_keepalive_connections=20, max_connections=50)
 _shared_client: Optional[httpx.AsyncClient] = None
 _shared_client_loop: Optional[asyncio.AbstractEventLoop] = None
@@ -214,6 +266,12 @@ def _is_transient(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
 
 
+def _is_bad_json(status_code: int, reason: str) -> bool:
+    """Groq's JSON mode sometimes rejects one generation ("Failed to generate JSON"):
+    the same request usually succeeds at once, so it is retried one time."""
+    return status_code == 400 and "json" in reason.lower()
+
+
 def _error_detail(response: httpx.Response) -> str:
     """Short provider error message (e.g. 'model not found'), never the request or a key."""
     try:
@@ -228,7 +286,7 @@ def _error_detail(response: httpx.Response) -> str:
 def _content(provider: Provider, data: dict) -> str:
     if provider.kind == "ollama":
         return (data.get("message") or {}).get("content", "")
-    return data["choices"][0]["message"].get("content") or ""
+    return normalize_markers(data["choices"][0]["message"].get("content") or "")
 
 
 # ------------------------------------------------------------------ whole answer
@@ -247,7 +305,9 @@ async def _complete_with(
     )
     reason = "no attempt made"
     client = _get_client()
-    for attempt in range(retries + 1):
+    json_retry_left = format is not None
+    attempt = 0
+    while attempt <= retries:
         try:
             response = await client.post(url, headers=headers, json=body, timeout=_timeout())
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
@@ -261,10 +321,14 @@ async def _complete_with(
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                     raise _ProviderFailed("unreadable response") from exc
             reason = _error_detail(response)
+            if json_retry_left and _is_bad_json(response.status_code, reason):
+                json_retry_left = False
+                continue  # one immediate retry, not counted against `retries`
             if not _is_transient(response.status_code):
                 raise _ProviderFailed(reason)  # bad key, unknown model, bad request
         if attempt < retries:
             await asyncio.sleep(0.5 * 2**attempt)
+        attempt += 1
     raise _ProviderFailed(reason)
 
 
@@ -288,7 +352,10 @@ async def complete(
     chain = _chain_or_fail()
     primary_name = _primary_provider_name()
     for index, provider in enumerate(chain):
-        provider_model = model if (model and provider.name == primary_name) else None
+        # The override names a model of the primary provider: the extra Groq models keep theirs.
+        provider_model = (
+            model if (model and provider.name == primary_name and not provider.fallback) else None
+        )
         used_model = provider_model or provider.model
         started = time.perf_counter()
         try:
@@ -346,6 +413,7 @@ async def _stream_with(
     reason = "no attempt made"
     for attempt in range(retries + 1):
         started = False
+        markers = _MarkerStream()
         try:
             async with client.stream("POST", url, headers=headers, json=body, timeout=_timeout()) as response:
                 if response.status_code != 200:
@@ -356,11 +424,15 @@ async def _stream_with(
                 else:
                     async for line in response.aiter_lines():
                         piece, finished = _stream_piece(provider, line)
+                        piece = markers.feed(piece) if piece else ""
                         if piece:
                             started = True
                             yield piece
                         if finished:
-                            return
+                            break
+                    rest = markers.flush()
+                    if rest:
+                        yield rest
                     return
         except _ProviderFailed:
             raise

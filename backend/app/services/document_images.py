@@ -25,6 +25,7 @@ from backend.app.core.config import settings
 from backend.app.models.document import Document
 from backend.app.models.document_image import DocumentImage
 from backend.app.services import audit_log
+from backend.app.services.document_state import DocumentDeletedError, ensure_document_exists
 from backend.app.services.ocr import OCRFailure, get_ocr_client
 from backend.app.services.storage_paths import (
     StorageVisibility,
@@ -141,7 +142,18 @@ async def process_document_images(db: AsyncSession, document: Document, layout: 
             size_bytes=len(data), file_path=str(path), ocr_status="pending",
         )
         results[index] = ImageOCR(index, image_id, item.get("page"), item.get("bbox"), "pending")
-        if data:
+        sandbox_ocr = item.get("ocr")
+        if isinstance(sandbox_ocr, dict):
+            error = sandbox_ocr.get("error")
+            if error:
+                results[index].status, results[index].error = "skipped", str(error)
+            else:
+                results[index].status = "done"
+                results[index].text = str(sandbox_ocr.get("text") or "").strip()
+                conf = sandbox_ocr.get("confidence")
+                results[index].confidence = round(float(conf), 4) if conf is not None else None
+                results[index].engine = sandbox_ocr.get("engine") or None
+        elif data:
             payloads[index] = data
         else:
             results[index].status, results[index].error = "skipped", "Image data is missing or corrupt"
@@ -159,6 +171,12 @@ async def process_document_images(db: AsyncSession, document: Document, layout: 
     batch = max(1, settings.OCR_BATCH_SIZE)
     for start in range(0, len(pending), batch):
         indexes = pending[start:start + batch]
+        try:
+            await ensure_document_exists(db, document.id)  # AL-422: stop if it was deleted
+        except DocumentDeletedError:
+            for row in rows.values():
+                Path(row.file_path).unlink(missing_ok=True)
+            raise
         remaining = deadline - time.monotonic()
         if client is None:
             for index in indexes:

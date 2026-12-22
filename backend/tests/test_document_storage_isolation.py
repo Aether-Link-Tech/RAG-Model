@@ -54,6 +54,8 @@ def _make_doc(
         error_message=None,
         visibility=visibility,
         collection_id=None,
+        preview_path=None,
+        preview_mime_type=None,
     )
 
 

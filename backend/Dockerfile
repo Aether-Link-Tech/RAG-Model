@@ -9,8 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # libmagic1: real MIME detection for FR-065 (python-magic).
 # curl: container healthcheck.
+# tesseract-ocr (+ ara, osd): primary OCR engine for the adaptive OCR pipeline.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libmagic1 curl \
+ && apt-get install -y --no-install-recommends libmagic1 curl tesseract-ocr tesseract-ocr-ara tesseract-ocr-osd \
  && rm -rf /var/lib/apt/lists/*
 
 # Docker CLI only (no daemon): the backend starts the parser sandbox (FR-067)

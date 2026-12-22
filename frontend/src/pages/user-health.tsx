@@ -221,7 +221,7 @@ export default function UserHealthPage() {
   const filtered = Boolean(search.trim()) || statusFilter !== 'all' || roleFilter !== 'all';
 
   return (
-    <div className="page health-page">
+    <div className="ws-main__scroll page health-page">
       <section className="page-hero fade-up">
         <div>
           <span className="eyebrow">

@@ -13,6 +13,7 @@ from backend.app.services.clamav import (
     InfectedFileError,
     scan_and_quarantine,
 )
+from backend.app.services.document_state import DocumentDeletedError
 from backend.app.services.document_ingest import (
     UserQuarantinedError,
     document_error_message,
@@ -20,6 +21,7 @@ from backend.app.services.document_ingest import (
     is_user_active_for_indexing,
 )
 from backend.app.services.document_images import remove_image_files
+from backend.app.services.document_previews import remove_preview_files
 from backend.app.services.embedding import EmbeddingError
 from backend.app.services.near_duplicate import NearDuplicateError
 from backend.app.services.processing_queue import claim_processing_slot, time_limit_message
@@ -182,6 +184,10 @@ async def _process_document_locked(
             document_id,
         )
         return False
+    except DocumentDeletedError:
+        await db.rollback()
+        logger.info("Indexing stopped: document %s was deleted while it was processed", document_id)
+        return False
     except ProcessingTimeLimitExceeded:
         logger.warning("Processing of document %s passed its %s s time limit", document_id, limit)
         await db.rollback()
@@ -226,6 +232,13 @@ async def _process_document_locked(
         except Exception:
             logger.exception(
                 "Could not remove images for rejected near-duplicate document %s",
+                document_id,
+            )
+        try:
+            remove_preview_files(owner_id, document_id, visibility=document.visibility)
+        except Exception:
+            logger.exception(
+                "Could not remove the preview of rejected near-duplicate document %s",
                 document_id,
             )
         try:

@@ -136,6 +136,14 @@ class Settings(BaseConfig):
     RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
     RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
 
+    # Live search limits (FR-097 / AL-407), per user, counted in Redis like the upload limits.
+    # Past LIVE_SEARCH_RATE_MAX_REQUESTS searches per window the endpoint answers 429. Past
+    # LIVE_SEARCH_RATE_MAX_EMBEDDINGS it searches by keyword only, because embedding calls go
+    # to a paid API (AL-371). 0 turns a limit off.
+    LIVE_SEARCH_RATE_WINDOW_SECONDS: int = int(os.getenv("LIVE_SEARCH_RATE_WINDOW_SECONDS", "60"))
+    LIVE_SEARCH_RATE_MAX_REQUESTS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_REQUESTS", "60"))
+    LIVE_SEARCH_RATE_MAX_EMBEDDINGS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_EMBEDDINGS", "30"))
+
     # Re-ranking (FR-026): cross-encoder applied when a request asks for rerank=true. It scores
     # the best RERANK_CANDIDATES search results and keeps top_k of them.
     RERANKER_ENABLED: bool = os.getenv("RERANKER_ENABLED", "True").lower() in ("true", "1")

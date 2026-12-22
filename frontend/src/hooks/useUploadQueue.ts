@@ -1,7 +1,7 @@
 // FR-087 / AL-359: a list of files to upload. The batch is checked once (upload-check),
 // then the files are sent one at a time. Every file keeps its own state (upload %, stage,
 // reason), so one failed file never stops the others, and a failed file can be retried.
-// Kept out of UploadPanel so an app-wide upload manager (AL-365) can reuse it.
+// Used once for the whole app by UploadManager (AL-365), so the list survives page changes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getErrorMessage, statusOf } from '../services/api';
 import { UPLOAD_BATCH_MAX_FILES } from '../services/config';
@@ -21,10 +21,12 @@ export type UploadItemStatus =
 
 export interface UploadItem {
   id: string;
-  file: File;
+  file: File | null; // null for a document picked up again after a page refresh (AL-365)
+  name: string;
+  size: number;
   status: UploadItemStatus;
   progress: number;
-  visibility: DocumentVisibility | null; // set when the file is sent
+  visibility: DocumentVisibility | null; // set when its batch starts
   doc: Document | null;
   rejection: UploadRejection | null;
   error: string | null;
@@ -42,6 +44,16 @@ const ACTIVE: UploadItemStatus[] = ['waiting', 'uploading'];
 
 export function isFinished(item: UploadItem): boolean {
   return item.status === 'indexed' || item.status === 'failed' || item.status === 'rejected';
+}
+
+// The file is still being sent: closing the tab now would cancel the transfer.
+export function isSending(item: UploadItem): boolean {
+  return ACTIVE.includes(item.status);
+}
+
+// Stored on the server and still being scanned or processed.
+export function isFollowed(item: UploadItem): boolean {
+  return item.doc !== null && FOLLOWED.includes(item.status);
 }
 
 function fromDocument(doc: Document): Partial<UploadItem> {
@@ -77,6 +89,8 @@ function newItem(file: File, rejection: UploadRejection | null = null): UploadIt
   return {
     id: `upload-${lastId}`,
     file,
+    name: file.name,
+    size: file.size,
     status: rejection ? 'rejected' : 'ready',
     progress: 0,
     visibility: null,
@@ -86,8 +100,26 @@ function newItem(file: File, rejection: UploadRejection | null = null): UploadIt
   };
 }
 
-function sameFile(a: File, b: File): boolean {
-  return a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+function sameFile(a: File | null, b: File): boolean {
+  return a !== null && a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+}
+
+// A stored document followed again without its file, e.g. after a page refresh (AL-365).
+function itemFromDocument(doc: Document): UploadItem {
+  lastId += 1;
+  return {
+    id: `upload-${lastId}`,
+    file: null,
+    name: doc.filename,
+    size: doc.file_size,
+    status: 'queued',
+    progress: 100,
+    visibility: doc.visibility,
+    doc,
+    rejection: null,
+    error: null,
+    ...fromDocument(doc),
+  };
 }
 
 interface Options {
@@ -154,6 +186,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
   // Sends one file; resolves with the stored document, or null when it was refused.
   const send = useCallback(
     async (item: UploadItem, visibility: DocumentVisibility): Promise<Document | null> => {
+      if (!item.file) return null;
       patch(item.id, { status: 'uploading', progress: 0, visibility, rejection: null, error: null });
       try {
         const doc = await uploadDocument(item.file, visibility, (percent) => patch(item.id, { progress: percent }));
@@ -177,14 +210,14 @@ export function useUploadQueue({ onDocument }: Options = {}) {
       setNotice(null);
       const ids = new Set(batch.map((item) => item.id));
       const markAll = (status: UploadItemStatus) =>
-        setItems((list) => list.map((item) => (ids.has(item.id) ? { ...item, status } : item)));
+        setItems((list) => list.map((item) => (ids.has(item.id) ? { ...item, status, visibility } : item)));
       markAll('waiting');
 
       try {
         // One check for the whole batch before anything is sent (AL-357).
         let verdicts: UploadCheckFileResult[] = [];
         try {
-          const check = await uploadCheck(batch.map((item) => ({ name: item.file.name, size: item.file.size })));
+          const check = await uploadCheck(batch.map((item) => ({ name: item.name, size: item.size })));
           verdicts = check?.files ?? [];
         } catch (error) {
           // Too many files, not enough storage or over the rate limit: send nothing.
@@ -223,7 +256,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
       busyRef.current = true;
       setBusy(true);
       try {
-        if (item.status === 'rejected' && item.rejection?.retryable) {
+        if (item.status === 'rejected' && item.rejection?.retryable && item.file) {
           await send(item, item.visibility ?? 'private');
         } else if (item.status === 'failed' && item.doc) {
           try {
@@ -242,16 +275,25 @@ export function useUploadQueue({ onDocument }: Options = {}) {
     [patch, send],
   );
 
+  // Show stored documents again, e.g. the ones still processing before a page refresh.
+  const resume = useCallback((docs: Document[]) => {
+    setItems((list) => {
+      const known = new Set(list.map((item) => item.doc?.id));
+      const added = docs.filter((doc) => !known.has(doc.id)).map(itemFromDocument);
+      return added.length ? [...list, ...added] : list;
+    });
+  }, []);
+
   // Follow stored files until processing has finished.
   const followKey = items
-    .filter((item) => item.doc && FOLLOWED.includes(item.status))
+    .filter(isFollowed)
     .map((item) => `${item.id}:${item.doc!.id}`)
     .join(',');
   useEffect(() => {
     if (!followKey) return;
     const timer = setInterval(() => {
       for (const item of itemsRef.current) {
-        if (!item.doc || !FOLLOWED.includes(item.status)) continue;
+        if (!item.doc || !isFollowed(item)) continue;
         const before = item.doc.status;
         getDocument(item.doc.id)
           .then((doc) => {
@@ -267,5 +309,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
     return () => clearInterval(timer);
   }, [followKey, patch]);
 
-  return { items, busy, notice, add, remove, clearFinished, start, retry };
+  return { items, busy, notice, add, remove, clearFinished, start, retry, resume };
 }
+
+export type UploadQueue = ReturnType<typeof useUploadQueue>;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -29,6 +29,7 @@ vi.mock('../services/documentService', async (importOriginal) => {
     getDocument: vi.fn(),
     fetchDocumentContent: vi.fn(),
     uploadCheck: vi.fn(),
+    uploadDocument: vi.fn(),
   };
 });
 
@@ -302,5 +303,45 @@ describe('redesigned chat workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: '1' }));
     expect(screen.getByRole('dialog', { name: /handbook\.pdf/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /open document \(p\. 2\)/i })).toBeInTheDocument();
+  });
+
+  it('keeps the upload window open while one of several files has a problem (AL-359)', async () => {
+    vi.mocked(docService.uploadDocument)
+      .mockResolvedValueOnce({ ...indexedDoc, id: 'n1', filename: 'a.pdf' })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('x'), {
+          isAxiosError: true,
+          response: { status: 409, data: { detail: 'A private document with this content hash already exists in your workspace.' } },
+        }),
+      );
+    renderAt('/chat');
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload document' }));
+    const dialog = await screen.findByRole('dialog', { name: /upload documents/i });
+    await userEvent.upload(within(dialog).getByTestId('file-input'), [
+      new File(['a'], 'a.pdf', { type: 'application/pdf' }),
+      new File(['b'], 'b.pdf', { type: 'application/pdf' }),
+    ]);
+    await userEvent.click(within(dialog).getByRole('button', { name: /upload 2 documents/i }));
+
+    expect(await within(dialog).findByTestId('upload-row-error')).toHaveTextContent(/already uploaded/i);
+    expect(docService.uploadDocument).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('dialog', { name: /upload documents/i })).toBeInTheDocument();
+  });
+
+  it('closes the upload window once every file was uploaded (AL-359)', async () => {
+    vi.mocked(docService.uploadDocument)
+      .mockResolvedValueOnce({ ...indexedDoc, id: 'n1', filename: 'a.pdf' })
+      .mockResolvedValueOnce({ ...indexedDoc, id: 'n2', filename: 'b.pdf' });
+    renderAt('/chat');
+    await userEvent.click(await screen.findByRole('button', { name: 'Upload document' }));
+    const dialog = await screen.findByRole('dialog', { name: /upload documents/i });
+    await userEvent.upload(within(dialog).getByTestId('file-input'), [
+      new File(['a'], 'a.pdf', { type: 'application/pdf' }),
+      new File(['b'], 'b.pdf', { type: 'application/pdf' }),
+    ]);
+    await userEvent.click(within(dialog).getByRole('button', { name: /upload 2 documents/i }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /upload documents/i })).not.toBeInTheDocument());
+    expect(docService.uploadDocument).toHaveBeenCalledTimes(2);
   });
 });

@@ -88,6 +88,8 @@ CATALOG: dict[str, dict] = {
             "test_private_kb_isolation.py::test_tc_iso_01_private_doc_searchable_only_by_owner",
             "test_private_kb_isolation.py::test_tc_iso_04_public_docs_visible_to_all_private_excluded",
             "test_keyword_search.py::test_other_users_private_chunks_never_returned",
+            "test_live_search.py::test_other_users_private_documents_never_appear",
+            "test_live_search.py::test_public_documents_are_shared_without_revealing_the_owner",
             "test_chat_qa.py::test_other_users_private_text_never_reaches_prompt_or_answer",
         ],
     },

@@ -11,7 +11,6 @@ import Modal from './Modal';
 import RejectionDialog from './RejectionDialog';
 import { StatusBadge, VisibilityBadge } from './Badges';
 import { useToast } from './Toast';
-import { precheck } from './UploadPanel';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import {
   deleteDocument,
@@ -26,7 +25,7 @@ import { setShowcase } from '../services/adminService';
 import { ALLOWED_EXTENSIONS } from '../services/config';
 import { useSession } from '../hooks/useSession';
 import { getErrorMessage, hasStatus } from '../services/api';
-import { describeUploadError, type UploadRejection } from '../utils/uploadErrors';
+import { describeUploadError, precheck, type UploadRejection } from '../utils/uploadErrors';
 import { extensionOf, formatBytes, formatDate } from '../utils/format';
 import type { Collection, Document } from '../types';
 

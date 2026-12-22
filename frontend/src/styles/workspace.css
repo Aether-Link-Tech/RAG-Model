@@ -1064,6 +1064,8 @@
 }
 .ws-attachment--error {
   border-color: var(--ws-red);
+}
+
 /* Live search results in documents (FR-097 / AL-408) */
 .ws-live {
   padding-bottom: 6px;

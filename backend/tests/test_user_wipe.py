@@ -904,6 +904,7 @@ async def test_failed_wipe_lifted_by_admin_does_not_hide_a_later_security_quaran
 
 @pytest.mark.asyncio
 async def test_security_quarantine_during_a_wipe_is_kept_when_the_wipe_ends(
+    monkeypatch,
     test_user: User,
     chroma_client,
     isolated_quarantine_dir: Path,
@@ -912,6 +913,8 @@ async def test_security_quarantine_during_a_wipe_is_kept_when_the_wipe_ends(
     so the end of the wipe does not unlock the account."""
     from backend.app.services import quarantine
 
+    # The app's session pool may hold connections from another test's event loop (CI).
+    monkeypatch.setattr(quarantine, "AsyncSessionLocal", TestingSessionLocal)
     try:
         async with TestingSessionLocal() as session:
             await session.execute(text("SELECT * FROM public.begin_user_wipe(:uid)"), {"uid": test_user.id})

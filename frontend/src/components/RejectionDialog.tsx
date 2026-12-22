@@ -41,8 +41,8 @@ export default function RejectionDialog({ rejection, onClose, onRetry, onChooseA
       </div>
       {rejection.security && (
         <p className="rejection__note">
-          Files are checked for viruses, disguised file types and hidden extensions before they are stored.
-          Nothing from this file was saved.
+          {rejection.note ??
+            'Files are checked for viruses, disguised file types and hidden extensions before they are stored. Nothing from this file was saved.'}
         </p>
       )}
     </Modal>

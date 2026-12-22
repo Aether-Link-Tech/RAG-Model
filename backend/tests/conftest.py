@@ -207,6 +207,22 @@ def stub_clamav_scan(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def stub_safe_preview(request, monkeypatch):
+    """Indexing tests use placeholder files, so the safe preview copy (FR-091 / AL-376) is a
+    small fixed text by default. Tests marked ``safe_preview`` build the real preview."""
+    if request.node.get_closest_marker("safe_preview"):
+        return
+    from backend.app.services import document_ingest
+    from backend.app.services.document_parser import SafePreview
+
+    monkeypatch.setattr(
+        document_ingest,
+        "build_preview",
+        lambda *args, **kwargs: SafePreview(b"preview", "text/plain; charset=utf-8", "txt"),
+    )
+
+
+@pytest.fixture(autouse=True)
 def override_db_dependency():
     """Ensure every FastAPI request gets a fresh AsyncSession with NullPool."""
     async def _test_get_db() -> AsyncGenerator[AsyncSession, None]:
@@ -316,6 +332,7 @@ def chroma_client(monkeypatch):
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """Replace Ollama embedding calls with the deterministic fake_embed."""
+    from backend.app.api.v1 import live_search as live_search_api
     from backend.app.api.v1 import retrieval as retrieval_api
     from backend.app.services import document_ingest
 
@@ -327,6 +344,7 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(document_ingest, "embed_texts", _embed_texts)
     monkeypatch.setattr(retrieval_api, "embed_query", _embed_query)
+    monkeypatch.setattr(live_search_api, "embed_query", _embed_query)
 
 
 @pytest_asyncio.fixture

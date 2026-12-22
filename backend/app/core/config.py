@@ -197,8 +197,8 @@ class Settings(BaseConfig):
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
-    # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
-    # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
+    # Passages kept for the answer. EP-10 used 4 for the local 3B model; with the Groq API
+    # (Sprint 4) 6 passages fit easily and hybrid search adds keyword hits (#110).
     QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
     # Keep only passages within this distance of the best match (drops distractors).
     QA_RELATIVE_MARGIN: float = float(os.getenv("QA_RELATIVE_MARGIN", "0.12"))

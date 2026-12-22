@@ -622,12 +622,15 @@ export default function ChatPage() {
       )}
 
       {/* Quick Upload Modal from Chat Composer */}
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document">
+      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload documents">
         <UploadPanel
           onUploaded={(doc) => {
             setDocs((prev) => [doc, ...prev]);
-            setUploadOpen(false);
             void outlet?.refreshSidebar();
+          }}
+          onFinished={({ docs, rejected }) => {
+            // AL-359: close only when every file went through; otherwise keep the reasons in view.
+            if (!rejected && docs.every((doc) => doc.status !== 'failed')) setUploadOpen(false);
           }}
         />
       </Modal>

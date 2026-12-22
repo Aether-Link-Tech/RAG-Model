@@ -13,6 +13,7 @@ before anything is returned.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import logging
 import math
 import threading
@@ -38,6 +39,10 @@ from backend.app.services.vector_store import (
 )
 
 logger = logging.getLogger(__name__)
+
+# FR-097 live search: a word still being typed ("handb") matches at most this many
+# indexed words that start with it ("handbook", "handbooks"), most common first.
+MAX_COMPLETIONS = 20
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,7 @@ class Bm25Index:
                 self._postings.setdefault(term, []).append((position, count))
         total = sum(self._lengths)
         self._average_length = total / len(self._lengths) if self._lengths and total else 1.0
+        self._vocabulary: Optional[list[str]] = None  # sorted terms, built on first use
 
     def __len__(self) -> int:
         return len(self.chunks)
@@ -80,6 +86,20 @@ class Bm25Index:
         query, weighted by term rarity, this chunk covers".
         """
         return sum(self.idf(term) for term in dict.fromkeys(terms))
+
+    def complete(self, prefix: str, limit: int = MAX_COMPLETIONS) -> list[str]:
+        """Indexed terms starting with `prefix` (itself included), most common first."""
+        if not prefix:
+            return []
+        if self._vocabulary is None:
+            self._vocabulary = sorted(self._postings)
+        found = []
+        for term in self._vocabulary[bisect.bisect_left(self._vocabulary, prefix):]:
+            if not term.startswith(prefix):
+                break
+            found.append(term)
+        found.sort(key=lambda term: (-len(self._postings[term]), term))
+        return found[:limit]
 
     def search(self, terms: Sequence[str]) -> list[tuple[int, float, tuple[str, ...]]]:
         scores: dict[int, float] = {}
@@ -187,8 +207,13 @@ async def keyword_search(
     include_public: bool = True,
     include_private: bool = True,
     document_ids: Optional[Collection[str]] = None,
+    complete_last_term: bool = False,
 ) -> tuple[list[str], list[KeywordHit]]:
-    """Return (query terms, top_k authorized hits ranked by BM25 score)."""
+    """Return (query terms, top_k authorized hits ranked by BM25 score).
+
+    complete_last_term (FR-097 live search): the last term may be a word still being typed,
+    so it matches every indexed word starting with it ("handb" finds "handbook").
+    """
     if top_k < 1:
         raise ValueError("top_k must be at least 1")
     terms = list(dict.fromkeys(tokenize(query)))
@@ -197,8 +222,18 @@ async def keyword_search(
 
     owner = uuid.UUID(str(user_id))
     index = await asyncio.to_thread(_get_index, owner, include_public, include_private)
-    ranked = index.search(terms)
-    reference = index.reference_score(terms) or 1.0
+    search_terms = terms
+    reference = index.reference_score(terms)
+    if complete_last_term:
+        completions = index.complete(terms[-1])
+        if completions:
+            head = terms[:-1]
+            search_terms = list(dict.fromkeys(head + completions))
+            # The typed word counts once in the reference, as its rarest completion, so a
+            # chunk containing one completion is as relevant as one containing the full word.
+            reference = index.reference_score(head) + max(index.idf(term) for term in completions)
+    ranked = index.search(search_terms)
+    reference = reference or 1.0
     if document_ids is not None:  # FR-025: only ever removes candidates
         ranked = [item for item in ranked if str(index.chunks[item[0]].metadata.get("document_id")) in document_ids]
 

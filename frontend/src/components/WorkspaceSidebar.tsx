@@ -16,8 +16,12 @@ import {
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
+import LiveSearchResults from './LiveSearchResults';
+import { LIVE_SEARCH_MIN_CHARS, useLiveSearch } from '../hooks/useLiveSearch';
 import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
 import { formatBytes } from '../utils/format';
+
+const LIVE_RESULTS_ID = 'live-search-results';
 
 const RING_COLORS = ['#3b82f6', '#a855f7', '#22c55e', '#f59e0b', '#ef4444'];
 
@@ -61,6 +65,9 @@ export default function WorkspaceSidebar({
   const [historyOpen, setHistoryOpen] = useState(true);
   const [collectionsOpen, setCollectionsOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  // FR-097: the same box also searches inside the user's own and public documents.
+  const live = useLiveSearch(query);
+  const showLive = query.trim().length >= LIVE_SEARCH_MIN_CHARS;
 
   // `/` shortcut focuses sidebar search when not typing in another input
   useEffect(() => {
@@ -127,14 +134,39 @@ export default function WorkspaceSidebar({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search..."
-            aria-label="Search conversations and collections"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && showLive) {
+                const first = document.querySelector<HTMLButtonElement>(`#${LIVE_RESULTS_ID} button`);
+                if (first) {
+                  e.preventDefault();
+                  first.focus();
+                }
+              } else if (e.key === 'Escape' && query) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+            placeholder="Search documents & chats..."
+            aria-label="Search in documents and chats"
+            aria-controls={showLive ? LIVE_RESULTS_ID : undefined}
           />
           <kbd>/</kbd>
         </label>
 
         {/* Scrollable Navigation */}
         <div className="ws-sidebar__scroll">
+          {showLive && (
+            <LiveSearchResults
+              id={LIVE_RESULTS_ID}
+              search={live}
+              onExitTop={() => searchRef.current?.focus()}
+              onEscape={() => {
+                setQuery('');
+                searchRef.current?.focus();
+              }}
+              onOpened={onCloseMobile}
+            />
+          )}
           <div className="ws-nav-group">
             <div className="ws-nav-label">Workspace</div>
 

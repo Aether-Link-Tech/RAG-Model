@@ -330,6 +330,7 @@ export default function DocumentsPage() {
             upsert(doc);
             setFilter('all');
           }}
+          onUpdated={upsert}
         />
       </div>
 

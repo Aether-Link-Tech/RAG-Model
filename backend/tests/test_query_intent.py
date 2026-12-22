@@ -798,8 +798,8 @@ async def test_unified_router_rewrites_document_followup_in_single_call(
             )
         llm_calls["answer"] += 1
         # Conversation history must NEVER appear inside <context> as documentary evidence
-        assert "Where do employees report" not in messages[1]["content"].split("</context>")[0]
-        first_passage = messages[1]["content"].split("\n")[2]
+        assert "Where do employees report" not in messages[-1]["content"].split("</context>")[0]
+        first_passage = messages[-1]["content"].split("\n")[2]
         return f"{first_passage.rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)
@@ -842,7 +842,7 @@ async def test_ambiguous_request_asks_clarification_then_resolves_to_document_qu
         seen_system_prompts.append(messages[0]["content"])
         if len(seen_system_prompts) == 1:
             return "Could you clarify which uploaded document you are asking about?"
-        first_passage = messages[1]["content"].split("\n")[2]
+        first_passage = messages[-1]["content"].split("\n")[2]
         return f"{first_passage.rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)

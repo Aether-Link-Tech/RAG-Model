@@ -26,6 +26,7 @@ from backend.app.schemas.chat import ChatAnswer, ChatSource
 from backend.app.services import (
     answer_confidence,
     answer_verification,
+    conversation_context,
     grounded_prompt,
     hybrid_search,
     llm,
@@ -240,13 +241,18 @@ async def prepare(
     search_query = decision.retrieval_query(question)
     fetch = settings.QA_MULTIDOC_FETCH if multi_doc.is_comparison(search_query) else settings.QA_RETRIEVAL_K
     found = await retrieve(db, user_id, search_query, include_public, include_private, n_results=fetch)
-    return prepare_from_passages(search_query, found, conversation_id)
+    # FR-040 (#95): relevant earlier turns for the document prompt, within their own budget.
+    doc_history = await conversation_context.select_history(
+        db, user_id, conversation_id, search_query, semantic=True
+    )
+    return prepare_from_passages(search_query, found, conversation_id, history=doc_history)
 
 
 def prepare_from_passages(
     question: str,
     found: list[Passage],
     conversation_id: uuid.UUID | None = None,
+    history: Sequence[dict[str, str]] = (),
 ) -> PreparedQuestion:
     """Everything after retrieval (shared by the API and the evaluation harness, FR-052-FR-056)."""
     comparison = multi_doc.is_comparison(question)
@@ -262,10 +268,15 @@ def prepare_from_passages(
     passages = select_passages(found, settings.QA_MAX_CONTEXT_TOKENS)
     enough = evidence_is_sufficient(passages)
     messages = (
-        grounded_prompt.build_messages(question, passages, settings.LLM_MODEL, comparison=comparison)
-        if enough
-        else []
+    grounded_prompt.build_messages(
+        question,
+        passages,
+        settings.LLM_MODEL,
+        comparison=comparison,
+        history=history,
     )
+    if enough else []
+)
     return PreparedQuestion(
         question=question,
         conversation_id=conversation_id or uuid.uuid4(),

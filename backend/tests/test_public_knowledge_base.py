@@ -22,7 +22,7 @@ from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.models.user import User
 from backend.app.scripts import integrity_check as integrity_cli
-from backend.app.services import answer_verification, llm, qa, vector_store
+from backend.app.services import llm, qa, text_similarity, vector_store
 from backend.app.services.document_ingest import index_document
 from backend.app.services.integrity_check import check_integrity
 from backend.tests.conftest import bearer, fake_embed, test_engine
@@ -55,7 +55,7 @@ def real_pipeline(monkeypatch, chroma_client, fake_embeddings):
         return [fake_embed(t) for t in texts]
 
     monkeypatch.setattr(qa, "embed_query", embed_query)
-    monkeypatch.setattr(answer_verification.embedding, "embed_texts", embed_texts)
+    monkeypatch.setattr(text_similarity.embedding, "embed_texts", embed_texts)
     monkeypatch.setattr(settings, "QA_MAX_DISTANCE", 1.01)  # fake 16-dim vectors are coarse
     monkeypatch.setattr(settings, "QA_MIN_EVIDENCE_CHUNKS", 1)
     monkeypatch.setattr(settings, "QA_STRONG_EVIDENCE_DISTANCE", 1.01)

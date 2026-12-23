@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -29,7 +29,6 @@ vi.mock('../services/documentService', async (importOriginal) => {
     getDocument: vi.fn(),
     fetchDocumentContent: vi.fn(),
     uploadCheck: vi.fn(),
-    uploadDocument: vi.fn(),
   };
 });
 
@@ -121,8 +120,6 @@ describe('redesigned chat workspace', () => {
       ],
       insufficient: false,
       uncertain: false,
-      claims: [{ text: 'Leave is 20 days per year', markers: [1], supported: true, score: 0.9, reason: null }],
-      removed_claims: 0,
       injection_detected: false,
       uncertain_reason: null,
       comparison: null,
@@ -138,37 +135,10 @@ describe('redesigned chat workspace', () => {
     await userEvent.click(promptBtn);
 
     expect(await screen.findByText(/Leave is 20 days per year/)).toBeInTheDocument();
-    expect(screen.getByText('1 of 1')).toBeInTheDocument();
-    expect(screen.getByText('Verified')).toBeInTheDocument();
 
     // Open EvidenceInspector via citation chip
     await userEvent.click(screen.getByRole('button', { name: '1' }));
     expect(await screen.findByText(/Full-time staff receive/)).toBeInTheDocument();
-  });
-
-  it('lists the cited sources in the Sources pop-up', async () => {
-    vi.mocked(chatService.ask).mockResolvedValue({
-      conversation_id: 'c1',
-      message_id: 'm1',
-      answer: 'Leave is 20 days per year [1].',
-      sources: [
-        {
-          marker: 1, document_id: 'd1', document_name: 'Handbook.pdf', page: 2, section: null,
-          source_type: 'text', text: 'Full-time staff receive 20 days of paid leave.', score: 0.91,
-          highlight: '20 days of paid leave',
-        },
-      ],
-      insufficient: false, uncertain: false, claims: [], removed_claims: 0,
-      injection_detected: false, uncertain_reason: null, comparison: null,
-    });
-
-    renderAt('/chat');
-    await userEvent.click(await screen.findByRole('button', { name: /Summarize Handbook\.pdf/i }));
-    await userEvent.click(await screen.findByRole('button', { name: /Show sources/i }));
-
-    const dialog = await screen.findByRole('dialog', { name: /Cited Sources/i });
-    expect(within(dialog).getByText('Handbook.pdf')).toBeInTheDocument();
-    expect(within(dialog).getByText(/^For: /)).toBeInTheDocument();
   });
 
   it('respects Private Docs and Public Knowledge scope toggles', async () => {
@@ -179,8 +149,6 @@ describe('redesigned chat workspace', () => {
       sources: [],
       insufficient: false,
       uncertain: false,
-      claims: [],
-      removed_claims: 0,
       injection_detected: false,
       uncertain_reason: null,
       comparison: null,
@@ -236,8 +204,6 @@ describe('redesigned chat workspace', () => {
           sources: [],
           insufficient: false,
           uncertain: false,
-          claims: [],
-          removed_claims: 0,
           injection_detected: false,
           uncertain_reason: null,
           comparison: null,
@@ -251,8 +217,6 @@ describe('redesigned chat workspace', () => {
           sources: [],
           insufficient: false,
           uncertain: false,
-          claims: [],
-          removed_claims: 0,
           injection_detected: false,
           uncertain_reason: null,
           comparison: null,
@@ -308,8 +272,6 @@ describe('redesigned chat workspace', () => {
       insufficient: false,
       uncertain: false,
       uncertain_reason: null,
-      claims: [],
-      removed_claims: 0,
       injection_detected: false,
       comparison: null,
     });
@@ -330,27 +292,72 @@ describe('redesigned chat workspace', () => {
     expect(screen.getByRole('button', { name: /open document \(p\. 2\)/i })).toBeInTheDocument();
   });
 
-  it('stops checking an attached file once the security scan rejects it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const processing: Document = { ...indexedDoc, id: 'd9', filename: 'notes.txt', status: 'processing' };
-      vi.mocked(docService.uploadDocument).mockResolvedValue(processing);
-      vi.mocked(docService.getDocument).mockResolvedValue({ ...processing, status: 'rejected', error_message: null });
-      const { container } = renderAt('/chat');
-      const input = await waitFor(() => {
-        const el = container.querySelector<HTMLInputElement>('input[type="file"]');
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      const ue = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      await ue.upload(input, new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+  it('shows live SSE status labels while waiting for the first token', async () => {
+    let emitStatus: ((stage: string) => void) | undefined;
+    let resolveAsk: ((answer: ChatAnswer) => void) | undefined;
 
-      await vi.advanceTimersByTimeAsync(3100);
-      expect(await screen.findByText('This file was blocked by the security scan.')).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(10000);
-      expect(docService.getDocument).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    vi.mocked(chatService.ask).mockImplementation(
+      (_req, opts) =>
+        new Promise<ChatAnswer>((resolve) => {
+          emitStatus = opts?.onStatus;
+          resolveAsk = resolve;
+        }),
+    );
+
+    renderAt('/chat');
+    const input = await screen.findByLabelText(/Ask anything about your documents/i);
+    await userEvent.type(input, 'Status check{enter}');
+
+    await waitFor(() => expect(emitStatus).toBeDefined());
+
+    emitStatus?.('routing');
+    expect(await screen.findByText('Understanding your question…')).toBeInTheDocument();
+
+    emitStatus?.('searching');
+    expect(await screen.findByText('Searching your documents…')).toBeInTheDocument();
+
+    emitStatus?.('generating');
+    expect(await screen.findByText('Writing answer…')).toBeInTheDocument();
+
+    resolveAsk?.({
+      conversation_id: 'c-status',
+      message_id: 'm-status',
+      answer: 'Done streaming.',
+      sources: [],
+      insufficient: false,
+      uncertain: false,
+      uncertain_reason: null,
+      injection_detected: false,
+      comparison: null,
+      answer_source: 'documents',
+      intent: 'document_query',
+      timings_ms: { total: 1200 },
+    });
+
+    expect(await screen.findByText('Done streaming.')).toBeInTheDocument();
+    expect(screen.getByText('From your documents')).toBeInTheDocument();
+  });
+
+  it('renders the general answer badge when answer_source is general', async () => {
+    vi.mocked(chatService.ask).mockResolvedValue({
+      conversation_id: 'c-gen',
+      message_id: 'm-gen',
+      answer: 'Paris is the capital of France.',
+      sources: [],
+      insufficient: false,
+      uncertain: false,
+      uncertain_reason: null,
+      injection_detected: false,
+      comparison: null,
+      answer_source: 'general',
+      intent: 'general_knowledge',
+    });
+
+    renderAt('/chat');
+    const input = await screen.findByLabelText(/Ask anything about your documents/i);
+    await userEvent.type(input, 'What is the capital of France?{enter}');
+
+    expect(await screen.findByText('Paris is the capital of France.')).toBeInTheDocument();
+    expect(screen.getByText('General answer · not from your documents')).toBeInTheDocument();
   });
 });

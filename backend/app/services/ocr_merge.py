@@ -8,13 +8,11 @@ id and confidence, so search results can show "source: image on page X".
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Optional
 
-from backend.app.core.config import settings
-from backend.app.services.chunking import split_text
+from backend.app.services.text_chunking import split_text
 from backend.app.services.document_images import ImageOCR
-from backend.app.services.text_cleaning import clean_text
 
 
 @dataclass(frozen=True)
@@ -88,16 +86,6 @@ def merge_layout(layout: dict, ocr: dict[int, ImageOCR]) -> list[Segment]:
     return segments
 
 
-def clean_segments(segments: list[Segment]) -> list[Segment]:
-    """Clean every segment's text (FR-015); segments left without text are dropped."""
-    cleaned: list[Segment] = []
-    for segment in segments:
-        text = clean_text(segment.text)
-        if text:
-            cleaned.append(replace(segment, text=text))
-    return cleaned
-
-
 def merged_text(segments: list[Segment]) -> str:
     return "\n\n".join(s.text for s in segments)
 
@@ -114,46 +102,11 @@ def chunks_from_segments(segments: list[Segment]) -> list[tuple[str, dict[str, A
         if segment.parent_heading is not None:
             meta["parent_heading"] = segment.parent_heading
         if segment.source_type == "ocr":
-            if segment.image_id is not None:  # Chroma metadata values cannot be None
-                meta["image_id"] = segment.image_id
+            meta["image_id"] = segment.image_id
             if segment.bbox is not None:
                 meta["bbox"] = json.dumps(segment.bbox)  # Chroma metadata values must be scalars
             if segment.confidence is not None:
                 meta["ocr_confidence"] = float(segment.confidence)
         for piece in split_text(segment.text):
             chunks.append((piece, dict(meta)))
-    return merge_short_chunks(chunks)
-
-
-def _same_place(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Text chunks of the same page and section; OCR chunks are never joined (their image
-    id, box and confidence describe one image)."""
-    keys = ("page", "section", "parent_heading")
-    return (
-        a.get("source_type") == "text"
-        and b.get("source_type") == "text"
-        and all(a.get(key) == b.get(key) for key in keys)
-    )
-
-
-def merge_short_chunks(
-    chunks: list[tuple[str, dict[str, Any]]],
-    max_size: int | None = None,
-    min_size: int | None = None,
-) -> list[tuple[str, dict[str, Any]]]:
-    """Join a chunk shorter than CHUNK_MIN_SIZE with its neighbour from the same page and
-    section, while the result stays within CHUNK_SIZE. A short chunk with no such neighbour
-    is kept: joining across a page or section would give it the wrong citation."""
-    limit = max_size or settings.CHUNK_SIZE
-    minimum = settings.CHUNK_MIN_SIZE if min_size is None else min_size
-    merged: list[tuple[str, dict[str, Any]]] = []
-    for text, meta in chunks:
-        if merged:
-            previous_text, previous_meta = merged[-1]
-            short = len(text) < minimum or len(previous_text) < minimum
-            joined = f"{previous_text} {text}"
-            if short and len(joined) <= limit and _same_place(previous_meta, meta):
-                merged[-1] = (joined, previous_meta)
-                continue
-        merged.append((text, meta))
-    return merged
+    return chunks

@@ -182,16 +182,13 @@ async def test_image_without_enough_text_fails_with_a_clear_message(
 ):
     image_pipeline.text = ocr_text
     res = await upload(async_client, test_user, "blank.png", picture(seed=len(ocr_text) + 7), PNG)
-    body = res.json()
-    assert res.status_code == 201, res.text
-    assert body["status"] == "failed"
-    assert body["error_message"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
-    assert await chunks_of(test_user, body["id"]) == []
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
+    listed = (await async_client.get("/api/v1/documents", headers=bearer(test_user))).json()
+    docs = listed.get("documents", listed) if isinstance(listed, dict) else listed
+    assert docs == []
     collection = get_private_collection(test_user.id)  # None: nothing was ever indexed for this user
-    assert collection is None or collection.get(where={"document_id": body["id"]})["ids"] == []
-
-    shown = (await async_client.get(f"/api/v1/documents/{body['id']}", headers=bearer(test_user))).json()
-    assert shown["error_message"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
+    assert collection is None or collection.count() == 0
 
 
 async def test_minimum_text_is_a_setting(async_client, test_user, image_pipeline, monkeypatch):
@@ -203,8 +200,8 @@ async def test_minimum_text_is_a_setting(async_client, test_user, image_pipeline
 
 async def test_tiny_image_is_refused_as_not_enough_text(async_client, test_user, image_pipeline):
     res = await upload(async_client, test_user, "icon.png", picture(size=(16, 16), seed=3), PNG)
-    assert res.json()["status"] == "failed"
-    assert res.json()["error_message"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
+    assert res.status_code == 422
+    assert res.json()["detail"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
     assert image_pipeline.calls == 0  # too small to carry text, never sent to OCR
 
 

@@ -35,19 +35,6 @@ class ChatSource(BaseModel):
     highlight: Optional[str] = None
 
 
-class ClaimCheck(BaseModel):
-    """FR-049 / FR-044: one statement of the answer and the source that supports it."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    text: str
-    markers: list[int] = []
-    supported: bool
-    score: float
-    chunk_id: Optional[str] = Field(default=None, exclude=True)
-    reason: Optional[str] = None
-
-
 class ComparisonPair(BaseModel):
     """FR-035: two statements on the same topic from different documents."""
 
@@ -73,16 +60,17 @@ class ChatAnswer(BaseModel):
     insufficient: bool = False
     uncertain: bool = False
     uncertain_reason: Optional[str] = None
-    # EP-09 (additive): statement-level verification and what was removed.
-    claims: list[ClaimCheck] = []
-    removed_claims: int = 0
     injection_detected: bool = False
     # EP-06 (additive): set when the question compares two or more documents.
     comparison: Optional[Comparison] = None
     # FR-029 (additive): the standalone question used for search when a follow-up was rewritten.
     rewritten_question: Optional[str] = None
     # Semantic intent routing mode used to produce this answer (additive).
-    intent: Optional[Literal["conversational", "document_query", "out_of_scope"]] = None
+    intent: Optional[Literal["conversational", "general_knowledge", "document_query", "out_of_scope"]] = None
+    # Where the answer came from (additive).
+    answer_source: Optional[Literal["documents", "general", "conversational", "refusal"]] = None
+    # Optional per-stage latency timings in milliseconds (additive).
+    timings_ms: Optional[dict[str, float]] = None
 
 
 class PublicAskRequest(BaseModel):
@@ -112,11 +100,9 @@ class ConversationMessage(BaseModel):
     insufficient: bool = False
     uncertain: bool = False
     uncertain_reason: Optional[str] = None
-    claims: list[ClaimCheck] = []
-    removed_claims: int = 0
     injection_detected: bool = False
     comparison: Optional[Comparison] = None
-    intent: Optional[Literal["conversational", "document_query", "out_of_scope"]] = None
+    intent: Optional[Literal["conversational", "general_knowledge", "document_query", "out_of_scope"]] = None
     created_at: datetime
 
 

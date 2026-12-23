@@ -19,14 +19,6 @@ export interface ChatSource {
   score: number; // 0..1
 }
 
-export interface ClaimCheck {
-  text: string;
-  markers: number[];
-  supported: boolean;
-  score: number;
-  reason: string | null;
-}
-
 export type ComparisonRelation = 'agree' | 'differ' | 'contradict';
 
 export interface ComparisonPair {
@@ -44,7 +36,9 @@ export interface Comparison {
   pairs: ComparisonPair[];
 }
 
-export type QueryIntent = 'conversational' | 'document_query' | 'out_of_scope';
+export type QueryIntent = 'conversational' | 'document_query' | 'general_knowledge' | 'out_of_scope';
+
+export type AnswerSource = 'documents' | 'general' | 'conversational' | 'refusal';
 
 export interface ChatAnswer {
   conversation_id: string;
@@ -54,12 +48,12 @@ export interface ChatAnswer {
   insufficient: boolean;
   uncertain: boolean;
   uncertain_reason: string | null;
-  claims: ClaimCheck[];
-  removed_claims: number;
   injection_detected: boolean;
   comparison: Comparison | null;
   rewritten_question?: string | null;
   intent?: QueryIntent | null;
+  answer_source?: AnswerSource | null;
+  timings_ms?: Record<string, number> | null;
 }
 
 export interface ConversationSummary {
@@ -79,11 +73,11 @@ export interface ConversationMessage {
   insufficient: boolean;
   uncertain: boolean;
   uncertain_reason: string | null;
-  claims: ClaimCheck[];
-  removed_claims: number;
   injection_detected: boolean;
   comparison: Comparison | null;
   intent?: QueryIntent | null;
+  answer_source?: ChatAnswer['answer_source'];
+  timings_ms?: ChatAnswer['timings_ms'];
   created_at: string;
 }
 

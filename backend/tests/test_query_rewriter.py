@@ -25,7 +25,7 @@ from sqlalchemy import text
 from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.models.user import User
-from backend.app.services import answer_verification, llm, qa, query_rewriter
+from backend.app.services import llm, qa, query_rewriter, text_similarity
 from backend.app.services.document_ingest import index_document
 from backend.app.services.query_rewriter import Turn, build_messages, clean_rewrite, needs_rewrite
 from backend.tests.conftest import bearer, fake_embed, test_engine
@@ -172,6 +172,7 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
         return [fake_embed(t) for t in texts]
 
     monkeypatch.setattr(qa, "embed_query", embed_query)
+    monkeypatch.setattr(text_similarity.embedding, "embed_texts", embed_texts)
     state = {
         "rewrite": "the Aurora X200 laptop",
         "delay": 0.0,
@@ -179,7 +180,6 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
         "rewrite_calls": 0,
         "rewrite_prompts": [],
     }
-
 
     async def complete(messages, retries=2, **kwargs):
         user = next(
@@ -201,7 +201,8 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
                 re.sub(r"\bit\b", state["rewrite"], follow_up),
             )
 
-        return f"{user.split(chr(10))[2].rstrip('.')} [1]."
+        ctx_block = user.split("<context>\n", 1)[1].split("\n</context>", 1)[0]
+        return f"{ctx_block.split(chr(10))[1].rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", complete)
     return state

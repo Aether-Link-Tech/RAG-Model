@@ -26,8 +26,10 @@ from PIL import Image
 HERE = Path(__file__).parent
 REALWORLD = HERE / "realworld"
 REPO = HERE.parents[3] if len(HERE.parents) > 3 else HERE
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
+WHISPER_DIR = REPO / "docker" / "whisper"
+for p in (str(WHISPER_DIR), str(REPO)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 
 def _norm(text: str) -> str:
@@ -115,10 +117,7 @@ def run_legacy(img_path: Path, lang: str) -> tuple[str, float]:
 
 
 def run_adaptive(img_path: Path, lang: str, engine: str = "auto") -> tuple[str, list[dict], dict, float]:
-    try:
-        import ocr_pipeline
-    except ImportError:
-        from backend.app.services import ocr_pipeline
+    import ocr_pipeline
 
     t0 = time.perf_counter()
     res = ocr_pipeline.run(img_path.read_bytes(), lang=lang, engine=engine)
@@ -239,7 +238,7 @@ def evaluate(manifest_path: Path, out_path: Path) -> int:
         "## Supported Capabilities & Known Limitations",
         "",
         "- **Supported:** Printed documents, colored/highlighted headings, multi-column layouts, ruled tables, receipts/invoices, dark-mode screenshots, skewed/low-res/noisy/low-contrast images, and English/Arabic (`eng`, `ara`).",
-        "- **Known limitations:** Heavy calligraphy/cursive script (such as decorative wedding invitations) and unconstrained handwriting still exhibit higher CER with Tesseract/RapidOCR; enabling Florence-2 (`transformers` + `torch`) improves stylized regions at ~2–6s/region on CPU.",
+        "- **Known limitations:** Heavy calligraphy/cursive script (such as decorative wedding invitations) and unconstrained handwriting still exhibit higher CER with Tesseract/RapidOCR.",
         "- **Tables:** Borderless tables without ruling lines are treated as text blocks rather than grid tables.",
     ]
 

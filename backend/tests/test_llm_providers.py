@@ -22,6 +22,7 @@ MESSAGES = [{"role": "user", "content": "What is in the report?"}]
 def both_providers(monkeypatch):
     monkeypatch.setattr(settings, "LLM_PROVIDERS", "groq,alibaba")
     monkeypatch.setattr(settings, "GROQ_API_KEY", GROQ_KEY)
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", "")
     monkeypatch.setattr(settings, "GROQ_BASE_URL", "https://groq.test/openai/v1")
     monkeypatch.setattr(settings, "GROQ_MODEL", "groq-model")
     monkeypatch.setattr(settings, "GROQ_REASONING_EFFORT", "none")
@@ -263,6 +264,71 @@ async def test_ollama_can_still_be_listed_for_offline_work(monkeypatch):
     assert body["keep_alive"] == "5m" and body["options"]["num_predict"] == 8
     assert "authorization" not in seen[0].headers
 
+
+# ------------------------------------------------------------------ shared HTTP client pool
+
+async def test_shared_client_reused_and_recreated_after_close(both_providers, monkeypatch):
+    created: list[httpx.AsyncClient] = []
+    real_client = httpx.AsyncClient
+
+    def tracking_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(lambda request: answer("pooled"))
+        client = real_client(*args, **kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(llm.httpx, "AsyncClient", tracking_client)
+    await llm.close_client()
+
+    assert await llm.complete(MESSAGES) == "pooled"
+    assert await llm.complete(MESSAGES) == "pooled"
+    assert len(created) == 1
+    assert not created[0].is_closed
+
+    await llm.close_client()
+    assert created[0].is_closed
+
+    assert await llm.complete(MESSAGES) == "pooled"
+    assert len(created) == 2
+    assert created[1] is not created[0]
+    assert not created[1].is_closed
+
+    await llm.close_client()
+    assert created[1].is_closed
+
+
+# ------------------------------------------------------------------ multi-key Groq fallback
+
+def test_groq_multiple_keys_listed_in_order_and_deduplicated(both_providers, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_primary")
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", "gsk_primary, gsk_backup, , gsk_backup")
+    chain = llm.providers()
+    assert [(p.name, p.api_key) for p in chain] == [
+        ("groq", "gsk_primary"),
+        ("groq", "gsk_backup"),
+        ("alibaba", ALIBABA_KEY),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [401, 429])
+async def test_groq_falls_back_to_second_key_on_error(both_providers, no_sleep, monkeypatch, status_code):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_bad_or_limited")
+    monkeypatch.setattr(settings, "GROQ_API_KEYS", "gsk_valid_backup")
+    monkeypatch.setattr(settings, "ALIBABA_API_KEY", "")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers["Authorization"] == "Bearer gsk_bad_or_limited":
+            return httpx.Response(status_code, json={"error": {"message": "key failed"}})
+        return answer("from backup key")
+
+    seen = route(monkeypatch, handler)
+    result = await llm.complete(MESSAGES, retries=0)
+    assert result == "from backup key"
+    assert [r.headers["Authorization"] for r in seen] == [
+        "Bearer gsk_bad_or_limited",
+        "Bearer gsk_valid_backup",
+    ]
 
 # ------------------------------------------------------------------ extra Groq models
 

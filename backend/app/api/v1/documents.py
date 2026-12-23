@@ -41,6 +41,7 @@ from backend.app.schemas.document import (
 )
 from backend.app.services import audit_log, quarantine, upload_limits
 from backend.app.services.document_ingest import (
+    IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
     document_error_message,
     index_document,
     reindex_document_in_background,
@@ -564,6 +565,15 @@ async def upload_document(
                 detail="Document was uploaded, but its indexing job could not be queued. Please retry.",
             ) from exc
         await db.refresh(document)
+        if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
+            remove_image_files(document.user_id, document.id, visibility=document.visibility)
+            _best_effort_remove(file_path)
+            await db.delete(document)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
+            )
         return _to_response(document, current_user.id)
 
 
@@ -763,6 +773,15 @@ async def retry_document(
             ) from exc
 
         await db.refresh(document)
+        if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
+            remove_image_files(document.user_id, document.id, visibility=document.visibility)
+            _best_effort_remove(file_path)
+            await db.delete(document)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
+            )
         return _to_response(document, current_user.id)
 
 

@@ -747,8 +747,6 @@ def main() -> int:
                 sys.stderr.write(f"Unsupported document type: suffix={suffix}, mime={mime_type}\n")
                 return 2
             layout = extract_layout(file_path, mime_type, include_images=parser_mode == "layout")
-            if parser_mode == "layout" and _sandbox_ocr_enabled() and layout.get("images"):
-                layout = _run_sandbox_ocr(layout)
             json.dump(layout, sys.stdout)
             sys.stdout.flush()
             return 0

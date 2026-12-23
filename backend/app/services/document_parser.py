@@ -154,34 +154,6 @@ def build_docker_run_command(
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]
-    if parser_mode == "layout" and settings.OCR_ENABLED:
-        ocr_pipeline_mode = (os.getenv("OCR_PIPELINE") or settings.OCR_PIPELINE).strip().lower()
-        cmd += [
-            "-e",
-            "OCR_ENABLED=true",
-            "-e",
-            f"OCR_PIPELINE={ocr_pipeline_mode}",
-            "-e",
-            # English only: "eng+ara" ran out of the sandbox's 512 MB on a 1920x1080 diagram.
-            # Set OCR_ADAPTIVE_LANG=eng+ara for Arabic documents.
-            f"OCR_ADAPTIVE_LANG={os.getenv('OCR_ADAPTIVE_LANG', 'eng')}",
-            "-e",
-            # One text line per OCR line: no "##" headings in the indexed text (AL-419 review).
-            f"OCR_ADAPTIVE_FORMAT={os.getenv('OCR_ADAPTIVE_FORMAT', 'lines')}",
-            "-e",
-            # Smaller images keep OCR well inside the sandbox's 512 MB and 1 CPU.
-            f"OCR_MAX_INPUT_SIDE={os.getenv('OCR_SANDBOX_MAX_INPUT_SIDE', '2048')}",
-            "-e",
-            f"OCR_DOCUMENT_BUDGET_SECONDS={settings.OCR_DOCUMENT_BUDGET_SECONDS}",
-            "-e",
-            f"OCR_WORKERS={os.getenv('OCR_SANDBOX_WORKERS', '1')}",
-        ]
-        if not ocr_fallback:
-            # Tesseract only: RapidOCR loads ONNX models (~300 MB) and re-reads weak regions,
-            # which pushed a 356x547 picture past the 512 MB limit (667 MB). Tesseract alone
-            # read it with 66 MB. The engine setting also stops "auto" from handing a picture
-            # without Tesseract text to RapidOCR, which an empty fallback list does not.
-            cmd += ["-e", "OCR_ADAPTIVE_ENGINE=tesseract"]
     mode = (input_mode or settings.PARSER_INPUT_MODE or "mount").lower()
     if mode == "stdin":
         suffix = Path(container_input_path).suffix.lower()

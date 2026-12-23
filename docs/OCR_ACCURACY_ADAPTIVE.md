@@ -46,6 +46,7 @@ Evaluated **18** images across **7** categories (10 `dev`, 8 `unseen`).
 
 ## Supported Capabilities & Known Limitations
 
+- **Architecture:** In production, `parser-sandbox` extracts document layout and embedded/standalone images only, and `rag_whisper` runs the adaptive OCR pipeline (Tesseract + RapidOCR, no Florence-2) over HTTP (`POST /ocr`).
 - **Supported:** Printed documents, colored/highlighted headings, multi-column layouts, ruled tables, receipts/invoices, dark-mode screenshots, skewed/low-res/noisy/low-contrast images, and English/Arabic (`eng`, `ara`).
-- **Known limitations:** Heavy calligraphy/cursive script (such as decorative wedding invitations) and unconstrained handwriting still exhibit higher CER with Tesseract/RapidOCR; enabling Florence-2 (`transformers` + `torch`) improves stylized regions at ~2–6s/region on CPU.
+- **Known limitations:** Heavy calligraphy/cursive script (such as decorative wedding invitations) and unconstrained handwriting still exhibit higher CER with Tesseract/RapidOCR.
 - **Tables:** Borderless tables without ruling lines are treated as text blocks rather than grid tables.

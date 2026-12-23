@@ -1,5 +1,6 @@
 /* Global design tokens (Light & Dark themes) and base rules */
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
 @import "./styles/animations.css";
 @import "./styles/components.css";
 @import "./styles/auth.css";
@@ -9,43 +10,97 @@
 @import "./styles/admin-pages.css";
 @import "./styles/landing.css";
 
+/* Map shadcn / @al-edrisy semantic Tailwind v4 tokens to existing design tokens
+ * without overwriting :root variables such as --muted (text) or --accent (Cobalt). */
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text);
+  --color-card: var(--bg-surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--bg-surface);
+  --color-popover-foreground: var(--text);
+  --color-primary: var(--accent);
+  --color-primary-foreground: #ffffff;
+  --color-brand: var(--accent);
+  --color-brand-foreground: #ffffff;
+  --color-brand-subtle: var(--accent-soft);
+  --color-brand-border: var(--accent-border);
+  --color-secondary: var(--bg-subtle);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--bg-subtle);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--danger-solid);
+  --color-destructive-foreground: #ffffff;
+  --color-border: var(--border);
+  --color-input: var(--border-input);
+  --color-ring: var(--accent);
+  --color-success: var(--success);
+  --color-success-foreground: #ffffff;
+  --color-warning: var(--warn);
+  --color-info: var(--accent-text);
+  --color-surface: var(--bg-surface);
+  --color-canvas: var(--bg-canvas);
+  --color-stage: var(--bg-stage);
+  --color-ink: var(--ink);
+  --color-ink-foreground: var(--ink-foreground);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --radius-sm: var(--radius-badge);
+  --radius-md: var(--radius-button);
+  --radius-lg: var(--radius-surface);
+  --radius-xl: calc(var(--radius-surface) + 4px);
+}
+
 :root {
   color-scheme: light;
 
-  /* Surfaces (Light) */
-  --bg-canvas: #f6f7f9;
-  --bg-subtle: #eef1f5;
+  /* Surfaces (Light — unified with ReUI Sidebar & dotted stage) */
+  --bg-canvas: #ffffff;
+  --bg-stage: #f7f8fa;
+  --bg-subtle: #f1f5f9;
   --bg-surface: #ffffff;
-  --bg-hover: #f1f4f8;
-  --bg-active: #e8eef9;
+  --bg-hover: #f4f5f7;
+  --bg-active: #eef2ff;
   --glass-bg: rgb(255 255 255 / 86%);
-  --glass-border: rgb(203 213 225 / 85%);
+  --glass-border: rgb(228 228 231 / 90%);
   --glass-drawer-bg: rgb(255 255 255 / 96%);
-  --backdrop: rgb(17 24 39 / 42%);
+  --backdrop: rgb(9 9 11 / 42%);
+  --stage-dot: rgb(15 23 42 / 9%);
   --highlight-bg: #fef08a;
   --highlight-text: #111827;
-  --tooltip-bg: #1e293b;
-  --tooltip-text: #f8fafc;
-  --highlight-bg: #fef08a;
-  --highlight-text: #111827;
+  --tooltip-bg: #18181b;
+  --tooltip-text: #f4f4f5;
 
   /* Borders */
-  --border: #dce2ec;
-  --border-input: #8d99ac;
-  --border-strong: #c4cddb;
+  --border: #e4e4e7;
+  --border-input: #a1a1aa;
+  --border-strong: #d4d4d8;
 
   /* Text hierarchy (WCAG AA >= 4.5:1) */
-  --text: #111827;
-  --text-secondary: #424e61;
-  --muted: #596579;
+  --text: #09090b;
+  --text-secondary: #52525b;
+  --muted: #63636e;
 
-  /* Single Cobalt accent */
-  --accent: #1d4ed8;
-  --accent-hover: #1e40af;
-  --accent-text: #1d4ed8;
-  --accent-soft: #edf3ff;
-  --accent-border: #b7ccf7;
-  --focus-ring: rgb(29 78 216 / 14%);
+  /* Monochrome ink & tactile tile tokens */
+  --ink: #111318;
+  --ink-hover: #27272a;
+  --ink-foreground: #ffffff;
+  --tile-dark: #111318;
+  --tile-dark-border: rgb(255 255 255 / 14%);
+  --shadow-tile: 0 10px 24px -6px rgb(9 9 11 / 22%), 0 2px 6px -1px rgb(9 9 11 / 12%), inset 0 1px 0 rgb(255 255 255 / 16%);
+  --shadow-node: 0 8px 20px -6px rgb(15 23 42 / 10%), 0 1px 3px rgb(15 23 42 / 6%);
+
+  /* Indigo/Violet accent aligned with workspace sidebar */
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-text: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-border: #c7d2fe;
+  --focus-ring: rgb(79 70 229 / 18%);
+  --beam-start: #4f46e5;
+  --beam-stop: #9333ea;
 
   /* Semantic statuses */
   --success: #156947;
@@ -110,6 +165,11 @@
   --duration-fast: 140ms;
   --duration-base: 180ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   color: var(--text);
   font-family: var(--font-sans);
@@ -121,40 +181,51 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Surfaces (Dark — slate/obsidian matching existing palette) */
-  --bg-canvas: #0b0f17;
-  --bg-subtle: #111827;
-  --bg-surface: #161e2e;
-  --bg-hover: #1e293b;
-  --bg-active: #172554;
-  --glass-bg: rgb(22 30 46 / 84%);
-  --glass-border: rgb(51 65 85 / 85%);
-  --glass-drawer-bg: rgb(22 30 46 / 96%);
-  --backdrop: rgb(2 6 23 / 68%);
-  --highlight-bg: rgb(250 204 21 / 30%);
-  --highlight-text: #fef9c3;
-  --tooltip-bg: #1e293b;
-  --tooltip-text: #f8fafc;
+  /* Surfaces (Dark — unified with ReUI Obsidian-Zinc sidebar) */
+  --bg-canvas: #09090b;
+  --bg-stage: #0e0e11;
+  --bg-subtle: #1c1c21;
+  --bg-surface: #141418;
+  --bg-hover: #1f1f26;
+  --bg-active: rgb(99 102 241 / 16%);
+  --glass-bg: rgb(20 20 24 / 86%);
+  --glass-border: rgb(255 255 255 / 12%);
+  --glass-drawer-bg: rgb(20 20 24 / 96%);
+  --backdrop: rgb(0 0 0 / 68%);
+  --stage-dot: rgb(255 255 255 / 10%);
   --highlight-bg: rgb(250 204 21 / 24%);
   --highlight-text: #fef9c3;
+  --tooltip-bg: #18181b;
+  --tooltip-text: #f4f4f5;
 
   /* Borders */
-  --border: #243045;
-  --border-input: #64748b;
-  --border-strong: #334155;
+  --border: #24242b;
+  --border-input: #52525b;
+  --border-strong: #34343e;
 
   /* Text hierarchy (WCAG AA >= 4.5:1 on dark surfaces) */
-  --text: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --muted: #94a3b8;
+  --text: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --muted: #9ca3af;
 
-  /* Cobalt accent tuned for dark contrast */
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-text: #60a5fa;
-  --accent-soft: rgb(59 130 246 / 16%);
-  --accent-border: rgb(96 165 250 / 36%);
-  --focus-ring: rgb(96 165 250 / 26%);
+  /* Monochrome ink & tactile tile tokens */
+  --ink: #f4f4f5;
+  --ink-hover: #e4e4e7;
+  --ink-foreground: #09090b;
+  --tile-dark: #18181d;
+  --tile-dark-border: rgb(255 255 255 / 14%);
+  --shadow-tile: 0 12px 28px -6px rgb(0 0 0 / 65%), 0 2px 6px rgb(0 0 0 / 45%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  --shadow-node: 0 10px 24px -6px rgb(0 0 0 / 55%), 0 1px 3px rgb(0 0 0 / 40%);
+
+  /* Indigo/Violet accent tuned for dark contrast */
+  --accent: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-text: #a5b4fc;
+  --accent-soft: rgb(99 102 241 / 16%);
+  --accent-border: rgb(129 140 248 / 34%);
+  --focus-ring: rgb(129 140 248 / 28%);
+  --beam-start: #818cf8;
+  --beam-stop: #c084fc;
 
   /* Semantic statuses (dark) */
   --success: #4ade80;
@@ -252,14 +323,15 @@
   border: 0;
 }
 
-/* Respect OS reduced-motion setting */
+/* Respect OS reduced-motion setting: preserve gentle opacity/color feedback while removing spatial motion */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, background-color, border-color, color !important;
+    transition-duration: 120ms !important;
     scroll-behavior: auto !important;
   }
 }

@@ -1,26 +1,7 @@
 /* Redesigned Workspace Shell, Left Sidebar, Chat Canvas, and Document Workspace
    Matches the ReUI dark sidebar + Nimbus centered chat card design. */
 
-:root[data-theme='dark'] {
-  --ws-canvas: #09090b;
-  --ws-sidebar: #0e0e11;
-  --ws-surface: #141418;
-  --ws-surface-2: #1c1c21;
-  --ws-hover: rgb(255 255 255 / 5%);
-  --ws-active: rgb(168 85 247 / 12%);
-  --ws-border: rgb(255 255 255 / 8%);
-  --ws-border-strong: rgb(255 255 255 / 14%);
-  --ws-text: #f4f4f5;
-  --ws-text-secondary: #a1a1aa;
-  --ws-muted: #71717a;
-  --ws-violet: #a855f7;
-  --ws-violet-soft: rgb(168 85 247 / 14%);
-  --ws-green: #22c55e;
-  --ws-amber: #eab308;
-  --ws-red: #ef4444;
-  --ws-dot: rgb(255 255 255 / 5%);
-}
-
+:root,
 :root[data-theme='light'] {
   --ws-canvas: #f8fafc;
   --ws-sidebar: #ffffff;
@@ -38,7 +19,35 @@
   --ws-green: #16a34a;
   --ws-amber: #d97706;
   --ws-red: #dc2626;
-  --ws-dot: rgb(15 23 42 / 5%);
+  --ws-dot: rgb(15 23 42 / 12%);
+  --ws-dot-1: rgb(79 70 229 / 22%);
+  --ws-dot-2: rgb(5 150 105 / 20%);
+  --ws-dot-3: rgb(124 58 237 / 20%);
+  --ws-dot-4: rgb(225 29 72 / 18%);
+}
+
+:root[data-theme='dark'] {
+  --ws-canvas: #09090b;
+  --ws-sidebar: #0e0e11;
+  --ws-surface: #141418;
+  --ws-surface-2: #1c1c21;
+  --ws-hover: rgb(255 255 255 / 5%);
+  --ws-active: rgb(168 85 247 / 12%);
+  --ws-border: rgb(255 255 255 / 8%);
+  --ws-border-strong: rgb(255 255 255 / 14%);
+  --ws-text: #f4f4f5;
+  --ws-text-secondary: #a1a1aa;
+  --ws-muted: #71717a;
+  --ws-violet: #a855f7;
+  --ws-violet-soft: rgb(168 85 247 / 14%);
+  --ws-green: #22c55e;
+  --ws-amber: #eab308;
+  --ws-red: #ef4444;
+  --ws-dot: rgb(255 255 255 / 12%);
+  --ws-dot-1: rgb(99 102 241 / 24%);
+  --ws-dot-2: rgb(16 185 129 / 22%);
+  --ws-dot-3: rgb(168 85 247 / 22%);
+  --ws-dot-4: rgb(244 63 94 / 20%);
 }
 
 /* ── Shell Layout ──────────────────────────────────────────────────────────────── */
@@ -52,6 +61,7 @@
 }
 
 .ws-main {
+  position: relative;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -59,14 +69,12 @@
   flex-direction: column;
   overflow: hidden;
   background-color: var(--ws-canvas);
-  background-image: radial-gradient(var(--ws-dot) 1px, transparent 1px);
-  background-size: 16px 16px;
 }
 
 .ws-main__scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 28px 32px;
+  padding: 14px 32px 28px;
 }
 
 /* ── Left Sidebar (ReUI-style) ─────────────────────────────────────────────────── */
@@ -136,7 +144,7 @@
 }
 
 .ws-icon-btn:focus-visible {
-  outline: 2px solid var(--ws-violet);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -920,7 +928,9 @@
   }
 
   .ws-mobile-only {
-    display: inline-grid;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .ws-backdrop {

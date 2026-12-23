@@ -124,7 +124,8 @@ export default function ChatPage() {
   const [loadingThread, setLoadingThread] = useState(false);
 
   const [docs, setDocs] = useState<Document[]>([]);
-  const [input, setInput] = useState('');
+  const initialAskDoc = (location.state as { askDoc?: string } | null)?.askDoc;
+  const [input, setInput] = useState(() => (initialAskDoc ? `@${initialAskDoc} ` : ''));
   const [includePrivate, setIncludePrivate] = useState(true);
   const [includePublic, setIncludePublic] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -147,6 +148,13 @@ export default function ChatPage() {
   const turnsLengthRef = useRef<number>(turns.length);
   conversationIdRef.current = conversationId;
   turnsLengthRef.current = turns.length;
+
+  useEffect(() => {
+    const askDoc = (location.state as { askDoc?: string } | null)?.askDoc;
+    if (askDoc) {
+      setInput(`@${askDoc} `);
+    }
+  }, [location.state]);
 
   useEffect(() => {
     listDocuments()
@@ -647,6 +655,7 @@ export default function ChatPage() {
         title="Cited Sources"
       >
         <SourcesPanel
+          embedded
           turnId={sourcesModalTurn?.id ?? latestSourcesTurn?.id ?? null}
           question={sourcesModalTurn?.question ?? latestSourcesTurn?.question ?? null}
           sources={sourcesModalTurn?.sources ?? latestSources}
@@ -674,6 +683,7 @@ export default function ChatPage() {
       {/* Quick Upload Modal from Chat Composer */}
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document">
         <UploadPanel
+          embedded
           onUploaded={(doc) => {
             setDocs((prev) => [doc, ...prev]);
             setUploadOpen(false);

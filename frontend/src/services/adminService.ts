@@ -1,6 +1,19 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
 import api, { hasStatus } from './api';
-import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport, WipeSummary } from '../types';
+import type {
+  AuditEventType,
+  AuditLogPage,
+  ChromaActionResponse,
+  ChromaCollectionDetail,
+  ChromaCollectionKind,
+  ChromaCollectionsResponse,
+  ChromaIntegrityReport,
+  ChromaStatus,
+  User,
+  UserHealth,
+  UserHealthReport,
+  WipeSummary,
+} from '../types';
 
 export interface AuditQuery {
   eventType?: AuditEventType | '';
@@ -126,4 +139,57 @@ export async function wipeUser(userId: string): Promise<WipeSummary> {
 /** Lifts a quarantine after an admin has reviewed the account. */
 export async function unquarantineUser(userId: string): Promise<void> {
   await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
+}
+
+// ---------- Admin ChromaDB dashboard (/api/v1/admin/chromadb) ----------
+
+export async function getChromaStatus(): Promise<ChromaStatus> {
+  const { data } = await api.get<ChromaStatus>('/admin/chromadb/status');
+  return data;
+}
+
+export async function reconnectChroma(): Promise<ChromaStatus> {
+  const { data } = await api.post<ChromaStatus>('/admin/chromadb/reconnect');
+  return data;
+}
+
+export interface ChromaCollectionsQuery {
+  kind?: ChromaCollectionKind | '';
+  q?: string;
+}
+
+export async function getChromaCollections(
+  query: ChromaCollectionsQuery = {},
+): Promise<ChromaCollectionsResponse> {
+  const params: Record<string, string> = {};
+  if (query.kind) params.kind = query.kind;
+  if (query.q?.trim()) params.q = query.q.trim();
+  const { data } = await api.get<ChromaCollectionsResponse>('/admin/chromadb/collections', { params });
+  return data;
+}
+
+export async function getChromaCollectionDetail(
+  collectionName: string,
+  sampleLimit?: number,
+): Promise<ChromaCollectionDetail> {
+  const params: Record<string, number> = {};
+  if (typeof sampleLimit === 'number') params.sample_limit = sampleLimit;
+  const { data } = await api.get<ChromaCollectionDetail>(
+    `/admin/chromadb/collections/${encodeURIComponent(collectionName)}`,
+    { params },
+  );
+  return data;
+}
+
+export async function deleteChromaCollection(collectionName: string): Promise<ChromaActionResponse> {
+  const { data } = await api.delete<ChromaActionResponse>(
+    `/admin/chromadb/collections/${encodeURIComponent(collectionName)}`,
+    { params: { confirm: true } },
+  );
+  return data;
+}
+
+export async function getChromaIntegrity(): Promise<ChromaIntegrityReport> {
+  const { data } = await api.get<ChromaIntegrityReport>('/admin/chromadb/integrity');
+  return data;
 }

@@ -7,21 +7,31 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  FileStack,
-  HardDrive,
   CircleCheck,
   Info,
-  TriangleAlert,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
   Trash2,
-  Users,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import ConfirmActionDialog from '../components/ConfirmActionDialog';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import ContentSkeleton from '@/components/al-edrisy/content-skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/al-edrisy/table';
 import { useSession } from '../hooks/useSession';
 import { fetchUserHealth, unquarantineUser, wipeUser } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
@@ -30,7 +40,12 @@ import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from 
 
 const PAGE_SIZE = 25;
 
-type WipeCount = 'documents_deleted' | 'collections_deleted' | 'conversations_deleted' | 'public_files_deleted' | 'public_vectors_deleted';
+type WipeCount =
+  | 'documents_deleted'
+  | 'collections_deleted'
+  | 'conversations_deleted'
+  | 'public_files_deleted'
+  | 'public_vectors_deleted';
 
 // One readable line per non-zero count, e.g. "12 documents".
 const WIPE_LINES: { key: WipeCount; one: string; many: string }[] = [
@@ -207,76 +222,138 @@ export default function UserHealthPage() {
     );
   }
 
-  const stats = [
-    { label: 'Users', value: users.length.toLocaleString(), icon: Users, tone: 'blue' },
-    { label: 'Quarantined', value: metrics ? totals.quarantined.toLocaleString() : '–', icon: ShieldAlert, tone: 'red' },
-    { label: 'Documents', value: metrics ? totals.documents.toLocaleString() : '–', icon: FileStack, tone: 'navy' },
-    { label: 'Storage used', value: metrics ? formatMegabytes(totals.storage) : '–', icon: HardDrive, tone: 'green' },
-  ];
-
   const total = visible.length;
   const from = total ? page * PAGE_SIZE + 1 : 0;
   const to = Math.min((page + 1) * PAGE_SIZE, total);
   const rows = visible.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const filtered = Boolean(search.trim()) || statusFilter !== 'all' || roleFilter !== 'all';
+  const hasQuarantined = metrics && totals.quarantined > 0;
+  const topStorageShare = totals.storage > 0 ? Math.min(100, Math.round((totals.maxStorage / totals.storage) * 100)) : 0;
 
   return (
-    <div className="ws-main__scroll page health-page">
+    <div className="page space-y-5">
       <section className="page-hero fade-up">
         <div>
           <span className="eyebrow">
-            <Activity size={14} /> Administration
+            <Activity size={14} aria-hidden="true" /> Administration
           </span>
-          <h1>User health</h1>
-          <p className="muted">
+          <h1 className="mt-1">User health</h1>
+          <p className="muted mt-1">
             Account status, documents and storage for every user. Quarantined accounts are highlighted.
           </p>
         </div>
-        <div className="health-hero__actions">
-          {loadedAt && !loading && <span className="muted small">Updated {relativeTime(loadedAt)}</span>}
-          <button type="button" className="button button--ghost" onClick={() => void load()} disabled={loading}>
-            <RefreshCw size={16} className={loading ? 'spin' : ''} /> Refresh
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {loadedAt && !loading && <span className="muted small tabular-nums">Updated {relativeTime(loadedAt)}</span>}
+          <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={loading ? 'animate-spin' : undefined} aria-hidden="true" /> Refresh
+          </Button>
         </div>
       </section>
 
-      <section className="stat-row" aria-label="Summary">
-        {stats.map(({ label, value, icon: Icon, tone }, i) => (
-          <div key={label} className={`stat-card stat-card--${tone}`} style={{ animationDelay: `${80 + i * 70}ms` }}>
-            <span className="stat-card__icon">
-              <Icon size={20} />
+      <section
+        className="rounded-xl border border-border bg-card shadow-[var(--shadow-pill)]/40"
+        aria-label="Summary"
+      >
+        <div className="grid grid-cols-2 divide-y divide-border md:flex md:items-stretch md:divide-x md:divide-y-0">
+          <div className="flex flex-1 flex-col justify-center gap-0.5 px-5 py-3.5">
+            <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              Users
             </span>
-            <div>
-              <strong data-testid={`stat-${label}`}>{report ? value : '–'}</strong>
-              <span>{label}</span>
+            <strong
+              className="text-xl font-semibold tracking-tight text-foreground tabular-nums"
+              data-testid="stat-Users"
+            >
+              {report ? users.length.toLocaleString() : '–'}
+            </strong>
+          </div>
+
+          <div className="flex flex-1 flex-col justify-center gap-0.5 border-l border-border px-5 py-3.5 md:border-l-0">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              <span
+                className={`size-2 rounded-full ${
+                  hasQuarantined ? 'bg-[var(--danger-solid)]' : 'bg-muted-foreground/35'
+                }`}
+                aria-hidden="true"
+              />
+              Quarantined
+            </span>
+            <strong
+              className={`text-xl font-semibold tracking-tight tabular-nums ${
+                hasQuarantined ? 'text-[var(--danger)]' : 'text-foreground'
+              }`}
+              data-testid="stat-Quarantined"
+            >
+              {report ? (metrics ? totals.quarantined.toLocaleString() : '–') : '–'}
+            </strong>
+          </div>
+
+          <div className="flex flex-1 flex-col justify-center gap-0.5 px-5 py-3.5">
+            <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+              Documents
+            </span>
+            <strong
+              className="text-xl font-semibold tracking-tight text-foreground tabular-nums"
+              data-testid="stat-Documents"
+            >
+              {report ? (metrics ? totals.documents.toLocaleString() : '–') : '–'}
+            </strong>
+          </div>
+
+          <div className="flex flex-[1.3] flex-col justify-center gap-1.5 border-l border-border px-5 py-3.5 md:border-l-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                Storage used
+              </span>
+              <strong
+                className="text-base font-semibold tracking-tight text-foreground tabular-nums"
+                data-testid="stat-Storage used"
+              >
+                {report ? (metrics ? formatMegabytes(totals.storage) : '–') : '–'}
+              </strong>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-300"
+                style={{ width: `${metrics && totals.storage > 0 ? Math.max(4, topStorageShare) : 0}%` }}
+              />
             </div>
           </div>
-        ))}
+        </div>
       </section>
 
-      <section className="panel health-panel card-in" aria-label="User health">
-        <div className="health-filters">
-          <label className="search">
-            <Search size={16} />
-            <input
+      <section className="panel card-in space-y-4 p-4 sm:p-5" aria-label="User health">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full max-w-sm">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
               type="search"
               placeholder="Search by email or name"
               aria-label="Search users"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              className="pl-9"
             />
-          </label>
+          </div>
           <select
             aria-label="Status"
             value={statusFilter}
             disabled={!metrics}
             onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+            className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <option value="all">All statuses</option>
             <option value="active">Active</option>
             <option value="quarantined">Quarantined</option>
           </select>
-          <select aria-label="Role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}>
+          <select
+            aria-label="Role"
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
+            className="h-9 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
             <option value="all">All roles</option>
             <option value="admin">Admins</option>
             <option value="user">Users</option>
@@ -284,8 +361,11 @@ export default function UserHealthPage() {
         </div>
 
         {!metrics && (
-          <div className="health-notice" role="status">
-            <Info size={16} />
+          <div
+            className="flex items-start gap-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 py-3 text-xs text-[var(--text-secondary)]"
+            role="status"
+          >
+            <Info className="mt-0.5 size-4 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
             <span>
               Showing accounts only. Status, documents, storage and activity appear once the health endpoint
               (<code>GET /admin/users/health</code>, AL-272) is available.
@@ -294,26 +374,32 @@ export default function UserHealthPage() {
         )}
 
         {result && (
-          <div className="health-notice health-notice--success" role="status" data-testid="action-result">
-            <CircleCheck size={16} />
-            <div>
-              {result.action === 'wipe' ? (
-                <>
-                  <strong>Wiped all data for {result.email}.</strong>
-                  {result.summary.is_retry && <span> An earlier wipe had stopped; it is now complete.</span>}
-                  {!result.summary.already_clean && describeWipe(result.summary).length > 0 ? (
-                    <ul className="wipe-summary">
-                      {describeWipe(result.summary).map((line) => (
-                        <li key={line}>Removed {line}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <span> Nothing to remove: this user had no stored data.</span>
-                  )}
-                </>
-              ) : (
-                <strong>Quarantine lifted for {result.email}. They can sign in again.</strong>
-              )}
+          <div
+            className="health-notice health-notice--success flex items-start justify-between gap-3 rounded-lg"
+            role="status"
+            data-testid="action-result"
+          >
+            <div className="flex items-start gap-2">
+              <CircleCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                {result.action === 'wipe' ? (
+                  <>
+                    <strong>Wiped all data for {result.email}.</strong>
+                    {result.summary.is_retry && <span> An earlier wipe had stopped; it is now complete.</span>}
+                    {!result.summary.already_clean && describeWipe(result.summary).length > 0 ? (
+                      <ul className="mt-1 list-disc pl-5 text-xs">
+                        {describeWipe(result.summary).map((line) => (
+                          <li key={line}>Removed {line}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span> Nothing to remove: this user had no stored data.</span>
+                    )}
+                  </>
+                ) : (
+                  <strong>Quarantine lifted for {result.email}. They can sign in again.</strong>
+                )}
+              </div>
             </div>
             <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setResult(null)}>
               <X size={16} />
@@ -322,167 +408,183 @@ export default function UserHealthPage() {
         )}
 
         {error && (
-          <div className="health-notice health-notice--error" role="alert">
-            <TriangleAlert size={16} />
+          <div className="health-notice health-notice--error flex items-center gap-2 rounded-lg" role="alert">
+            <TriangleAlert size={16} aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
 
         {loading && !report ? (
-          <div className="audit-skeleton" aria-busy="true">
+          <div className="space-y-2.5" aria-busy="true">
             {Array.from({ length: 6 }, (_, i) => (
-              <div key={i} className="skeleton skeleton--row" />
+              <ContentSkeleton key={i} className="h-11 w-full rounded-md" />
             ))}
           </div>
         ) : report && rows.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state__icon">
-              <ShieldCheck size={28} />
+              <ShieldCheck size={28} aria-hidden="true" />
             </span>
             <h3>{filtered ? 'No matching users' : 'No users yet'}</h3>
             <p>{filtered ? 'Try another search or clear the filters.' : 'Accounts appear here once people sign up.'}</p>
           </div>
         ) : report ? (
-          <div className="table-scroll">
-            <table className="audit-table health-table">
-              <thead>
-                <tr>
-                  {COLUMNS.map(({ key, label, numeric }) => {
-                    const active = sort.key === key;
-                    const SortIcon = active ? (sort.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
-                    return (
-                      <th
-                        key={key}
-                        scope="col"
-                        className={numeric ? 'is-numeric' : undefined}
-                        aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {COLUMNS.map(({ key, label, numeric }) => {
+                  const active = sort.key === key;
+                  const SortIcon = active ? (sort.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
+                  return (
+                    <TableHead
+                      key={key}
+                      scope="col"
+                      numeric={numeric}
+                      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(key, numeric)}
+                        className={`inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:text-foreground ${
+                          active ? 'font-semibold text-[var(--accent-text)]' : 'text-muted-foreground'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          className={`sort-button${active ? ' is-active' : ''}`}
-                          onClick={() => toggleSort(key, numeric)}
-                        >
-                          {label} <SortIcon size={13} aria-hidden="true" />
-                        </button>
-                      </th>
-                    );
-                  })}
-                  <th scope="col" className="is-actions">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((user, index) => (
-                  <tr
+                        {label} <SortIcon size={13} aria-hidden="true" />
+                      </button>
+                    </TableHead>
+                  );
+                })}
+                <TableHead scope="col" className="text-end">
+                  Actions
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((user) => {
+                const storagePct =
+                  user.storage_bytes !== null && totals.maxStorage > 0
+                    ? Math.round((user.storage_bytes / totals.maxStorage) * 100)
+                    : 0;
+                return (
+                  <TableRow
                     key={user.id}
                     data-testid="health-row"
-                    className={user.quarantined ? 'is-quarantined' : undefined}
-                    style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}
+                    className={user.quarantined ? 'is-quarantined bg-[var(--danger-bg)]/40' : undefined}
                   >
-                    <td>
-                      <div className="health-user">
-                        <span className="health-user__avatar" aria-hidden="true">
-                          {initialsOf(user)}
-                        </span>
-                        <div>
-                          <span className="health-user__email" title={user.email}>
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <Avatar className="size-8 border border-[var(--accent-border)]">
+                          <AvatarFallback className="bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)]">
+                            {initialsOf(user)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-foreground" title={user.email}>
                             {user.email}
-                          </span>
-                          <small>
+                          </div>
+                          <div className="text-xs text-muted-foreground">
                             {user.full_name ?? 'No name'} · {user.role === 'admin' ? 'Admin' : 'User'}
-                          </small>
+                          </div>
                         </div>
                       </div>
-                    </td>
-                    <td>
+                    </TableCell>
+                    <TableCell>
                       {user.quarantined ? (
-                        <span className="badge badge--failed">
-                          <ShieldAlert size={12} /> Quarantined
+                        <span className="badge badge--failed inline-flex items-center gap-1">
+                          <ShieldAlert size={12} aria-hidden="true" /> Quarantined
                         </span>
                       ) : user.status === 'active' ? (
                         <span className="badge badge--indexed">Active</span>
                       ) : (
                         <span className="muted">—</span>
                       )}
-                    </td>
-                    <td className="is-numeric">{user.document_count?.toLocaleString() ?? '—'}</td>
-                    <td className="is-numeric">
+                    </TableCell>
+                    <TableCell numeric>{user.document_count?.toLocaleString() ?? '—'}</TableCell>
+                    <TableCell numeric>
                       {user.storage_bytes === null ? (
                         '—'
                       ) : (
-                        <div className="storage-cell">
-                          <span>{formatMegabytes(user.storage_bytes)}</span>
-                          <span className="storage-bar" aria-hidden="true">
-                            <span style={{ width: `${totals.maxStorage ? (user.storage_bytes / totals.maxStorage) * 100 : 0}%` }} />
+                        <div className="ml-auto flex w-28 flex-col items-end gap-1">
+                          <span className="font-mono text-xs tabular-nums text-foreground">
+                            {formatMegabytes(user.storage_bytes)}
                           </span>
+                          <Progress value={storagePct} className="h-1.5 w-full" aria-hidden="true" />
                         </div>
                       )}
-                    </td>
-                    <td>
+                    </TableCell>
+                    <TableCell>
                       {user.last_activity ? (
                         <span title={formatDate(user.last_activity)}>
-                          <span className="audit-when">{relativeTime(user.last_activity)}</span>
-                          <small>{formatDate(user.last_activity)}</small>
+                          <span className="block text-xs font-medium text-foreground">
+                            {relativeTime(user.last_activity)}
+                          </span>
+                          <small className="text-xs text-muted-foreground">{formatDate(user.last_activity)}</small>
                         </span>
                       ) : (
                         <span className="muted">{metrics ? 'Never' : '—'}</span>
                       )}
-                    </td>
-                    <td className="is-actions">
-                      <div className="health-actions">
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-2">
                         {user.quarantined && (
-                          <button
+                          <Button
                             type="button"
-                            className="button button--ghost button--sm"
+                            variant="outline"
+                            size="sm"
                             onClick={() => openAction('unquarantine', user)}
                           >
-                            <ShieldOff size={14} /> Un-quarantine
-                          </button>
+                            <ShieldOff size={14} aria-hidden="true" /> Un-quarantine
+                          </Button>
                         )}
                         {user.id !== me?.id && (
-                          <button
+                          <Button
                             type="button"
-                            className="button button--danger button--sm"
+                            variant="outline"
+                            size="sm"
+                            className="border-[var(--danger-border)] bg-transparent text-[var(--danger)] shadow-none hover:border-[var(--danger-solid)] hover:bg-[var(--danger-solid)] hover:text-white"
                             onClick={() => openAction('wipe', user)}
                             aria-label={`Wipe data for ${user.email}`}
                           >
-                            <Trash2 size={14} /> Wipe data
-                          </button>
+                            <Trash2 size={14} aria-hidden="true" /> Wipe data
+                          </Button>
                         )}
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         ) : null}
 
         {report && total > 0 && (
-          <footer className="audit-pager">
-            <span>
+          <footer className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
+            <span className="tabular-nums">
               {from}–{to} of {total} {total === 1 ? 'user' : 'users'}
             </span>
-            <div>
-              <button
+            <div className="flex items-center gap-1.5">
+              <Button
                 type="button"
-                className="icon-button"
+                variant="outline"
+                size="icon"
+                className="size-8"
                 aria-label="Previous page"
                 disabled={page === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
               >
-                <ChevronLeft size={18} />
-              </button>
-              <button
+                <ChevronLeft size={16} aria-hidden="true" />
+              </Button>
+              <Button
                 type="button"
-                className="icon-button"
+                variant="outline"
+                size="icon"
+                className="size-8"
                 aria-label="Next page"
                 disabled={to >= total}
                 onClick={() => setPage((p) => p + 1)}
               >
-                <ChevronRight size={18} />
-              </button>
+                <ChevronRight size={16} aria-hidden="true" />
+              </Button>
             </div>
           </footer>
         )}

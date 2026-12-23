@@ -18,7 +18,7 @@ type DocumentListener = (doc: Document, change: 'uploaded' | 'updated') => void;
 export interface UploadManager extends UploadQueue {
   visibility: DocumentVisibility; // for the next batch; shared so it survives page changes
   setVisibility: (visibility: DocumentVisibility) => void;
-  upload: () => Promise<BatchResult | null>; // send the chosen files, then announce the result
+  upload: (collectionId?: string | null) => Promise<BatchResult | null>; // send the chosen files, then announce the result
   subscribe: (listener: DocumentListener) => () => void; // stored or changed documents
   panelOpen: boolean; // an upload panel shows the list, so the tray stays hidden
   showPanel: () => () => void; // called by a mounted upload panel; returns its cleanup
@@ -57,8 +57,8 @@ export function UploadManagerProvider({ userId, children }: { userId: string | n
   }, []);
 
   const { start, resume } = queue;
-  const upload = useCallback(async () => {
-    const result = await start(visibility);
+  const upload = useCallback(async (collectionId?: string | null) => {
+    const result = await start(visibility, collectionId);
     if (result) {
       // Said here, not in the panel, so the result is shown on whatever page the user is on.
       const { docs, rejected } = result;

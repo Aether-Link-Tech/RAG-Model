@@ -90,6 +90,80 @@ export interface WipeSummary {
   is_retry: boolean;
 }
 
+// ---------- Admin ChromaDB dashboard (/api/v1/admin/chromadb) ----------
+export type ChromaConnectionStatus = 'connected' | 'unhealthy' | 'not_reachable';
+export type ChromaCollectionKind = 'public' | 'private' | 'unknown';
+
+export interface ChromaStatus {
+  status: ChromaConnectionStatus;
+  host: string;
+  port: number;
+  latency_ms: number | null;
+  heartbeat: string | number | null;
+  version: string | null;
+  public_collection: string;
+  private_collection_template: string;
+  embedding_model: string;
+  embedding_model_version: string;
+  embedding_dim: number;
+  embedding_batch_size: number;
+  collection_count: number;
+  total_vectors: number;
+  public_vectors: number;
+  private_vectors: number;
+  unknown_collections: number;
+  error: string | null;
+  checked_at: string;
+}
+
+export interface ChromaCollectionSummary {
+  name: string;
+  kind: ChromaCollectionKind;
+  owner_user_id: string | null;
+  vector_count: number;
+  metadata: Record<string, unknown>;
+  is_expected: boolean;
+}
+
+export interface ChromaCollectionsResponse {
+  items: ChromaCollectionSummary[];
+  total: number;
+}
+
+export interface ChromaSampleChunk {
+  chunk_id: string;
+  document_id: string | null;
+  filename: string | null;
+  chunk_index: number | null;
+  visibility: string | null;
+  user_id: string | null;
+  preview: string | null;
+}
+
+export interface ChromaCollectionDetail extends ChromaCollectionSummary {
+  text_redacted: boolean;
+  sample_chunks: ChromaSampleChunk[];
+}
+
+export interface ChromaActionResponse {
+  action: string;
+  target: string;
+  success: boolean;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface ChromaIntegrityReport {
+  available: boolean;
+  generated_at: string | null;
+  source: string | null;
+  issues_count: number;
+  critical_count: number;
+  summary: Record<string, unknown> | null;
+  issues: Array<Record<string, unknown>>;
+}
+
 export * from './document';
 export * from './chat';
 export * from './search';
+export * from './ocr';

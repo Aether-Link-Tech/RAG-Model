@@ -2,15 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronUp, Copy, FileText, ScanText } from 'lucide-react';
 import type { ChatSource } from '../types';
 
+function formatPassageText(value: string): string {
+  return value
+    .replace(/\s*##+\s*/g, '\n')
+    .replace(/^\n+|\n+$/g, '');
+}
+
 /** Highlights the supporting sentence inside an excerpt when available. */
 export function HighlightedExcerpt({ text, highlight }: { text: string; highlight?: string | null }) {
-  const index = highlight ? text.indexOf(highlight) : -1;
-  if (!highlight || index < 0) return <>{text}</>;
+  const displayText = formatPassageText(text);
+  const displayHighlight = highlight ? formatPassageText(highlight) : null;
+  const index = displayHighlight ? displayText.indexOf(displayHighlight) : -1;
+  if (!displayHighlight || index < 0) return <>{displayText}</>;
   return (
     <>
-      {text.slice(0, index)}
-      <mark className="rounded bg-amber-400/20 px-0.5 text-amber-200">{highlight}</mark>
-      {text.slice(index + highlight.length)}
+      {displayText.slice(0, index)}
+      <mark className="source-highlight rounded bg-[var(--highlight-bg)] px-1 py-0.5 text-[var(--highlight-text)]">
+        {displayHighlight}
+      </mark>
+      {displayText.slice(index + displayHighlight.length)}
     </>
   );
 }
@@ -80,7 +90,7 @@ export function SourceCard({
       </button>
 
       <div className={`source-card__body${isOpen ? ' is-open' : ''}`}>
-        <p className="source-card__text">
+        <p className="source-card__text whitespace-pre-line">
           <HighlightedExcerpt text={source.text} highlight={source.highlight} />
         </p>
       </div>
@@ -95,6 +105,7 @@ interface SourcesPanelProps {
   insufficient: boolean;
   pending: boolean;
   highlightedMarker: number | null;
+  embedded?: boolean;
   turnOptions?: { id: string; index: number; question: string; sourceCount: number }[];
   onSelectTurn?: (turnId: string) => void;
 }
@@ -106,6 +117,7 @@ export default function SourcesPanel({
   insufficient,
   pending,
   highlightedMarker,
+  embedded = false,
   turnOptions = [],
   onSelectTurn,
 }: SourcesPanelProps) {
@@ -135,11 +147,18 @@ export default function SourcesPanel({
   }
 
   return (
-    <aside className="sources-panel" aria-label="Retrieved sources">
-      <div className="sources-panel__head">
+    <aside
+      className={embedded ? 'flex flex-col gap-3' : 'sources-panel'}
+      aria-label="Retrieved sources"
+    >
+      <div className={embedded ? 'flex items-center justify-between gap-2' : 'sources-panel__head'}>
         <div className="sources-panel__title">
-          <h2>Sources</h2>
-          {sources.length > 0 && <span className="sources-panel__count tabular-nums">{sources.length}</span>}
+          {!embedded && <h2>Sources</h2>}
+          {sources.length > 0 && (
+            <span className="sources-panel__count tabular-nums">
+              {embedded ? `${sources.length} ${sources.length === 1 ? 'source' : 'sources'}` : sources.length}
+            </span>
+          )}
         </div>
         {sources.length > 0 && (
           <button

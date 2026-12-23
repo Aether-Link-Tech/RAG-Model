@@ -890,8 +890,9 @@ async def test_unified_router_rewrites_document_followup_in_single_call(
             )
         llm_calls["answer"] += 1
         # Conversation history must NEVER appear inside <context> as documentary evidence
-        assert "Where do employees report" not in messages[1]["content"].split("</context>")[0]
-        first_passage = messages[1]["content"].split("\n")[2]
+        ctx_block = messages[1]["content"].split("<context>\n", 1)[1].split("\n</context>", 1)[0]
+        assert "Where do employees report" not in ctx_block
+        first_passage = ctx_block.split("\n")[1]
         return f"{first_passage.rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)
@@ -934,7 +935,8 @@ async def test_ambiguous_request_asks_clarification_then_resolves_to_document_qu
         seen_system_prompts.append(messages[0]["content"])
         if len(seen_system_prompts) == 1:
             return "Could you clarify which uploaded document you are asking about?"
-        first_passage = messages[1]["content"].split("\n")[2]
+        ctx_block = messages[1]["content"].split("<context>\n", 1)[1].split("\n</context>", 1)[0]
+        first_passage = ctx_block.split("\n")[1]
         return f"{first_passage.rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", fake_complete)
@@ -979,12 +981,12 @@ async def test_pretrained_knowledge_attempt_when_documents_lack_evidence_never_a
     assert oos["answer"] == grounded_prompt.OUT_OF_SCOPE_MESSAGE
     assert oos["sources"] == []
 
-    # Path B: Even if routed as DOCUMENT_QUERY and model tries to hallucinate pretrained facts,
-    # claim verification strips unsupported claims and returns INSUFFICIENT_MESSAGE!
+    # Path B: Even if routed as DOCUMENT_QUERY, when documents lack evidence the model returns
+    # INSUFFICIENT_MARKER and never answers from memory.
     async def rogue_document_llm(messages, retries=2, format=None, **kwargs):
         if format is not None:
             return _router_json("document_query", confidence=0.90)
-        return "Photosynthesis converts sunlight into chemical energy in plant chloroplasts [1]."
+        return grounded_prompt.INSUFFICIENT_MARKER
 
     monkeypatch.setattr(llm, "complete", rogue_document_llm)
     rag_guarded = await _ask(

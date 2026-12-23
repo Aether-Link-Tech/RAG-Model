@@ -116,7 +116,8 @@ async def retrieve(
                         chroma_id=h.chunk.chroma_id,
                         document=h.chunk.document,
                         metadata=h.chunk.metadata,
-                        distance=h.distance if h.distance is not None else max(0.0, 1.0 - h.relevance),
+                        distance=max(0.0, 1.0 - h.relevance),
+                        visibility=h.chunk.visibility,
                     )
                 )
                 for h in hybrid_hits
@@ -385,7 +386,7 @@ async def prepare(
     # A follow-up ("put that in a table") carries no retrieval keywords of its own: it refers to
     # the previous turn, so retrieval continues on that turn's question and documents.
     is_followup = bool(history) and not mentioned_ids and (
-        decision.uses_history or _is_followup_reformat(question)
+        (decision.uses_history and decision.reason != "disabled") or _is_followup_reformat(question)
     )
     prev_q = _last_user_question(history) if is_followup else None
     if prev_q:

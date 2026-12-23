@@ -132,7 +132,7 @@ async def test_save_turn_persists_normalized_citations_and_cascades_on_document_
         ).scalars().all()
         assert len(stored) == 2
         assert stored[0].marker == 1 and stored[0].document_id == doc1.id
-        assert stored[0].chunk_id == f"{doc1.id}:2" and stored[0].page == 4 and stored[0].section == "PTO"
+        assert stored[0].chunk_id is None and stored[0].page == 4 and stored[0].section == "PTO"
         assert stored[1].marker == 2 and stored[1].document_id == doc2.id
         assert stored[1].page is None and stored[1].section is None
 

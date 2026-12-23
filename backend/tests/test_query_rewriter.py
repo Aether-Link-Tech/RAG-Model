@@ -201,7 +201,8 @@ def chat(require_postgres, monkeypatch, chroma_client, fake_embeddings):
                 re.sub(r"\bit\b", state["rewrite"], follow_up),
             )
 
-        return f"{user.split(chr(10))[2].rstrip('.')} [1]."
+        ctx_block = user.split("<context>\n", 1)[1].split("\n</context>", 1)[0]
+        return f"{ctx_block.split(chr(10))[1].rstrip('.')} [1]."
 
     monkeypatch.setattr(llm, "complete", complete)
     return state

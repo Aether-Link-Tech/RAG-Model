@@ -116,7 +116,10 @@ async def storage_limit(db: AsyncSession, user_id: uuid.UUID) -> int:
     get the default MAX_USER_STORAGE_BYTES.
     """
     custom = await db.scalar(select(User.storage_limit_bytes).where(User.id == user_id))
-    return int(custom) if custom is not None else settings.MAX_USER_STORAGE_BYTES
+    # Only a real positive number counts; anything else (no row, NULL) means the default.
+    if isinstance(custom, int) and not isinstance(custom, bool) and custom > 0:
+        return custom
+    return settings.MAX_USER_STORAGE_BYTES
 
 
 def storage_left(used: int, limit: int) -> int | None:

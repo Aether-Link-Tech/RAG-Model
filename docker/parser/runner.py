@@ -380,6 +380,236 @@ def extract_layout(path: Path, mime_type: str = "", include_images: bool = True)
     raise ValueError(f"Unsupported document type: suffix={suffix}, mime={mime_type}")
 
 
+# --- Safe preview copy (FR-091 / AL-376) ------------------------------------------------
+# PARSER_MODE=preview returns {"version": 1, "mime_type": ..., "ext": ..., "data": "<base64>"}:
+# a copy of the document that is safe to show in the browser. It is built only here, inside
+# the sandbox, and the original is never served as a preview.
+#   PDF   -> pages copied into a new PDF (no catalog actions, forms, embedded files or
+#            annotations), then scrubbed (JavaScript, links, metadata). The text layer stays,
+#            so passages can be highlighted.
+#   DOCX  -> a plain PDF rebuilt from the headings, paragraphs, tables and images.
+#   TXT   -> clean UTF-8 text without control characters.
+#   Image -> decoded and re-encoded as PNG (or JPEG for large photos): no EXIF, no payloads.
+MAX_PREVIEW_BYTES = 30 * 1024 * 1024
+PREVIEW_MAX_SIDE = 3000
+PREVIEW_MAX_TEXT_CHARS = 5_000_000
+# PDF dictionary keys that can run code, open files or carry attachments.
+FORBIDDEN_PDF_KEYS = {
+    "JavaScript", "JS", "OpenAction", "AA", "Launch", "EmbeddedFile", "EmbeddedFiles",
+    "RichMedia", "XFA", "AcroForm", "SubmitForm", "ImportData", "GoToR", "GoToE",
+}
+
+
+class PreviewError(ValueError):
+    pass
+
+
+def _preview_payload(data: bytes, mime_type: str, ext: str) -> dict:
+    import base64
+
+    if not data:
+        raise PreviewError("Preview is empty")
+    if len(data) > MAX_PREVIEW_BYTES:
+        raise PreviewError("Preview is larger than the limit")
+    return {"version": 1, "mime_type": mime_type, "ext": ext,
+            "data": base64.b64encode(data).decode("ascii")}
+
+
+def _assert_pdf_is_inert(doc) -> None:
+    """Refuse a preview PDF that still holds any key able to run code or attach files."""
+    for xref in range(1, doc.xref_length()):
+        try:
+            keys = set(doc.xref_get_keys(xref))
+        except Exception:
+            continue
+        found = {key for key in keys & FORBIDDEN_PDF_KEYS if doc.xref_get_key(xref, key)[0] != "null"}
+        if found:
+            raise PreviewError(f"Preview still contains {sorted(found)[0]}")
+        if "S" in keys:
+            action = doc.xref_get_key(xref, "S")[1].lstrip("/")
+            if action in FORBIDDEN_PDF_KEYS or action in {"URI", "Rendition", "Sound", "Movie"}:
+                raise PreviewError(f"Preview still contains a {action} action")
+
+
+def _finish_pdf(doc) -> bytes:
+    import fitz  # type: ignore
+
+    # Annotations and page actions go first: scrub() in PyMuPDF 1.24 crashes on reply
+    # annotations, and with none left there is nothing for reset_responses to do.
+    for page in doc:
+        if doc.xref_get_key(page.xref, "AA")[0] not in ("null", ""):
+            doc.xref_set_key(page.xref, "AA", "null")  # page open/close actions
+        for annot in list(page.annots() or []):
+            page.delete_annot(annot)
+    doc.scrub(
+        attached_files=True, clean_pages=True, embedded_files=True,
+        hidden_text=False,  # scanned PDFs keep their invisible OCR text layer
+        javascript=True, metadata=True, redactions=False, remove_links=True,
+        reset_fields=True, reset_responses=False, thumbnails=True, xml_metadata=True,
+    )
+    data = doc.tobytes(garbage=4, deflate=True, clean=True)  # garbage=4 drops orphaned objects
+    with fitz.open("pdf", data) as final:  # check exactly what will be stored
+        _assert_pdf_is_inert(final)
+    return data
+
+
+def preview_pdf(path: Path) -> dict:
+    import fitz  # type: ignore  # PyMuPDF
+
+    with fitz.open(str(path)) as source:
+        if source.needs_pass and not source.authenticate(""):
+            raise PreviewError("Password-protected PDFs cannot be previewed")
+        if source.page_count < 1:
+            raise PreviewError("The PDF has no pages")
+        with fitz.open() as clean:
+            try:
+                clean.insert_pdf(source, links=False, annots=False, widgets=False)
+            except TypeError:  # older PyMuPDF without the annots / widgets switches
+                clean.insert_pdf(source, links=False)
+            data = _finish_pdf(clean)
+    return _preview_payload(data, "application/pdf", "pdf")
+
+
+def _html_escape(text: str) -> str:
+    import html
+
+    return html.escape(text, quote=True)
+
+
+def _docx_body_html(document, archive) -> str:
+    """Headings, paragraphs, tables and images of a DOCX in body order, as escaped HTML."""
+    import fitz  # type: ignore
+    from docx.oxml.ns import qn  # type: ignore
+    from docx.table import Table  # type: ignore
+    from docx.text.paragraph import Paragraph  # type: ignore
+
+    parts: list[str] = []
+    images = 0
+    total_image_bytes = 0
+    for child in document.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            paragraph = Paragraph(child, document)
+            text = paragraph.text.strip()
+            if text:
+                level = _docx_heading_level(paragraph)
+                if level is not None:
+                    tag = f"h{min(max(level, 1), 4)}"
+                    parts.append(f"<{tag}>{_html_escape(text)}</{tag}>")
+                else:
+                    parts.append(f"<p>{_html_escape(text)}</p>")
+            for blip in child.iter(qn("a:blip")):
+                part = document.part.related_parts.get(blip.get(qn("r:embed")))
+                if part is None or images >= MAX_IMAGES:
+                    continue
+                if len(part.blob) > MAX_IMAGE_BYTES or total_image_bytes + len(part.blob) > MAX_TOTAL_IMAGE_BYTES:
+                    continue
+                try:
+                    pix = fitz.Pixmap(part.blob)  # decode and re-encode: nothing but pixels survives
+                    if pix.alpha:
+                        pix = fitz.Pixmap(pix, 0)
+                    if pix.colorspace is None or pix.colorspace.n != 3:
+                        pix = fitz.Pixmap(fitz.csRGB, pix)
+                    clean = pix.tobytes("png")
+                except Exception:
+                    continue
+                name = f"img{images}.png"
+                archive.add(clean, name)
+                images += 1
+                total_image_bytes += len(part.blob)
+                parts.append(f'<p><img src="{name}" style="max-width:100%"/></p>')
+        elif child.tag == qn("w:tbl"):
+            table = Table(child, document)
+            rows = []
+            for row in table.rows:
+                cells = "".join(f"<td>{_html_escape(cell.text.strip())}</td>" for cell in row.cells)
+                rows.append(f"<tr>{cells}</tr>")
+            if rows:
+                parts.append(f"<table border='1' cellpadding='3'>{''.join(rows)}</table>")
+    return "\n".join(parts)
+
+
+def preview_docx(path: Path) -> dict:
+    import io
+
+    import docx  # type: ignore
+    import fitz  # type: ignore
+
+    document = docx.Document(str(path))
+    archive = fitz.Archive()
+    body = _docx_body_html(document, archive)
+    if not body.strip():
+        raise PreviewError("The document has no visible content")
+    story = fitz.Story(html=f"<body>{body}</body>", archive=archive,
+                       user_css="body { font-family: sans-serif; font-size: 11pt; }")
+    buffer = io.BytesIO()
+    writer = fitz.DocumentWriter(buffer)
+    mediabox = fitz.paper_rect("a4")
+    where = mediabox + (50, 50, -50, -50)
+    more = True
+    pages = 0
+    while more:
+        device = writer.begin_page(mediabox)
+        more, _ = story.place(where)
+        story.draw(device)
+        writer.end_page()
+        pages += 1
+        if pages > 2000:
+            raise PreviewError("The document is too long to preview")
+    writer.close()
+    with fitz.open("pdf", buffer.getvalue()) as built:
+        data = _finish_pdf(built)
+    return _preview_payload(data, "application/pdf", "pdf")
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩]")
+
+
+def preview_txt(path: Path) -> dict:
+    text = extract_txt(path)
+    if len(text) > PREVIEW_MAX_TEXT_CHARS:
+        raise PreviewError("The text is too long to preview")
+    text = _CONTROL_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return _preview_payload(text.encode("utf-8"), "text/plain; charset=utf-8", "txt")
+
+
+def preview_image(path: Path) -> dict:
+    import fitz  # type: ignore
+
+    data = path.read_bytes()
+    size = image_header_size(data)
+    if size is None:
+        raise ImageRejectedError("Not a readable PNG or JPEG image")
+    width, height = size
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise ImageRejectedError(f"Image dimensions {width}x{height} are over the limit")
+    pix = fitz.Pixmap(data)
+    if (pix.width, pix.height) != (width, height):
+        raise ImageRejectedError("Image header does not match its content")
+    if pix.alpha:
+        pix = fitz.Pixmap(pix, 0)
+    if pix.colorspace is None or pix.colorspace.n != 3:
+        pix = fitz.Pixmap(fitz.csRGB, pix)
+    while max(pix.width, pix.height) > PREVIEW_MAX_SIDE:
+        pix.shrink(1)
+    clean, mime, ext = pix.tobytes("png"), "image/png", "png"
+    if len(clean) > MAX_IMAGE_BYTES:  # photos compress badly as PNG
+        clean, mime, ext = pix.tobytes("jpg", jpg_quality=90), "image/jpeg", "jpg"
+    return _preview_payload(clean, mime, ext)
+
+
+def build_preview(path: Path, mime_type: str = "") -> dict:
+    suffix = path.suffix.lower()
+    if _is_image(suffix, mime_type):
+        return preview_image(path)
+    if mime_type == "application/pdf" or suffix == ".pdf":
+        return preview_pdf(path)
+    if suffix == ".docx" or mime_type.endswith("wordprocessingml.document"):
+        return preview_docx(path)
+    if mime_type == "text/plain" or suffix == ".txt":
+        return preview_txt(path)
+    raise ValueError(f"Unsupported document type: suffix={suffix}, mime={mime_type}")
+
+
 # FR-085 / AL-352: above the 1 GB upload limit. The backend can lower it per run with
 # -e PARSER_MAX_INPUT_BYTES; the tmpfs size set by the backend is the hard cap either way.
 MAX_STDIN_BYTES = int(os.environ.get("PARSER_MAX_INPUT_BYTES", str(1100 * 1024 * 1024)))
@@ -413,6 +643,86 @@ def _read_stdin_to_tmp(suffix: str) -> Path | None:
     return target
 
 
+def _run_sandbox_ocr(layout: dict) -> dict:
+    """Run the shared adaptive OCR pipeline inside the sandbox for every extracted image.
+
+    Attaches item["ocr"] = {"text", "confidence", "engine", "error"} in place so both
+    direct PNG/JPG uploads and images embedded in PDFs/DOCX share the exact same path.
+    Per-image errors are captured in `error` (FR-063) and never fail the document.
+    """
+    import base64
+    import binascii
+    import time
+
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+    os.environ.setdefault("OCR_WORKERS", "1")
+
+    import ocr_pipeline  # type: ignore  # copied from backend/app/services/ocr_pipeline
+
+    lang = os.environ.get("OCR_ADAPTIVE_LANG", "eng")
+    fmt = os.environ.get("OCR_ADAPTIVE_FORMAT", "lines")
+    # "auto": Tesseract, with RapidOCR for weak regions or pictures Tesseract cannot read.
+    # "tesseract": Tesseract only, the light retry after an out-of-memory or timed-out pass.
+    engine = os.environ.get("OCR_ADAPTIVE_ENGINE", "auto").strip().lower()
+    if engine not in ("auto", "tesseract"):
+        engine = "auto"
+    try:
+        budget = float(os.environ.get("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
+    except ValueError:
+        budget = 30.0
+    deadline = time.monotonic() + max(0.0, budget)
+
+    for item in layout.get("images", []):
+        if time.monotonic() >= deadline:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": "OCR time budget for the document was used up",
+            }
+            continue
+        try:
+            raw = base64.b64decode(item["data"], validate=True)
+        except (binascii.Error, KeyError, ValueError):
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": "Image data is missing or corrupt",
+            }
+            continue
+        try:
+            result = ocr_pipeline.run(raw, lang=lang, engine=engine)
+            text = ocr_pipeline.render(result, fmt)
+            item["ocr"] = {
+                "text": text,
+                "confidence": round(result.quality, 4),
+                "engine": result.primary_engine,
+                "error": None,
+            }
+        except ValueError as exc:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": str(exc),
+            }
+        except Exception as exc:
+            item["ocr"] = {
+                "text": "",
+                "confidence": 0.0,
+                "engine": "",
+                "error": f"OCR failed: {type(exc).__name__}",
+            }
+    return layout
+
+
+def _sandbox_ocr_enabled() -> bool:
+    enabled = os.environ.get("OCR_ENABLED", "false").strip().lower() in ("true", "1")
+    pipeline_mode = os.environ.get("OCR_PIPELINE", "legacy").strip().lower()
+    return enabled and pipeline_mode == "adaptive"
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         sys.stderr.write("Usage: runner.py <file_path|-> [mime_type] [suffix]\n")
@@ -435,12 +745,26 @@ def main() -> int:
     suffix = file_path.suffix.lower()
 
     parser_mode = os.environ.get("PARSER_MODE", "text")
+    if parser_mode == "preview":
+        try:
+            if suffix not in STDIN_SUFFIXES:
+                sys.stderr.write(f"Unsupported document type: suffix={suffix}, mime={mime_type}\n")
+                return 2
+            json.dump(build_preview(file_path, mime_type), sys.stdout)
+            sys.stdout.flush()
+            return 0
+        except Exception as exc:
+            sys.stderr.write(f"Preview failed: {type(exc).__name__}: {exc}\n")
+            return 1
     if parser_mode in ("layout", "structure"):
         try:
             if suffix not in STDIN_SUFFIXES:
                 sys.stderr.write(f"Unsupported document type: suffix={suffix}, mime={mime_type}\n")
                 return 2
-            json.dump(extract_layout(file_path, mime_type, include_images=parser_mode == "layout"), sys.stdout)
+            layout = extract_layout(file_path, mime_type, include_images=parser_mode == "layout")
+            if parser_mode == "layout" and _sandbox_ocr_enabled() and layout.get("images"):
+                layout = _run_sandbox_ocr(layout)
+            json.dump(layout, sys.stdout)
             sys.stdout.flush()
             return 0
         except Exception as exc:

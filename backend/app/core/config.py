@@ -92,6 +92,14 @@ class Settings(BaseConfig):
     # Sent only to Groq. "none" = answer directly (no hidden reasoning). Leave empty for a model
     # without reasoning support, or Groq rejects the request.
     GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "none")
+    # Other Groq models tried, in order, when GROQ_MODEL fails (rate or daily limit, model
+    # error) and before the next provider. Each Groq model has its own limits, so the free
+    # tier lasts longer. Empty = no extra Groq model.
+    GROQ_FALLBACK_MODELS: str = os.getenv("GROQ_FALLBACK_MODELS", "openai/gpt-oss-120b")
+    # gpt-oss has no "none" level: "low" keeps its hidden reasoning short.
+    GROQ_FALLBACK_REASONING_EFFORT: str = os.getenv("GROQ_FALLBACK_REASONING_EFFORT", "low")
+    # Smallest max_tokens sent to an extra Groq model (its hidden reasoning counts toward it).
+    GROQ_FALLBACK_MIN_TOKENS: int = int(os.getenv("GROQ_FALLBACK_MIN_TOKENS", "512"))
     # Alibaba Cloud Model Studio, OpenAI-compatible mode. The key is region-specific: the
     # default URL is the international (Singapore) endpoint.
     ALIBABA_API_KEY: str = os.getenv("ALIBABA_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
@@ -136,6 +144,14 @@ class Settings(BaseConfig):
     RETRIEVAL_MIN_SIMILARITY: float = float(os.getenv("RETRIEVAL_MIN_SIMILARITY", "0.5"))
     RETRIEVAL_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("RETRIEVAL_MIN_KEYWORD_RELEVANCE", "0.2"))
 
+    # Live search limits (FR-097 / AL-407), per user, counted in Redis like the upload limits.
+    # Past LIVE_SEARCH_RATE_MAX_REQUESTS searches per window the endpoint answers 429. Past
+    # LIVE_SEARCH_RATE_MAX_EMBEDDINGS it searches by keyword only, because embedding calls go
+    # to a paid API (AL-371). 0 turns a limit off.
+    LIVE_SEARCH_RATE_WINDOW_SECONDS: int = int(os.getenv("LIVE_SEARCH_RATE_WINDOW_SECONDS", "60"))
+    LIVE_SEARCH_RATE_MAX_REQUESTS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_REQUESTS", "60"))
+    LIVE_SEARCH_RATE_MAX_EMBEDDINGS: int = int(os.getenv("LIVE_SEARCH_RATE_MAX_EMBEDDINGS", "30"))
+
     # Re-ranking (FR-026): cross-encoder applied when a request asks for rerank=true. It scores
     # the best RERANK_CANDIDATES search results and keeps top_k of them.
     RERANKER_ENABLED: bool = os.getenv("RERANKER_ENABLED", "True").lower() in ("true", "1")
@@ -157,13 +173,41 @@ class Settings(BaseConfig):
     REWRITE_NUM_PREDICT: int = int(os.getenv("REWRITE_NUM_PREDICT", "32"))
     REWRITE_KEEP_ALIVE: str = os.getenv("REWRITE_KEEP_ALIVE", "30m")
 
+    # Semantic intent router: LLM-based routing across conversational, document_query,
+    # and out_of_scope modes with conversation history and document inventory awareness.
+    INTENT_ROUTER_ENABLED: bool = os.getenv("INTENT_ROUTER_ENABLED", "True").lower() in ("true", "1")
+    ROUTER_LLM_MODEL: str = os.getenv("ROUTER_LLM_MODEL", "")
+    ROUTER_TIMEOUT_MS: int = int(os.getenv("ROUTER_TIMEOUT_MS", "10000"))
+    ROUTER_NUM_PREDICT: int = int(os.getenv("ROUTER_NUM_PREDICT", "128"))
+    ROUTER_KEEP_ALIVE: str = os.getenv("ROUTER_KEEP_ALIVE", "30m")
+    ROUTER_HISTORY_TURNS: int = int(os.getenv("ROUTER_HISTORY_TURNS", "4"))
+    ROUTER_ANSWER_CHARS: int = int(os.getenv("ROUTER_ANSWER_CHARS", "300"))
+    ROUTER_MIN_CONFIDENCE: float = float(os.getenv("ROUTER_MIN_CONFIDENCE", "0.65"))
+    ROUTER_DOC_LIST_LIMIT: int = int(os.getenv("ROUTER_DOC_LIST_LIMIT", "15"))
+
+    # Multi-turn conversation history passed into ordinary conversational prompts.
+    CONVERSATION_HISTORY_TURNS: int = int(os.getenv("CONVERSATION_HISTORY_TURNS", "6"))
+    CONVERSATION_HISTORY_MAX_TOKENS: int = int(os.getenv("CONVERSATION_HISTORY_MAX_TOKENS", "1500"))
+
+    # Conversation context prioritization (FR-040 / AL-337–AL-339)
+    CONVERSATION_RECENT_TURNS: int = int(os.getenv("CONVERSATION_RECENT_TURNS", "6"))
+    CONVERSATION_MAX_RELEVANT_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_RELEVANT_TURNS", "6")
+    )
+    CONVERSATION_MAX_CONTEXT_TOKENS: int = int(
+        os.getenv("CONVERSATION_MAX_CONTEXT_TOKENS", "1500")
+    )
+    CONVERSATION_MAX_HISTORY_TURNS: int = int(
+        os.getenv("CONVERSATION_MAX_HISTORY_TURNS", "50")
+    )
+
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
-    # EP-10 evaluation: 8 passages (~5.7k chars) made CPU answers ~10 s slower and confused the 3B
-    # model into refusing; 4 close passages answer faster and better (docs/EVALUATION.md).
-    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "4"))
+    # Passages kept for the answer. EP-10 used 4 for the local 3B model; with the Groq API
+    # (Sprint 4) 6 passages fit easily and hybrid search adds keyword hits (#110).
+    QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
     # Keep only passages within this distance of the best match (drops distractors).
     QA_RELATIVE_MARGIN: float = float(os.getenv("QA_RELATIVE_MARGIN", "0.12"))
     QA_MAX_CONTEXT_TOKENS: int = int(os.getenv("QA_MAX_CONTEXT_TOKENS", "6000"))
@@ -258,9 +302,15 @@ class Settings(BaseConfig):
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
-    # Character-based chunker used by the current upload pipeline (services/chunking.py)
+    # Character-based chunker used by the current upload pipeline (services/chunking.py).
+    # CHUNK_SIZE is the hard maximum; cuts fall between words.
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1000"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))
+    # Minimum new text per chunk: a short tail is balanced with the chunk before it, and a
+    # short chunk joins its neighbour when both have the same page, section and source type.
+    CHUNK_MIN_SIZE: int = int(os.getenv("CHUNK_MIN_SIZE", "200"))
+    # Chunks with fewer letters/digits than this are noise (page numbers, stray symbols).
+    CHUNK_MIN_READABLE_CHARS: int = int(os.getenv("CHUNK_MIN_READABLE_CHARS", "3"))
     # Token-based, section-aware chunker (FR-016, services/text_chunking.py)
     CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "800"))
     CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "100"))
@@ -281,12 +331,17 @@ class Settings(BaseConfig):
     PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
     PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(400 * 1024 * 1024)))
+    # Safe preview copy (FR-091 / AL-376): up to 30 MB, base64 in JSON (about 40 MB).
+    PARSER_PREVIEW_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_PREVIEW_MAX_OUTPUT_BYTES", str(48 * 1024 * 1024)))
 
     # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
+    OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "adaptive")
     # FR-085 / AL-352: total OCR time per document; a large PDF can hold hundreds of images.
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "300"))
-    OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "4"))
+    # AL-421: one image per batch, so the budget is checked before every image. A running
+    # batch cannot be interrupted, and a 4-image batch takes minutes on CPU.
+    OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "1"))
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text
     # to be indexed; below it the upload fails with "not enough readable text".
     IMAGE_MIN_TEXT_CHARS: int = int(os.getenv("IMAGE_MIN_TEXT_CHARS", "20"))

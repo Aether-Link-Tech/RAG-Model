@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
 import { ToastProvider } from '../components/Toast';
+import { POLL_INTERVAL_MS } from '../hooks/useUploadQueue';
 import { session } from '../services/session';
 import type { Document, User } from '../types';
 
@@ -180,18 +181,33 @@ describe('documents page', () => {
   });
 
   it('explains a malware rejection with the reason (FR-068)', async () => {
-    vi.mocked(docs.uploadDocument).mockRejectedValue(
-      Object.assign(new Error('x'), {
-        isAxiosError: true,
-        response: { status: 422, data: { detail: 'Malware was detected. The file was quarantined and the upload was blocked.' } },
-      }),
+    // FR-091: the upload is accepted (201); the worker scans the file afterwards and the
+    // document becomes 'rejected'.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const message = 'Malware was detected. The file was quarantined and will not be indexed.';
+    vi.mocked(docs.uploadDocument).mockResolvedValueOnce(doc({ id: 'v', filename: 'invoice.pdf', status: 'queued' }));
+    vi.mocked(docs.getDocument).mockResolvedValueOnce(
+      doc({ id: 'v', filename: 'invoice.pdf', status: 'rejected', error_message: message }),
     );
-    renderAt('/documents');
-    await screen.findAllByTestId('doc-row');
-    await userEvent.upload(screen.getByTestId('file-input'), new File(['bad'], 'invoice.pdf', { type: 'application/pdf' }));
-    await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
-    const dialog = await screen.findByRole('dialog', { name: /security check failed/i });
-    expect(within(dialog).getByTestId('rejection-reason')).toHaveTextContent(/virus detected/i);
+    try {
+      renderAt('/documents');
+      await screen.findAllByTestId('doc-row');
+      await userEvent.upload(screen.getByTestId('file-input'), new File(['bad'], 'invoice.pdf', { type: 'application/pdf' }));
+      await userEvent.click(screen.getByRole('button', { name: /upload document/i }));
+      await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+
+      // AL-359: the reason is shown in the file's row, and the full explanation on request.
+      const row = await screen.findByTestId('upload-row-error');
+      expect(row).toHaveTextContent(/security check failed/i);
+      expect(row).toHaveTextContent(message);
+      await userEvent.click(screen.getByRole('button', { name: /why was invoice\.pdf rejected/i }));
+      const dialog = await screen.findByRole('dialog', { name: /security check failed/i });
+      expect(within(dialog).getByTestId('rejection-reason')).toHaveTextContent(/quarantined/i);
+      expect(within(dialog).getByText(/moved to quarantine/i)).toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: /retry upload/i })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows why an owned document failed in its row', async () => {

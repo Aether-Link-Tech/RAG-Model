@@ -29,6 +29,9 @@ FLORENCE_REPO = os.getenv("OCR_FLORENCE_REPO", "florence-community/Florence-2-ba
 MAX_SIDE = int(os.getenv("OCR_MAX_IMAGE_SIDE", "2048"))
 FALLBACK_ENABLED = os.getenv("OCR_FALLBACK_ENABLED", "True").lower() in ("true", "1")
 FALLBACK_MIN_CONFIDENCE = float(os.getenv("OCR_FALLBACK_MIN_CONFIDENCE", "0.5"))
+OCR_PIPELINE_MODE = os.getenv("OCR_PIPELINE", "adaptive").strip().lower()
+OCR_ADAPTIVE_LANG = os.getenv("OCR_ADAPTIVE_LANG", "eng")
+OCR_ADAPTIVE_FORMAT = os.getenv("OCR_ADAPTIVE_FORMAT", "lines")
 
 
 @dataclass
@@ -234,6 +237,11 @@ class OCRService:
         return bool(new.text.strip()) and new.confidence > old.confidence
 
     def recognize(self, payloads: Sequence[bytes], timeout_seconds: float) -> list[Result]:
+        from backend.app.core.config import settings
+
+        mode = (os.getenv("OCR_PIPELINE") or getattr(settings, "OCR_PIPELINE", OCR_PIPELINE_MODE)).strip().lower()
+        if mode == "adaptive":
+            return self._recognize_adaptive(payloads, timeout_seconds)
         deadline = time.monotonic() + timeout_seconds
         results = [Result() for _ in payloads]
         images: dict[int, Image.Image] = {}
@@ -261,4 +269,26 @@ class OCRService:
             for i in images:  # a better fallback read clears the primary's error
                 if results[i].text.strip() and results[i].engine and results[i].error:
                     results[i].error = None
+        return results
+
+    def _recognize_adaptive(self, payloads: Sequence[bytes], timeout_seconds: float) -> list[Result]:
+        """Delegate per-image recognition to the shared adaptive layout-aware OCR pipeline."""
+        from backend.app.services import ocr_pipeline
+
+        deadline = time.monotonic() + timeout_seconds
+        lang = os.getenv("OCR_ADAPTIVE_LANG", OCR_ADAPTIVE_LANG)
+        fmt = os.getenv("OCR_ADAPTIVE_FORMAT", OCR_ADAPTIVE_FORMAT)
+        results: list[Result] = []
+        for data in payloads:
+            if time.monotonic() >= deadline:
+                results.append(Result(error="OCR timed out"))
+                continue
+            try:
+                out = ocr_pipeline.run(data, lang=lang, engine="auto")
+                text = ocr_pipeline.render(out, fmt)
+                results.append(Result(text=text, confidence=out.quality, engine=out.primary_engine))
+            except ValueError as exc:
+                results.append(Result(error=str(exc)))
+            except Exception as exc:
+                results.append(Result(error=f"OCR failed: {type(exc).__name__}"))
         return results

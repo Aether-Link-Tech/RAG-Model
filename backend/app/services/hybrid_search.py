@@ -46,6 +46,7 @@ async def hybrid_search(
     include_private: bool = True,
     document_ids: Optional[Collection[str]] = None,
     thresholds: Thresholds = Thresholds(),
+    complete_last_term: bool = False,  # FR-097 live search, see keyword_search
 ) -> list[HybridHit]:
     if top_k < 1:
         raise ValueError("top_k must be at least 1")
@@ -58,6 +59,7 @@ async def hybrid_search(
     _, keyword = await keyword_search(
         db=db, user_id=user_id, query=query, top_k=candidates,
         include_public=include_public, include_private=include_private, document_ids=document_ids,
+        complete_last_term=complete_last_term,
     )
 
     semantic_ranks = {chunk.chroma_id: rank for rank, chunk in enumerate(semantic, start=1)}

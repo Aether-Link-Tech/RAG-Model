@@ -172,6 +172,9 @@ async def admin_unquarantine_user(
                 detail="User is not quarantined.",
             )
         target_user.status = "active"
+        # A wipe that failed half-way leaves its own quarantine marked; lifting it here ends
+        # that too, so a later security quarantine is never mistaken for the wipe's (AL-263).
+        target_user.wipe_in_progress = False
         await db.commit()
         await db.refresh(target_user)
 

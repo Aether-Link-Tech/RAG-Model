@@ -10,7 +10,9 @@ Fallback rules:
   then the next provider is tried;
 - other HTTP errors (401 bad key, 404 unknown model, 400) go to the next provider at once;
 - a stream switches provider only before its first piece of text: a half-written answer is
-  never stitched together from two models.
+  never stitched together from two models;
+- Groq models in `GROQ_FALLBACK_MODELS` are tried after `GROQ_MODEL`, before the next
+  provider (each Groq model has its own rate and daily limits).
 
 Privacy: with a hosted provider, the question and the retrieved passages leave this server.
 Prompts, answers and API keys are never logged. All failures surface as LLMError with a
@@ -21,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Optional, Sequence
@@ -49,6 +52,7 @@ class Provider:
     base_url: str
     model: str
     api_key: str = field(default="", repr=False)
+    fallback: bool = False  # an extra Groq model (GROQ_FALLBACK_MODELS)
 
 
 def providers() -> list[Provider]:
@@ -59,8 +63,12 @@ def providers() -> list[Provider]:
             continue
         if name == "groq":
             if settings.GROQ_API_KEY:
-                chain.append(Provider("groq", "openai", settings.GROQ_BASE_URL.rstrip("/"),
-                                      settings.GROQ_MODEL, settings.GROQ_API_KEY))
+                base_url = settings.GROQ_BASE_URL.rstrip("/")
+                chain.append(Provider("groq", "openai", base_url, settings.GROQ_MODEL,
+                                      settings.GROQ_API_KEY))
+                for extra in _groq_fallback_models():
+                    chain.append(Provider("groq", "openai", base_url, extra,
+                                          settings.GROQ_API_KEY, fallback=True))
         elif name == "alibaba":
             if settings.ALIBABA_API_KEY:
                 chain.append(Provider("alibaba", "openai", settings.ALIBABA_BASE_URL.rstrip("/"),
@@ -71,6 +79,54 @@ def providers() -> list[Provider]:
         else:
             logger.warning("Unknown LLM provider %r in LLM_PROVIDERS; ignored", name)
     return chain
+
+
+def _groq_fallback_models() -> list[str]:
+    seen = {settings.GROQ_MODEL}
+    models = []
+    for name in (part.strip() for part in settings.GROQ_FALLBACK_MODELS.split(",")):
+        if name and name not in seen:
+            seen.add(name)
+            models.append(name)
+    return models
+
+
+# gpt-oss writes citation markers as 【1】; the rest of the pipeline reads [1].
+_WIDE_MARKER = re.compile(r"【\s*(\d+(?:\s*[,،]\s*\d+)*)\s*】")
+
+
+def normalize_markers(text: str) -> str:
+    return _WIDE_MARKER.sub(lambda m: f"[{m.group(1)}]", text) if "【" in text else text
+
+
+class _MarkerStream:
+    """Normalizes 【n】 in streamed text, holding back a marker split across pieces."""
+
+    _MAX_HELD = 16
+
+    def __init__(self) -> None:
+        self._held = ""
+
+    def feed(self, piece: str) -> str:
+        text = self._held + piece
+        self._held = ""
+        start = text.rfind("【")
+        if start != -1 and "】" not in text[start:] and len(text) - start <= self._MAX_HELD:
+            text, self._held = text[:start], text[start:]
+        return normalize_markers(text)
+
+    def flush(self) -> str:
+        text, self._held = self._held, ""
+        return normalize_markers(text)
+
+
+def _primary_provider_name() -> Optional[str]:
+    """The first known provider listed in LLM_PROVIDERS (even if skipped for a missing key)."""
+    for part in settings.LLM_PROVIDERS.split(","):
+        name = part.strip().lower()
+        if name in {"groq", "alibaba", "ollama"}:
+            return name
+    return None
 
 
 def _chain_or_fail() -> list[Provider]:
@@ -91,10 +147,12 @@ def _payload(
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> dict:
     """Ollama /api/chat request body."""
     payload = {
-        "model": settings.LLM_MODEL,
+        "model": model or settings.LLM_MODEL,
         "messages": list(messages),
         "stream": stream,
         "think": False,  # qwen3: no hidden reasoning block, straight to the answer
@@ -102,6 +160,8 @@ def _payload(
     }
     if keep_alive is not None:
         payload["keep_alive"] = keep_alive  # how long Ollama keeps the model loaded afterwards
+    if format is not None:
+        payload["format"] = format  # Ollama structured output (JSON schema or "json")
     return payload
 
 
@@ -110,20 +170,35 @@ def _openai_payload(
     messages: Sequence[dict[str, str]],
     stream: bool,
     options: Optional[dict] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> dict:
     """OpenAI-compatible /chat/completions body. Ollama-style `num_predict` maps to max_tokens."""
     opts = options or {}
     payload = {
-        "model": provider.model,
+        "model": model or provider.model,
         "messages": list(messages),
         "stream": stream,
         "temperature": opts.get("temperature", settings.LLM_TEMPERATURE),
     }
     if "num_predict" in opts:
         payload["max_tokens"] = opts["num_predict"]
-    if provider.name == "groq" and settings.GROQ_REASONING_EFFORT:
+        if provider.fallback:
+            # Reasoning tokens count toward max_tokens: a short router or rewrite budget
+            # would be spent on gpt-oss's hidden reasoning and come back cut off.
+            payload["max_tokens"] = max(opts["num_predict"], settings.GROQ_FALLBACK_MIN_TOKENS)
+    if provider.name == "groq":
         # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
-        payload["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+        effort = (
+            settings.GROQ_FALLBACK_REASONING_EFFORT if provider.fallback
+            else settings.GROQ_REASONING_EFFORT
+        )
+        if effort:
+            payload["reasoning_effort"] = effort
+    if format is not None:
+        # Both Groq and Alibaba DashScope support json_object mode universally; callers
+        # validate the exact schema in Python (e.g. query_intent.parse_router_response).
+        payload["response_format"] = {"type": "json_object"}
     return payload
 
 
@@ -133,13 +208,22 @@ def _request(
     stream: bool,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> tuple[str, dict, dict]:
     """URL, headers and JSON body for one call to `provider`."""
     if provider.kind == "ollama":
-        return f"{provider.base_url}/api/chat", {}, _payload(messages, stream, options, keep_alive)
+        return (
+            f"{provider.base_url}/api/chat",
+            {},
+            _payload(messages, stream, options, keep_alive, format=format, model=model),
+        )
     headers = {"Authorization": f"Bearer {provider.api_key}"}
-    return (f"{provider.base_url}/chat/completions", headers,
-            _openai_payload(provider, messages, stream, options))
+    return (
+        f"{provider.base_url}/chat/completions",
+        headers,
+        _openai_payload(provider, messages, stream, options, format=format, model=model),
+    )
 
 
 def _timeout() -> httpx.Timeout:
@@ -148,6 +232,12 @@ def _timeout() -> httpx.Timeout:
 
 def _is_transient(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
+
+
+def _is_bad_json(status_code: int, reason: str) -> bool:
+    """Groq's JSON mode sometimes rejects one generation ("Failed to generate JSON"):
+    the same request usually succeeds at once, so it is retried one time."""
+    return status_code == 400 and "json" in reason.lower()
 
 
 def _error_detail(response: httpx.Response) -> str:
@@ -164,7 +254,7 @@ def _error_detail(response: httpx.Response) -> str:
 def _content(provider: Provider, data: dict) -> str:
     if provider.kind == "ollama":
         return (data.get("message") or {}).get("content", "")
-    return data["choices"][0]["message"].get("content") or ""
+    return normalize_markers(data["choices"][0]["message"].get("content") or "")
 
 
 # ------------------------------------------------------------------ whole answer
@@ -175,10 +265,16 @@ async def _complete_with(
     retries: int,
     options: Optional[dict],
     keep_alive: Optional[str],
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> str:
-    url, headers, body = _request(provider, messages, False, options, keep_alive)
+    url, headers, body = _request(
+        provider, messages, False, options, keep_alive, format=format, model=model
+    )
     reason = "no attempt made"
-    for attempt in range(retries + 1):
+    json_retry_left = format is not None
+    attempt = 0
+    while attempt <= retries:
         try:
             async with httpx.AsyncClient(timeout=_timeout()) as client:
                 response = await client.post(url, headers=headers, json=body)
@@ -193,10 +289,14 @@ async def _complete_with(
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                     raise _ProviderFailed("unreadable response") from exc
             reason = _error_detail(response)
+            if json_retry_left and _is_bad_json(response.status_code, reason):
+                json_retry_left = False
+                continue  # one immediate retry, not counted against `retries`
             if not _is_transient(response.status_code):
                 raise _ProviderFailed(reason)  # bad key, unknown model, bad request
         if attempt < retries:
             await asyncio.sleep(0.5 * 2**attempt)
+        attempt += 1
     raise _ProviderFailed(reason)
 
 
@@ -205,23 +305,43 @@ async def complete(
     retries: int = 2,
     options: Optional[dict] = None,
     keep_alive: Optional[str] = None,
+    format: Optional[dict | str] = None,
+    model: Optional[str] = None,
 ) -> str:
     """Whole answer in one response from the first provider that succeeds.
 
     `options`: temperature and Ollama-style num_predict (max tokens). `keep_alive` only
-    matters for Ollama. `retries` applies per provider, for transient failures.
+    matters for Ollama. `format`: structured JSON output (mapped to `response_format`
+    `{"type": "json_object"}` for OpenAI-compatible providers and `format` for Ollama).
+    `model`: optional override applied only to the intended primary provider in
+    `settings.LLM_PROVIDERS`; fallback providers always use their own configured model.
+    `retries` applies per provider, for transient failures.
     """
     chain = _chain_or_fail()
+    primary_name = _primary_provider_name()
     for index, provider in enumerate(chain):
+        # The override names a model of the primary provider: the extra Groq models keep theirs.
+        provider_model = (
+            model if (model and provider.name == primary_name and not provider.fallback) else None
+        )
+        used_model = provider_model or provider.model
         started = time.perf_counter()
         try:
-            text = await _complete_with(provider, messages, retries, options, keep_alive)
+            text = await _complete_with(
+                provider,
+                messages,
+                retries,
+                options,
+                keep_alive,
+                format=format,
+                model=provider_model,
+            )
         except _ProviderFailed as exc:
             more = index + 1 < len(chain)
-            logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, provider.model,
+            logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, used_model,
                            exc, "; trying the next provider" if more else "")
             continue
-        logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, provider.model,
+        logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, used_model,
                     (time.perf_counter() - started) * 1000, " (fallback)" if index else "")
         return text
     raise LLMError(UNAVAILABLE)
@@ -253,6 +373,7 @@ def _stream_piece(provider: Provider, line: str) -> tuple[str, bool]:
 
 async def _stream_with(provider: Provider, messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
     url, headers, body = _request(provider, messages, True)
+    markers = _MarkerStream()
     try:
         async with httpx.AsyncClient(timeout=_timeout()) as client:
             async with client.stream("POST", url, headers=headers, json=body) as response:
@@ -261,10 +382,14 @@ async def _stream_with(provider: Provider, messages: Sequence[dict[str, str]]) -
                     raise _ProviderFailed(_error_detail(response))
                 async for line in response.aiter_lines():
                     piece, finished = _stream_piece(provider, line)
+                    piece = markers.feed(piece) if piece else ""
                     if piece:
                         yield piece
                     if finished:
-                        return
+                        break
+                rest = markers.flush()
+                if rest:
+                    yield rest
     except _ProviderFailed:
         raise
     except (httpx.HTTPError, ValueError) as exc:

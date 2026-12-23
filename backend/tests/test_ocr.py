@@ -3,6 +3,7 @@
 The OCR model is replaced by a fake client (AL-242); the real Florence-2 path is covered
 by tests/test_ocr_model.py, which only runs with RUN_OCR_MODEL_TESTS=1.
 """
+import asyncio
 import base64
 import hashlib
 import importlib.util
@@ -20,6 +21,8 @@ import fitz
 import pytest
 from docx import Document as WordDocument
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from backend.app.api.v1 import documents as documents_api
 from backend.app.api.v1.retrieval import _public_metadata, _source_fields
@@ -40,6 +43,13 @@ FIXTURES = Path(__file__).parent / "fixtures" / "ocr"
 EXTRACTION = FIXTURES / "extraction"
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+@pytest.fixture(autouse=True)
+def _force_legacy_ocr_pipeline(monkeypatch):
+    """These tests verify the legacy Florence-2/RapidOCR factory-injection path."""
+    monkeypatch.setenv("OCR_PIPELINE", "legacy")
+    monkeypatch.setattr(settings, "OCR_PIPELINE", "legacy")
+
 
 def _load(name: str, path: Path):
     """Import a module from a file path (registered first: dataclasses need sys.modules)."""
@@ -580,6 +590,71 @@ async def test_time_budget_skips_remaining_images(async_client, test_user, ocr_p
         assert all(i.ocr_error == "OCR time budget for the document was used up" for i in images)
     finally:
         await _purge_audit(test_user)
+
+
+class SlowOCR(FakeOCR):
+    """Each call outlasts the whole document budget."""
+
+    async def recognize(self, images, timeout):
+        await asyncio.sleep(0.2)
+        return await super().recognize(images, timeout)
+
+
+async def test_budget_is_checked_before_every_image_by_default(async_client, test_user, ocr_pipeline, monkeypatch):
+    """AL-421: a running batch cannot be stopped, so the default batch is one image."""
+    slow = SlowOCR()
+    ocr.set_ocr_client(slow)
+    monkeypatch.setattr(settings, "OCR_DOCUMENT_BUDGET_SECONDS", 0.1)
+    res = await upload(async_client, test_user, "report.pdf", (EXTRACTION / "images_3_on_2_pages.pdf").read_bytes(), PDF_MIME)
+    try:
+        assert res.json()["status"] == "indexed", res.text
+        assert slow.calls == 1
+        images = await _images_for(test_user, res.json()["id"])
+        assert [i.ocr_status for i in images] == ["done", "skipped", "skipped"]
+        assert images[1].ocr_error == "OCR time budget for the document was used up"
+    finally:
+        await _purge_audit(test_user)
+
+
+class DeletingOCR(FakeOCR):
+    """Deletes the document (as its owner would) during the first image."""
+
+    def __init__(self, document_id: str):
+        super().__init__()
+        self.document_id = uuid.UUID(document_id)
+
+    async def recognize(self, images, timeout):
+        engine = create_async_engine(settings.migration_database_url, poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("DELETE FROM documents WHERE id = :d"), {"d": self.document_id})
+        finally:
+            await engine.dispose()
+        return await super().recognize(images, timeout)
+
+
+async def test_deleting_a_document_stops_its_indexing_job(async_client, test_user, ocr_pipeline, monkeypatch):
+    """AL-422: the job stops before the next image and writes nothing for the deleted document."""
+    from backend.app.db.chroma import get_private_collection
+    from backend.app.tasks import document_tasks
+
+    run_task = document_tasks.process_document.delay  # the inline runner from conftest
+    queued = []
+    monkeypatch.setattr(document_tasks.process_document, "delay", lambda *args: queued.append(args))
+    res = await upload(async_client, test_user, "report.pdf", (EXTRACTION / "images_3_on_2_pages.pdf").read_bytes(), PDF_MIME)
+    assert res.status_code == 201, res.text
+    doc_id = res.json()["id"]
+    deleting = DeletingOCR(doc_id)
+    ocr.set_ocr_client(deleting)
+
+    await asyncio.to_thread(run_task, *queued[0])
+
+    assert deleting.calls == 1
+    assert await _chunks_for(test_user, doc_id) == []
+    collection = get_private_collection(test_user.id)  # None: nothing was ever written
+    assert collection is None or collection.get(where={"document_id": doc_id})["ids"] == []
+    folder = image_folder(test_user.id, uuid.UUID(doc_id), visibility="private")
+    assert not folder.exists() or not any(folder.iterdir())
 
 
 async def test_skipped_images_appear_in_admin_audit_log(async_client, test_user, admin_user, ocr_pipeline):

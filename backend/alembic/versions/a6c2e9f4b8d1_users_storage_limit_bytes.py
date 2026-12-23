@@ -4,7 +4,7 @@
 "use the default" (MAX_USER_STORAGE_BYTES, 1 GB). Only a positive number can be stored.
 
 Revision ID: a6c2e9f4b8d1
-Revises: d5e1a7c3b9f2
+Revises: e7f3b1c9a2d4
 Create Date: 2026-12-22 00:00:00
 """
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ from alembic import op
 
 
 revision: str = "a6c2e9f4b8d1"
-down_revision: Union[str, Sequence[str], None] = "d5e1a7c3b9f2"
+down_revision: Union[str, Sequence[str], None] = "e7f3b1c9a2d4"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

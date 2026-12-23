@@ -29,6 +29,7 @@ from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
     ParserOutputLimitExceededError,
+    ParserResourceLimitError,
     ParserSandboxError,
     ParserTimeoutError,
     UnsupportedDocumentError,
@@ -110,6 +111,108 @@ def test_build_docker_run_command_supports_structure_mode():
     )
 
     assert ["-e", "PARSER_MODE=structure"] == cmd[cmd.index("-e"):cmd.index("-e") + 2]
+
+
+def test_sandbox_ocr_defaults_are_plain_lines_english_and_small_images(monkeypatch):
+    """AL-419: indexed OCR text has no markdown, English by default (eng+ara ran out of memory), images are capped."""
+    monkeypatch.setattr(settings, "OCR_ENABLED", True)
+    for name in ("OCR_ADAPTIVE_LANG", "OCR_ADAPTIVE_FORMAT", "OCR_SANDBOX_MAX_INPUT_SIDE"):
+        monkeypatch.delenv(name, raising=False)
+    cmd = build_docker_run_command(
+        container_name="test-parser-ocr-defaults",
+        host_file_path="/host/data/scan.png",
+        container_input_path="/input/scan.png",
+        mime_type="image/png",
+        parser_mode="layout",
+    )
+
+    envs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]
+    assert "OCR_ADAPTIVE_LANG=eng" in envs
+    assert "OCR_ADAPTIVE_FORMAT=lines" in envs
+    assert "OCR_MAX_INPUT_SIDE=2048" in envs
+
+
+def test_build_docker_run_command_forwards_ocr_env_in_layout_mode(monkeypatch):
+    monkeypatch.setattr(settings, "OCR_ENABLED", True)
+    monkeypatch.setattr(settings, "OCR_PIPELINE", "adaptive")
+    monkeypatch.setenv("OCR_PIPELINE", "adaptive")
+    monkeypatch.setenv("OCR_ADAPTIVE_LANG", "eng+ara")
+    cmd = build_docker_run_command(
+        container_name="test-parser-ocr",
+        host_file_path="/host/data/scan.png",
+        container_input_path="/input/scan.png",
+        mime_type="image/png",
+        parser_mode="layout",
+    )
+
+    envs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]
+    assert "PARSER_MODE=layout" in envs
+    assert "OCR_ENABLED=true" in envs
+    assert "OCR_PIPELINE=adaptive" in envs
+    assert "OCR_ADAPTIVE_LANG=eng+ara" in envs
+    assert "OCR_WORKERS=1" in envs
+    # Security hardening remains intact
+    assert cmd[cmd.index("--network") + 1] == "none"
+    assert "--read-only" in cmd
+    assert cmd[cmd.index("--cap-drop") + 1] == "ALL"
+    assert cmd[cmd.index("--user") + 1] == "10001:10001"
+    assert cmd[cmd.index("--pids-limit") + 1] == "64"
+
+
+@pytest.mark.asyncio
+async def test_process_document_images_uses_sandbox_ocr_without_calling_backend_client(tmp_path, monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock, MagicMock
+    from backend.app.services import document_images, ocr
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+
+    def fail_if_called():
+        raise AssertionError("Backend OCR client must not be called when sandbox OCR results are present")
+
+    monkeypatch.setattr(ocr, "get_ocr_client", fail_if_called)
+    monkeypatch.setattr(document_images, "get_ocr_client", fail_if_called)
+
+    doc = MagicMock()
+    doc.id = uuid.uuid4()
+    doc.user_id = uuid.uuid4()
+    doc.visibility = "private"
+    doc.filename = "note.png"
+
+    db = MagicMock()
+    db.add_all = MagicMock()
+    monkeypatch.setattr(document_images, "_audit_skip", AsyncMock())
+
+    png_bytes = b"\x89PNG\r\n\x1a\nfake"
+    layout = {
+        "version": 1,
+        "pages": [{"page": 1, "blocks": [{"type": "image", "bbox": None, "image": 0}]}],
+        "images": [
+            {
+                "index": 0,
+                "page": 1,
+                "bbox": None,
+                "ext": "png",
+                "width": 100,
+                "height": 40,
+                "data": base64.b64encode(png_bytes).decode("ascii"),
+                "ocr": {
+                    "text": "Sandbox extracted text",
+                    "confidence": 0.9412,
+                    "engine": "tesseract",
+                    "error": None,
+                },
+            }
+        ],
+        "skipped_images": 0,
+    }
+
+    results = await document_images.process_document_images(db, doc, layout)
+    assert results[0].status == "done"
+    assert results[0].text == "Sandbox extracted text"
+    assert results[0].confidence == 0.9412
+    assert results[0].engine == "tesseract"
+    db.add_all.assert_called_once()
 
 
 def test_build_docker_run_command_stdin_default_has_no_mount():
@@ -386,7 +489,7 @@ def test_extract_text_sandboxed_oom_killed_exit_code_137(tmp_path):
          patch("backend.app.services.document_parser._communicate_with_limits", return_value=("", "Killed\n")), \
          patch("backend.app.services.document_parser._kill_and_remove_container") as mock_cleanup:
 
-        with pytest.raises(ParserSandboxError, match="resource limit \\(OOM\\)"):
+        with pytest.raises(ParserResourceLimitError, match="resource limit \\(OOM\\)"):
             extract_text_sandboxed(sample_file, "application/pdf", "bomb.pdf")
 
         mock_cleanup.assert_called_once()
@@ -1111,3 +1214,46 @@ class TestDockerSandboxIntegration:
         finally:
             if proof_file.exists():
                 proof_file.unlink()
+
+
+def test_tesseract_only_mode_turns_off_the_ocr_fallback_engines(monkeypatch):
+    """The retry after an out-of-memory OCR pass runs without RapidOCR; hardening is unchanged."""
+    monkeypatch.setattr(settings, "OCR_ENABLED", True)
+    common = dict(
+        container_name="test-parser-tesseract-only",
+        host_file_path="/host/data/scan.pdf",
+        container_input_path="/input/scan.pdf",
+        mime_type="application/pdf",
+        parser_mode="layout",
+    )
+    default = build_docker_run_command(**common)
+    light = build_docker_run_command(**common, ocr_fallback=False)
+
+    envs = lambda cmd: [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]  # noqa: E731
+    assert "OCR_ADAPTIVE_ENGINE=tesseract" not in envs(default)
+    assert "OCR_ADAPTIVE_ENGINE=tesseract" in envs(light)
+    for flag in ("--network", "--read-only", "--memory", "--cap-drop", "--pids-limit", "--user"):
+        assert light[light.index(flag) + 1] == default[default.index(flag) + 1]
+
+
+@pytest.mark.parametrize("setting, expected", [(None, "auto"), ("tesseract", "tesseract"), ("florence-2", "auto")])
+def test_runner_reads_the_ocr_engine_setting(monkeypatch, setting, expected):
+    """OCR_ADAPTIVE_ENGINE=tesseract keeps RapidOCR out entirely; unknown values fall back to auto."""
+    import base64
+    import sys
+    import types
+
+    seen: list[str] = []
+    fake = types.ModuleType("ocr_pipeline")
+    fake.run = lambda raw, lang, engine: (seen.append(engine), types.SimpleNamespace(quality=0.9, primary_engine="tesseract"))[1]
+    fake.render = lambda result, fmt: "text"
+    monkeypatch.setitem(sys.modules, "ocr_pipeline", fake)
+    if setting is None:
+        monkeypatch.delenv("OCR_ADAPTIVE_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("OCR_ADAPTIVE_ENGINE", setting)
+
+    layout = runner._run_sandbox_ocr({"images": [{"data": base64.b64encode(b"png").decode()}]})
+
+    assert seen == [expected]
+    assert layout["images"][0]["ocr"]["error"] is None

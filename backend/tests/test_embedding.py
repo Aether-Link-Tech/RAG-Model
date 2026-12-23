@@ -191,6 +191,9 @@ async def test_document_ingest_metadata_contains_embedding_model(monkeypatch) ->
         return [_vector() for _ in texts]
 
     monkeypatch.setattr(document_ingest.asyncio, "to_thread", AsyncMock(return_value="text"))
+    # The fake to_thread returns text for every call, so skip the preview step (AL-376).
+    monkeypatch.setattr(document_ingest, "build_safe_preview", AsyncMock(return_value=None))
+    monkeypatch.setattr(document_ingest, "store_safe_preview", AsyncMock())
     monkeypatch.setattr(document_ingest.near_duplicate, "shingles", lambda text: [])
     monkeypatch.setattr(document_ingest, "split_text", lambda text: ["chunk"])
     monkeypatch.setattr(document_ingest, "embed_texts", embed_texts)
@@ -286,7 +289,10 @@ async def test_ingest_uses_parser_heading_for_ocr_context(monkeypatch) -> None:
 
     await document_ingest.index_document(db, document)
 
-    assert captured["texts"] == ["Document: report.pdf | Section: Results\nOCR text"]
+    assert captured["texts"] == [
+        "Document: report.pdf | Section: Results | Source: image (picture, screenshot or diagram)\n"
+        "Text read from the image by OCR:\nOCR text"
+    ]
     metadata = captured["metadatas"][0]
     assert metadata["section"] == "Results"
     assert metadata["page"] == 2

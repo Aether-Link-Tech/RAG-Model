@@ -41,10 +41,27 @@ async def quarantine_user(user_id: uuid.UUID | str, reason: str, ip_address: str
             result = await session.execute(
                 update(User)
                 .where(User.id == target_id, User.status == "active", User.is_deleted.is_(False))
-                .values(status="quarantined")
+                .values(status="quarantined", wipe_in_progress=False)
                 .returning(User.id)
             )
             changed = result.scalar_one_or_none() is not None
+            if not changed:
+                # AL-263: a wipe locks the account with status="quarantined" and
+                # wipe_in_progress=True, and lifts that lock when it ends. A security
+                # quarantine raised during the wipe takes the lock over, so the wipe's
+                # end keeps the account locked until an admin lifts it.
+                result = await session.execute(
+                    update(User)
+                    .where(
+                        User.id == target_id,
+                        User.status == "quarantined",
+                        User.wipe_in_progress.is_(True),
+                        User.is_deleted.is_(False),
+                    )
+                    .values(wipe_in_progress=False)
+                    .returning(User.id)
+                )
+                changed = result.scalar_one_or_none() is not None
             await session.commit()
     except Exception:
         logger.exception("Automatic quarantine failed for user_id=%s", target_id)

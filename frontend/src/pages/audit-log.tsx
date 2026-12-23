@@ -60,7 +60,7 @@ export default function AuditLogPage() {
   const to = Math.min(offset + PAGE_SIZE, total);
 
   return (
-    <div className="page audit-page">
+    <div className="ws-main__scroll page audit-page">
       <section className="page-hero">
         <div>
           <h1>Audit log</h1>

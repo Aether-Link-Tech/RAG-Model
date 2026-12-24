@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Snowfall, canStartSnowball } from './snowfall';
+import { Snowfall, ballRadius, canStartSnowball } from './snowfall';
 
 function mockReducedMotion(reduce: boolean) {
   vi.stubGlobal(
@@ -65,5 +65,13 @@ describe('canStartSnowball', () => {
     const area = page();
     expect(canStartSnowball(document.getElementById('outside'), area)).toBe(false);
     expect(canStartSnowball(null, area)).toBe(false);
+  });
+});
+
+describe('ballRadius', () => {
+  it('grows with the snow collected and stops at a safe size', () => {
+    expect(ballRadius(0)).toBe(0);
+    expect(ballRadius(Math.PI * 100)).toBeCloseTo(10);
+    expect(ballRadius(1e9)).toBe(30);
   });
 });

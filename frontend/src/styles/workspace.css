@@ -359,10 +359,31 @@
   gap: 8px;
 }
 
+.ws-quota-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .ws-quota-card__title {
   font-size: 12.5px;
   font-weight: 600;
+  color: var(--ws-text);
+}
+
+.ws-quota-card__title--warn {
   color: var(--ws-amber);
+}
+
+.ws-quota-card__title--danger {
+  color: var(--ws-red);
+}
+
+.ws-quota-card__pct {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ws-muted);
 }
 
 .ws-quota-card__desc {
@@ -374,21 +395,15 @@
 .ws-quota-bar {
   height: 5px;
   border-radius: 999px;
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--ws-surface-2),
-    var(--ws-surface-2) 4px,
-    var(--ws-border) 4px,
-    var(--ws-border) 8px
-  );
+  background: var(--ws-surface-2);
   overflow: hidden;
 }
 
 .ws-quota-bar__fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--ws-green);
-  transition: width 0.25s ease;
+  background: var(--accent);
+  transition: width 0.25s cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .ws-quota-bar__fill--warn {

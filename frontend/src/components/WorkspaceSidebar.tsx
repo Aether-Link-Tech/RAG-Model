@@ -114,10 +114,17 @@ export default function WorkspaceSidebar({
     : collections;
 
   const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
-  const storagePct =
+  const rawStoragePct =
     quota && quota.storage_limit > 0
-      ? Math.min(100, Math.round((quota.storage_used / quota.storage_limit) * 100))
+      ? Math.min(100, Math.max(0, (quota.storage_used / quota.storage_limit) * 100))
       : 0;
+  const storagePct = Math.round(rawStoragePct);
+  const storageBarWidth =
+    quota && quota.storage_used > 0 ? Math.max(2, rawStoragePct) : 0;
+  const storagePctLabel =
+    quota && quota.storage_used > 0 && rawStoragePct < 1 ? '<1%' : `${storagePct}%`;
+  const storageTone =
+    storagePct >= 90 ? 'danger' : storagePct >= 75 ? 'warn' : 'normal';
 
   return (
     <>
@@ -353,20 +360,46 @@ export default function WorkspaceSidebar({
         {/* Real Storage & Upload Quota Card (from POST /api/v1/documents/upload-check) */}
         {quota && (
           <div className="ws-quota-card">
-            <div className="ws-quota-card__title">Storage Limit</div>
-            <div className="ws-quota-card__desc">
+            <div className="ws-quota-card__head">
+              <span
+                className={`ws-quota-card__title${
+                  storageTone === 'danger'
+                    ? ' ws-quota-card__title--danger'
+                    : storageTone === 'warn'
+                      ? ' ws-quota-card__title--warn'
+                      : ''
+                }`}
+              >
+                Storage
+              </span>
+              {quota.storage_limit > 0 && (
+                <span className="ws-quota-card__pct tabular-nums">{storagePctLabel}</span>
+              )}
+            </div>
+            <div className="ws-quota-card__desc tabular-nums">
               {quota.storage_limit > 0
                 ? `${formatBytes(quota.storage_used)} of ${formatBytes(quota.storage_limit)} used`
                 : `${formatBytes(quota.storage_used)} used`}
               {quota.uploads_left !== null ? ` · ${quota.uploads_left} uploads left` : ''}
             </div>
             {quota.storage_limit > 0 && (
-              <div className="ws-quota-bar" role="progressbar" aria-valuenow={storagePct} aria-valuemin={0} aria-valuemax={100}>
+              <div
+                className="ws-quota-bar"
+                role="progressbar"
+                aria-label="Storage used"
+                aria-valuenow={storagePct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
                 <div
                   className={`ws-quota-bar__fill${
-                    storagePct >= 90 ? ' ws-quota-bar__fill--danger' : storagePct >= 75 ? ' ws-quota-bar__fill--warn' : ''
+                    storageTone === 'danger'
+                      ? ' ws-quota-bar__fill--danger'
+                      : storageTone === 'warn'
+                        ? ' ws-quota-bar__fill--warn'
+                        : ''
                   }`}
-                  style={{ width: `${storagePct}%` }}
+                  style={{ width: `${storageBarWidth}%` }}
                 />
               </div>
             )}

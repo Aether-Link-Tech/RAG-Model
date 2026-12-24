@@ -327,6 +327,21 @@ def _best_effort_remove_user_file(
     _best_effort_remove(resolved)
 
 
+def _remove_refused_image_files(document: Document) -> None:
+    """AL-433: an image refused for too little text keeps nothing on disk.
+
+    Indexing moves the file out of staging and writes its preview copy before the text check,
+    so remove the file at its current path, the OCR images and every preview copy.
+    """
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    remove_image_files(document.user_id, document.id, visibility=visibility)
+    _best_effort_remove_user_file(document.user_id, document.file_path, visibility=visibility)
+    try:
+        remove_preview_files(document.user_id, document.id, visibility=visibility)
+    except Exception:
+        logger.exception("Refused image %s was removed but its preview copy could not be", document.id)
+
+
 async def _safe_rollback(db: DbSession) -> None:
     try:
         await db.rollback()
@@ -566,8 +581,7 @@ async def upload_document(
             ) from exc
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document.user_id, document.id, visibility=document.visibility)
-            _best_effort_remove(file_path)
+            _remove_refused_image_files(document)
             await db.delete(document)
             await db.commit()
             raise HTTPException(
@@ -774,11 +788,7 @@ async def retry_document(
 
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document.user_id, document.id, visibility=document.visibility)
-            # AL-433: retry has no upload-time file_path; remove the stored file safely instead.
-            _best_effort_remove_user_file(
-                document.user_id, document.file_path, visibility=document.visibility
-            )
+            _remove_refused_image_files(document)
             await db.delete(document)
             await db.commit()
             raise HTTPException(

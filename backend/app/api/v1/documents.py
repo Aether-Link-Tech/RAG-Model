@@ -775,7 +775,10 @@ async def retry_document(
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
             remove_image_files(document.user_id, document.id, visibility=document.visibility)
-            _best_effort_remove(file_path)
+            # AL-433: retry has no upload-time file_path; remove the stored file safely instead.
+            _best_effort_remove_user_file(
+                document.user_id, document.file_path, visibility=document.visibility
+            )
             await db.delete(document)
             await db.commit()
             raise HTTPException(

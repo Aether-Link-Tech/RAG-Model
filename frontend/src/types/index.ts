@@ -120,6 +120,8 @@ export interface ChromaCollectionSummary {
   name: string;
   kind: ChromaCollectionKind;
   owner_user_id: string | null;
+  owner_email?: string | null;
+  owner_name?: string | null;
   vector_count: number;
   metadata: Record<string, unknown>;
   is_expected: boolean;
@@ -137,12 +139,47 @@ export interface ChromaSampleChunk {
   chunk_index: number | null;
   visibility: string | null;
   user_id: string | null;
+  owner_email?: string | null;
+  owner_name?: string | null;
+  created_at?: string | null;
   preview: string | null;
+  content?: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ChromaCollectionDetail extends ChromaCollectionSummary {
   text_redacted: boolean;
   sample_chunks: ChromaSampleChunk[];
+}
+
+export interface ChromaDocumentItem {
+  document_id: string;
+  filename: string | null;
+  collection_name: string;
+  kind: ChromaCollectionKind;
+  owner_user_id: string | null;
+  owner_email: string | null;
+  owner_name: string | null;
+  owner_role: string | null;
+  chunk_count: number;
+  created_at: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ChromaDocumentsResponse {
+  items: ChromaDocumentItem[];
+  total: number;
+  public_total: number;
+  private_total: number;
+}
+
+export interface ChromaDocumentDetail extends ChromaDocumentItem {
+  chunks: ChromaSampleChunk[];
+}
+
+export interface ChromaDocumentTarget {
+  collection_name: string;
+  document_id: string;
 }
 
 export interface ChromaActionResponse {

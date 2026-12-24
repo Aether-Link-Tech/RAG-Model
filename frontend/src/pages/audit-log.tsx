@@ -1,15 +1,19 @@
 // /admin/audit — security audit log viewer for admins (FR-069 / AL-168)
 import { useCallback, useEffect, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import {
   AlertTriangle,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  PanelLeft,
   RefreshCw,
   Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import type { WorkspaceContextValue } from '../layouts/AppLayout';
+import { GlassToolbar } from '../components/glass';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ContentSkeleton from '@/components/al-edrisy/content-skeleton';
@@ -98,6 +102,7 @@ const EVENT_BADGE_CLASSES: Record<AuditEventType, string> = {
 const EMPTY_FILTERS: AuditQuery = { eventType: '', q: '', since: '', until: '' };
 
 export default function AuditLogPage() {
+  const outlet = useOutletContext<WorkspaceContextValue | null>();
   const [filters, setFilters] = useState<AuditQuery>(EMPTY_FILTERS);
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
@@ -148,25 +153,51 @@ export default function AuditLogPage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-6 sm:px-8">
-        <section className="flex flex-wrap items-end justify-between gap-4 fade-up">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight text-foreground">Audit log</h1>
+      <GlassToolbar
+        className="top-0 rounded-none border-x-0 border-t-0 bg-card/95 px-4 shadow-none sm:px-6 lg:px-8"
+        left={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-8 rounded-lg"
+              aria-label="Toggle sidebar"
+              onClick={() => outlet?.toggleSidebar()}
+            >
+              <PanelLeft className="size-4" aria-hidden="true" />
+            </Button>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                Audit log
+              </h1>
               {page && (
-                <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                <span className="inline-flex items-center rounded-full border border-border bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
                   {total} {total === 1 ? 'entry' : 'entries'}
                 </span>
               )}
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Rejected uploads, blocked downloads, sign-ins, and denied actions. Entries are kept for 90 days.
-            </p>
-          </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={loading ? 'animate-spin' : undefined} aria-hidden="true" /> Refresh
+          </>
+        }
+        right={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="rounded-lg"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+            <span>Refresh</span>
           </Button>
-        </section>
+        }
+      />
+
+      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
+        <p className="text-sm text-muted-foreground fade-up">
+          Rejected uploads, blocked downloads, sign-ins, and denied actions. Entries are kept for 90 days.
+        </p>
 
         <section
           className="panel card-in space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"

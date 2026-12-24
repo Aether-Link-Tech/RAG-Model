@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Snowfall } from './snowfall';
+import { Snowfall, canStartSnowball } from './snowfall';
 
 function mockReducedMotion(reduce: boolean) {
   vi.stubGlobal(
@@ -17,6 +17,7 @@ function mockReducedMotion(reduce: boolean) {
 describe('Snowfall', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    document.body.innerHTML = '';
   });
 
   it('draws a decorative canvas that screen readers skip', () => {
@@ -32,5 +33,37 @@ describe('Snowfall', () => {
     mockReducedMotion(true);
     render(<Snowfall />);
     expect(screen.queryByTestId('snowfall')).toBeNull();
+  });
+});
+
+describe('canStartSnowball', () => {
+  function page() {
+    document.body.innerHTML = `
+      <main id="area">
+        <div id="empty"></div>
+        <p id="text">Some answer text</p>
+        <button id="btn"><span id="inner"></span></button>
+        <div class="ws-composer"><div id="composer-part"></div></div>
+      </main>
+      <div id="outside"></div>`;
+    return document.getElementById('area');
+  }
+
+  it('starts a snowball on an empty part of the page', () => {
+    const area = page();
+    expect(canStartSnowball(document.getElementById('empty'), area)).toBe(true);
+  });
+
+  it('keeps text, buttons and the chat input working as normal', () => {
+    const area = page();
+    expect(canStartSnowball(document.getElementById('text'), area)).toBe(false);
+    expect(canStartSnowball(document.getElementById('inner'), area)).toBe(false);
+    expect(canStartSnowball(document.getElementById('composer-part'), area)).toBe(false);
+  });
+
+  it('ignores presses outside the workspace area', () => {
+    const area = page();
+    expect(canStartSnowball(document.getElementById('outside'), area)).toBe(false);
+    expect(canStartSnowball(null, area)).toBe(false);
   });
 });

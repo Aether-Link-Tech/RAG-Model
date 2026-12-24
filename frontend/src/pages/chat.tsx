@@ -18,6 +18,7 @@ import {
   PanelLeft,
   Plus,
   RotateCcw,
+  Snowflake,
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
 import EvidenceInspector from '../components/EvidenceInspector';
@@ -381,6 +382,22 @@ export default function ChatPage() {
           <span className="ws-topbar__title">{title}</span>
         </div>
         <div className="ws-topbar__actions">
+          {outlet?.toggleSnow && (
+            <button
+              type="button"
+              className={outlet.snowOn ? 'ws-icon-btn ws-snow-toggle is-on' : 'ws-icon-btn ws-snow-toggle'}
+              aria-pressed={Boolean(outlet.snowOn)}
+              aria-label={outlet.snowOn ? 'Turn snow off' : 'Turn snow on'}
+              title={
+                outlet.snowOn
+                  ? 'Turn snow off. Tip: hold the mouse on an empty spot, then drag and let go to throw a snowball'
+                  : 'Turn snow on'
+              }
+              onClick={outlet.toggleSnow}
+            >
+              <Snowflake size={16} />
+            </button>
+          )}
           {latestSources.length > 0 && (
             <button
               type="button"

@@ -150,6 +150,15 @@
   color: var(--ws-text);
 }
 
+.ws-snow-toggle.is-on {
+  color: var(--ws-violet);
+  background: var(--bg-active);
+}
+
+.ws-snow-toggle.is-on:hover {
+  color: var(--ws-violet);
+}
+
 .ws-icon-btn:active {
   transform: scale(0.95);
 }

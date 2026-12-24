@@ -20,6 +20,19 @@ export interface WorkspaceContextValue {
   sidebarCollapsed: boolean;
   quota: UploadCheckResponse | null;
   setDocHealth: (counts: { busy: number; failed: number }) => void;
+  /** Falling snow over the workspace; the choice is kept in this browser. */
+  snowOn?: boolean;
+  toggleSnow?: () => void;
+}
+
+const SNOW_KEY = 'aether.snow';
+
+function readSnowSetting(): boolean {
+  try {
+    return window.localStorage.getItem(SNOW_KEY) !== 'off';
+  } catch {
+    return true;
+  }
 }
 
 export default function AppLayout() {
@@ -40,6 +53,18 @@ export default function AppLayout() {
   const openMobileSidebar = useCallback(() => setMobileOpen(true), []);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [snowOn, setSnowOn] = useState(readSnowSetting);
+  const toggleSnow = useCallback(() => {
+    setSnowOn((on) => {
+      const next = !on;
+      try {
+        window.localStorage.setItem(SNOW_KEY, next ? 'on' : 'off');
+      } catch {
+        // Storage can be blocked; the choice then lasts for this visit only.
+      }
+      return next;
+    });
+  }, []);
   const toggleSidebar = useCallback(() => {
     if (typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches) {
       setMobileOpen((prev) => !prev);
@@ -95,8 +120,10 @@ export default function AppLayout() {
       sidebarCollapsed,
       quota,
       setDocHealth,
+      snowOn,
+      toggleSnow,
     }),
-    [refreshSidebar, openMobileSidebar, toggleSidebar, sidebarCollapsed, quota, setDocHealth],
+    [refreshSidebar, openMobileSidebar, toggleSidebar, sidebarCollapsed, quota, setDocHealth, snowOn, toggleSnow],
   );
 
   // AL-365: one upload list for every page of this session (per user: it is dropped on sign-out).
@@ -121,10 +148,11 @@ export default function AppLayout() {
         />
 
         <main className="ws-main">
-          <Snowfall className="pointer-events-none absolute inset-0 z-0" />
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
             <Outlet context={outletContext} />
           </div>
+          {/* Above the page so flakes drift over the chat input; it never takes clicks. */}
+          {snowOn && <Snowfall className="pointer-events-none absolute inset-0 z-30" />}
         </main>
 
         <AccountModal

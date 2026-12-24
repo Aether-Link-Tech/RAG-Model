@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import AccountModal from '../components/AccountModal';
@@ -26,6 +35,30 @@ export interface WorkspaceContextValue {
 }
 
 const SNOW_KEY = 'aether.snow';
+const SIDEBAR_KEY = 'aether.sidebar';
+
+// Sidebar width in px: drag its right edge to change it (like Claude).
+export const SIDEBAR_DEFAULT = 264;
+export const SIDEBAR_MIN = 220;
+export const SIDEBAR_MAX = 440;
+// Dragging narrower than this hides the sidebar.
+const SIDEBAR_HIDE_AT = 150;
+
+function readSidebarSetting(): { width: number; collapsed: boolean } {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(SIDEBAR_KEY) ?? 'null') as {
+      width?: unknown;
+      collapsed?: unknown;
+    } | null;
+    const width = typeof saved?.width === 'number' ? saved.width : SIDEBAR_DEFAULT;
+    return {
+      width: Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)),
+      collapsed: saved?.collapsed === true,
+    };
+  } catch {
+    return { width: SIDEBAR_DEFAULT, collapsed: false };
+  }
+}
 
 function readSnowSetting(): boolean {
   try {
@@ -52,7 +85,79 @@ export default function AppLayout() {
   }, []);
   const openMobileSidebar = useCallback(() => setMobileOpen(true), []);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSidebarSetting().collapsed);
+  const [sidebarWidth, setSidebarWidth] = useState(() => readSidebarSetting().width);
+  const [resizing, setResizing] = useState(false);
+  const dragStart = useRef<{ x: number; width: number; collapsed: boolean } | null>(null);
+
+  // Remember the width and whether the sidebar is hidden.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ width: sidebarWidth, collapsed: sidebarCollapsed }));
+    } catch {
+      // Storage can be blocked; the layout then resets on the next visit.
+    }
+  }, [sidebarWidth, sidebarCollapsed]);
+
+  const onResizeStart = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      dragStart.current = { x: event.clientX, width: sidebarCollapsed ? 0 : sidebarWidth, collapsed: sidebarCollapsed };
+      setResizing(true);
+    },
+    [sidebarCollapsed, sidebarWidth],
+  );
+
+  const onResizeMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStart.current;
+    if (!start) return;
+    const next = start.width + (event.clientX - start.x);
+    if (next < SIDEBAR_HIDE_AT) {
+      // Hidden by dragging: it comes back at the normal width.
+      setSidebarCollapsed(true);
+      setSidebarWidth(SIDEBAR_DEFAULT);
+    } else {
+      setSidebarCollapsed(false);
+      setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(next))));
+    }
+  }, []);
+
+  const onResizeEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragStart.current = null;
+    setResizing(false);
+  }, []);
+
+  const onResizeKey = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const step = event.key === 'ArrowRight' ? 16 : -16;
+        if (sidebarCollapsed) {
+          if (step > 0) setSidebarCollapsed(false);
+          return;
+        }
+        const next = sidebarWidth + step;
+        if (next < SIDEBAR_MIN) setSidebarCollapsed(true);
+        else setSidebarWidth(Math.min(SIDEBAR_MAX, next));
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        setSidebarCollapsed((c) => !c);
+      }
+    },
+    [sidebarCollapsed, sidebarWidth],
+  );
+
+  // Double-click the edge to go back to the normal width.
+  const onResizeReset = useCallback(() => {
+    setSidebarCollapsed(false);
+    setSidebarWidth(SIDEBAR_DEFAULT);
+  }, []);
   const [snowOn, setSnowOn] = useState(readSnowSetting);
   const toggleSnow = useCallback(() => {
     setSnowOn((on) => {
@@ -129,7 +234,10 @@ export default function AppLayout() {
   // AL-365: one upload list for every page of this session (per user: it is dropped on sign-out).
   return (
     <UploadManagerProvider key={user?.id ?? 'none'} userId={user?.id ?? null}>
-      <div className={sidebarCollapsed ? 'ws-shell is-sidebar-collapsed' : 'ws-shell'}>
+      <div
+        className={`ws-shell${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${resizing ? ' is-resizing' : ''}`}
+        style={{ '--ws-sidebar-w': `${sidebarWidth}px` } as CSSProperties}
+      >
         <WorkspaceSidebar
           user={user}
           collections={collections}
@@ -145,6 +253,25 @@ export default function AppLayout() {
           onDeleteConversation={(id) => void handleDeleteConversation(id)}
           onOpenAccount={(tab) => setAccountModal({ open: true, tab })}
           onLogout={() => void handleLogout()}
+          onCollapse={toggleSidebar}
+        />
+
+        <div
+          className="ws-sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={0}
+          aria-valuemax={SIDEBAR_MAX}
+          aria-valuenow={sidebarCollapsed ? 0 : sidebarWidth}
+          tabIndex={0}
+          title="Drag to resize. Double-click to reset."
+          onPointerDown={onResizeStart}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeEnd}
+          onPointerCancel={onResizeEnd}
+          onDoubleClick={onResizeReset}
+          onKeyDown={onResizeKey}
         />
 
         <main className="ws-main">

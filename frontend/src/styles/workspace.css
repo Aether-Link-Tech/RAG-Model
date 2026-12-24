@@ -1406,3 +1406,155 @@
   white-space: pre-wrap;
   line-height: 1.55;
 }
+
+/* ---- Sidebar width: drag the edge to resize or hide it ---------------------- */
+.ws-sidebar {
+  width: var(--ws-sidebar-w, 264px);
+}
+
+.ws-sidebar__header {
+  gap: 2px;
+}
+
+.ws-sidebar__header > .ws-sidebar__brand {
+  margin-right: auto;
+  min-width: 0;
+}
+
+.ws-sidebar-resizer {
+  position: relative;
+  z-index: 45;
+  flex-shrink: 0;
+  width: 9px;
+  margin-left: -5px;
+  margin-right: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.ws-sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.ws-sidebar-resizer:hover::after,
+.ws-sidebar-resizer:focus-visible::after,
+.ws-shell.is-resizing .ws-sidebar-resizer::after {
+  background: var(--ws-violet);
+}
+
+/* No width animation while dragging, and no text selection. */
+.ws-shell.is-resizing,
+.ws-shell.is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.ws-shell.is-resizing .ws-sidebar {
+  transition: none;
+}
+
+@media (max-width: 960px) {
+  .ws-sidebar-resizer {
+    display: none;
+  }
+}
+
+/* ---- Light / dark switch (top right) ---------------------------------------- */
+.ws-theme-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 52px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 999px;
+  background: var(--ws-surface);
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+  transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.2s ease;
+}
+
+.ws-theme-toggle:hover {
+  border-color: var(--ws-violet);
+}
+
+.ws-theme-toggle:focus-visible {
+  outline: 2px solid var(--ws-violet);
+  outline-offset: 2px;
+}
+
+.ws-theme-toggle__track {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  pointer-events: none;
+}
+
+.ws-theme-toggle__icon {
+  opacity: 0.55;
+  transition: opacity 0.25s ease;
+}
+
+.ws-theme-toggle__knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #f59e0b;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 25%);
+  transition: transform 0.3s cubic-bezier(0.34, 1.4, 0.64, 1), background 0.25s ease, color 0.25s ease;
+}
+
+.ws-theme-toggle__knob-icon {
+  grid-area: 1 / 1;
+  transition: opacity 0.2s ease, transform 0.3s ease;
+}
+
+.ws-theme-toggle__knob-icon--moon {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.6);
+}
+
+.ws-theme-toggle.is-dark .ws-theme-toggle__knob {
+  transform: translateX(24px);
+  background: var(--ws-violet);
+  color: #ffffff;
+}
+
+.ws-theme-toggle.is-dark .ws-theme-toggle__knob-icon--sun {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.6);
+}
+
+.ws-theme-toggle.is-dark .ws-theme-toggle__knob-icon--moon {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-theme-toggle,
+  .ws-theme-toggle__knob,
+  .ws-theme-toggle__knob-icon,
+  .ws-sidebar-resizer::after {
+    transition: none;
+  }
+}

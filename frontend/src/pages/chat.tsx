@@ -21,6 +21,7 @@ import {
   Snowflake,
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
+import ThemeToggle from '../components/ThemeToggle';
 import EvidenceInspector from '../components/EvidenceInspector';
 import { Markdown } from '../components/Markdown';
 import {
@@ -373,9 +374,10 @@ export default function ChatPage() {
         <div className="ws-topbar__left">
           <button
             type="button"
-            className="ws-icon-btn ws-mobile-only"
-            aria-label="Open sidebar"
-            onClick={() => outlet?.openMobileSidebar()}
+            className={outlet?.sidebarCollapsed ? 'ws-icon-btn' : 'ws-icon-btn ws-mobile-only'}
+            aria-label="Show sidebar"
+            title="Show sidebar"
+            onClick={() => outlet?.toggleSidebar()}
           >
             <PanelLeft size={16} />
           </button>
@@ -411,6 +413,7 @@ export default function ChatPage() {
               <span>Sources ({latestSources.length})</span>
             </button>
           )}
+          <ThemeToggle />
         </div>
       </header>
 

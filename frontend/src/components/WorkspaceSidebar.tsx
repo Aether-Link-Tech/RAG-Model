@@ -9,20 +9,17 @@ import {
   FileText,
   LogOut,
   MessageSquare,
-  Monitor,
-  Moon,
   MoreHorizontal,
+  PanelLeftClose,
   Plus,
   Search,
   Settings,
   ShieldAlert,
-  Sun,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import LiveSearchResults from './LiveSearchResults';
 import { LIVE_SEARCH_MIN_CHARS, useLiveSearch } from '../hooks/useLiveSearch';
-import { useTheme, type ThemePreference } from '../hooks/useTheme';
 import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
 import { formatBytes } from '../utils/format';
 
@@ -45,6 +42,8 @@ interface WorkspaceSidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenAccount: (tab: 'account' | 'settings') => void;
   onLogout: () => void;
+  /** Hide the sidebar (desktop) or close it (mobile). */
+  onCollapse?: () => void;
 }
 
 export default function WorkspaceSidebar({
@@ -62,10 +61,10 @@ export default function WorkspaceSidebar({
   onDeleteConversation,
   onOpenAccount,
   onLogout,
+  onCollapse,
 }: WorkspaceSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { preference, setTheme } = useTheme();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const isChatRoute = location.pathname.startsWith('/chat');
@@ -154,6 +153,17 @@ export default function WorkspaceSidebar({
             <Bell size={16} aria-hidden="true" />
             {(busyDocsCount > 0 || failedDocsCount > 0) && <span className="ws-icon-btn__dot" />}
           </button>
+          {onCollapse && (
+            <button
+              type="button"
+              className="ws-icon-btn"
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+              onClick={onCollapse}
+            >
+              <PanelLeftClose size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Search */}
@@ -495,68 +505,6 @@ export default function WorkspaceSidebar({
                   </span>
                 </button>
               )}
-              <div
-                style={{
-                  height: 1,
-                  background: 'var(--ws-border)',
-                  margin: '4px 6px',
-                }}
-              />
-              <div style={{ padding: '4px 8px 6px' }}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 500,
-                    color: 'var(--ws-muted)',
-                    marginBottom: 4,
-                  }}
-                >
-                  Theme
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-label="Theme"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: 4,
-                  }}
-                >
-                  {(
-                    [
-                      { id: 'light', label: 'Light', icon: Sun },
-                      { id: 'dark', label: 'Dark', icon: Moon },
-                      { id: 'system', label: 'System', icon: Monitor },
-                    ] as const satisfies readonly { id: ThemePreference; label: string; icon: typeof Sun }[]
-                  ).map(({ id, label, icon: Icon }) => {
-                    const active = preference === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        aria-label={label}
-                        title={label}
-                        onClick={() => setTheme(id)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          height: 28,
-                          borderRadius: 6,
-                          border: active ? '1px solid var(--ws-accent)' : '1px solid var(--ws-border)',
-                          background: active ? 'var(--ws-accent-subtle)' : 'transparent',
-                          color: active ? 'var(--ws-accent)' : 'var(--ws-text-soft)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Icon size={14} aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
               <div
                 style={{
                   height: 1,

@@ -53,6 +53,7 @@ import type {
   ChromaIntegrityReport,
   ChromaStatus,
 } from '../types';
+import ThemeToggle from '../components/ThemeToggle';
 
 type TabKey = 'public' | 'private' | 'config' | 'integrity' | 'ocr';
 type DateFilterMode = 'range' | 'before' | 'after';
@@ -397,6 +398,7 @@ export default function ChromaDbAdminPage() {
               <Plug className={reconnecting ? 'size-3.5 animate-pulse' : 'size-3.5'} aria-hidden="true" />
               <span>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</span>
             </Button>
+            <ThemeToggle />
           </>
         }
       />

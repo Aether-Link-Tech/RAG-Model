@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
 // Soft falling snow drawn on a canvas over the workspace pages.
-// - A thick cap of snow sits on top of the chat input box (`pileSelector`).
-//   Falling flakes slowly add to it.
-// - Move the mouse along the snow cap to roll the snow into a ball. The ball
-//   grows as it collects snow and stays on the cap when the mouse leaves.
+// - Falling flakes settle on top of the chat input box (`pileSelector`) and
+//   slowly build up a cap of snow, like real snow.
+// - Move the mouse along the snow to push it into a ball. Push it from either
+//   side: it rolls on a little, picks up snow as it grows, and falls off at the
+//   ends of the box.
 // - Press on a snowball, drag and let go to throw it. You can also press and
 //   hold on an empty part of the page to make a new one.
 // The canvas never takes clicks, pauses when the tab is hidden and is turned off
@@ -35,7 +36,7 @@ interface Flake {
   sticks: boolean;
 }
 
-type BallState = 'rolling' | 'resting' | 'held' | 'flying';
+type BallState = 'resting' | 'held' | 'flying';
 
 interface Ball {
   x: number;
@@ -67,10 +68,11 @@ interface Pile {
 }
 
 const PILE_STEP = 3; // px per pile column
-const PILE_BASE = 13; // px of snow on the cap at the start
-const PILE_MAX = 22; // px of snow at most
-const PILE_KEEP = 4; // px of snow that rolling never takes away
-const PILE_REFILL = 0.8; // px per second that dents fill back in
+const PILE_MAX = 16; // px of snow at most
+const PILE_KEEP = 0.6; // px of snow that rolling never takes away
+const FLAKE_SNOW = 1.7; // how much snow one settled flake adds
+const MIN_SNOW_FOR_BALL = 2.5; // px of snow needed to start a snowball
+const ROLL_FRICTION = 2.6; // how fast a pushed ball slows down
 const PILE_OVERLAP = 3; // px the cap reaches down over the box's top edge
 const GRAVITY = 1400; // px per s² for thrown snowballs and broken bits
 const BALL_MIN_R = 4;
@@ -211,7 +213,7 @@ export function Snowfall({
     let grain = makeGrain(colors.grain);
     let grainPattern: CanvasPattern | null = grain ? ctx.createPattern(grain, 'repeat') : null;
 
-    let mouse: { x: number; y: number } | null = null;
+    let mouse: { x: number; y: number; t: number } | null = null;
     let held: Ball | null = null;
     let holdingNew = false;
     let trail: { x: number; y: number; t: number }[] = [];
@@ -240,17 +242,8 @@ export function Snowfall({
 
     // ---- the snow cap on the chat input -------------------------------------
 
-    const freshHeights = (columns: number) => {
-      const heights = new Float32Array(columns);
-      const a = Math.random() * 10;
-      const b = Math.random() * 10;
-      for (let col = 0; col < columns; col += 1) {
-        const x = col * PILE_STEP;
-        heights[col] =
-          PILE_BASE + Math.sin(x * 0.011 + a) * 1.6 + Math.sin(x * 0.037 + b) * 0.9 + Math.random() * 0.4;
-      }
-      return heights;
-    };
+    // The box starts clean; snow only comes from flakes that land on it.
+    const freshHeights = (columns: number) => new Float32Array(columns);
 
     // Follow the chat input. If it only moved, keep the snow; if it changed width, stretch it.
     const updatePile = () => {
@@ -285,7 +278,7 @@ export function Snowfall({
       pile.width = rect.width;
       pile.radius = radius;
       // Snowballs resting on the cap move with it.
-      if (dy) for (const b of balls) if (b.state === 'resting' || b.state === 'rolling') b.y += dy;
+      if (dy) for (const b of balls) if (b.state === 'resting') b.y += dy;
     };
 
     /** The box's top edge at this x, following its rounded corners. */
@@ -344,7 +337,7 @@ export function Snowfall({
       const h = p.heights;
       for (let col = 1; col < h.length - 1; col += 1) {
         const avg = (h[col - 1] + h[col + 1]) / 2;
-        if (Math.abs(h[col] - avg) > 0.4) h[col] += (avg - h[col]) * 0.35;
+        if (Math.abs(h[col] - avg) > 0.5) h[col] += (avg - h[col]) * 0.2;
       }
     };
 
@@ -484,46 +477,75 @@ export function Snowfall({
       return null;
     };
 
-    // Rolling: the mouse pushes a ball along the cap and it picks up snow.
-    const roll = (x: number, y: number, moved: number) => {
-      if (!pile || held) return;
-      let ball = balls.find((b) => b.state === 'rolling') ?? null;
-      const r = ball ? ballRadius(ball.volume) : 0;
-      if (!touchingCap(pile, x, y, r * 2)) {
-        if (ball) ball.state = 'resting';
-        return;
-      }
-      if (!ball) {
-        ball = ballUnder(x, y);
-        if (ball && ball.state === 'resting') ball.state = 'rolling';
-        else {
-          ball = { x, y, vx: 0, vy: 0, volume: 0, state: 'rolling', bounces: 0, spin: 0 };
-          addBall(ball);
-        }
-      }
-      const dx = x - ball.x;
-      ball.x = Math.max(pile.left + 4, Math.min(pile.left + pile.width - 4, x));
-      ball.spin += dx / Math.max(6, ballRadius(ball.volume));
-      if (ballRadius(ball.volume) < BALL_MAX_R) {
-        ball.volume += scoop(pile, ball.x, ballRadius(ball.volume) * 0.8 + 6, moved * SCOOP);
-      }
+    const snowAt = (p: Pile, x: number) => {
+      const col = columnOf(p, x);
+      return col < 0 || col >= p.heights.length ? 0 : p.heights[col] * taper(p, x);
     };
 
-    // Keep resting and rolling balls sitting on top of the snow.
-    const settle = (b: Ball) => {
-      const r = ballRadius(b.volume);
+    // The mouse touches the snow: push a ball that is in the way, or start a new one.
+    const push = (x: number, y: number, mvx: number) => {
+      if (!pile || held) return;
+      for (const b of balls) {
+        if (b.state !== 'resting') continue;
+        const r = ballRadius(b.volume);
+        if (Math.abs(x - b.x) > r + 2 || y < b.y - r - 2 || y > b.y + r + 8) continue;
+        // Push it away from the side the mouse comes from.
+        const offset = b.x - x;
+        let side: number;
+        if (Math.abs(mvx) > 30) {
+          // Moving away from the ball does not pull it along.
+          if (Math.abs(offset) > r * 0.3 && Math.sign(offset) !== Math.sign(mvx)) continue;
+          side = Math.sign(mvx);
+        } else {
+          side = Math.sign(offset) || 1;
+        }
+        b.x = x + side * (r + 1);
+        // Roll a little faster than the mouse so the ball stays in front of it.
+        const speedNow = Math.min(1100, Math.max(60, Math.abs(mvx) * 1.15));
+        if (Math.sign(b.vx) !== side || Math.abs(b.vx) < speedNow) b.vx = side * speedNow;
+        return;
+      }
+      if (Math.abs(mvx) < 40 || !touchingCap(pile, x, y, 0)) return;
+      if (snowAt(pile, x) < MIN_SNOW_FOR_BALL) return;
+      // One snowball at a time near the mouse.
+      if (balls.some((b) => b.state === 'resting' && Math.abs(b.x - x) < ballRadius(b.volume) + 160)) return;
+      const side = Math.sign(mvx);
+      addBall({ x: x + side * 4, y, vx: side * Math.min(600, Math.abs(mvx)), vy: 0, volume: 40, state: 'resting', bounces: 0, spin: 0 });
+    };
+
+    // A ball on the snow: roll on, slow down, pick up snow, fall off at the ends.
+    const rollOnSnow = (b: Ball, dt: number) => {
       if (!pile) {
         b.state = 'flying';
         return;
       }
-      b.x = Math.max(pile.left + r * 0.6, Math.min(pile.left + pile.width - r * 0.6, b.x));
+      const r = ballRadius(b.volume);
+      const before = b.x;
+      b.x += b.vx * dt;
+      b.vx *= Math.exp(-ROLL_FRICTION * dt);
+      if (Math.abs(b.vx) < 4) b.vx = 0;
+      const moved = Math.abs(b.x - before);
+      b.spin += (b.x - before) / Math.max(4, r);
+      if (moved > 0 && r < BALL_MAX_R) {
+        b.volume += scoop(pile, b.x, r * 0.8 + 5, moved * SCOOP);
+      }
+      const leftEnd = pile.left + r * 0.3;
+      const rightEnd = pile.left + pile.width - r * 0.3;
+      if (b.x < leftEnd || b.x > rightEnd) {
+        // Off the edge: it drops down beside the box.
+        b.state = 'flying';
+        b.vx = (b.x < leftEnd ? -1 : 1) * Math.max(70, Math.abs(b.vx));
+        b.vy = 0;
+        b.bounces = 0;
+        return;
+      }
       const top = surfaceAt(pile, b.x);
       if (top === null) {
         b.state = 'flying';
         return;
       }
       const goal = top - r * 0.82;
-      b.y += (goal - b.y) * 0.35;
+      b.y += (goal - b.y) * Math.min(1, dt * 18);
     };
 
     // ---- main loop ------------------------------------------------------------
@@ -533,12 +555,7 @@ export function Snowfall({
       last = now;
       tick += 1;
       if (tick % 15 === 1) updatePile();
-      if (pile && tick % 4 === 0) smoothPile(pile);
-      if (pile) {
-        // Dents from rolling slowly fill back in.
-        const h = pile.heights;
-        for (let col = 0; col < h.length; col += 1) if (h[col] < PILE_BASE) h[col] += PILE_REFILL * dt;
-      }
+      if (pile && tick % 6 === 0) smoothPile(pile);
       ctx.clearRect(0, 0, width, height);
 
       // Falling flakes.
@@ -549,7 +566,7 @@ export function Snowfall({
         if (pile && f.sticks) {
           const top = surfaceAt(pile, x);
           if (top !== null && f.y + f.r >= top && f.y - f.vy * speed * dt <= top + 2) {
-            addToPile(pile, x, f.r * 0.9, 3);
+            addToPile(pile, x, f.r * FLAKE_SNOW * 0.75, 6);
             Object.assign(f, makeFlake(width, height, false));
             continue;
           }
@@ -571,8 +588,8 @@ export function Snowfall({
       const keep: Ball[] = [];
       for (const b of balls) {
         const r = ballRadius(b.volume);
-        if (b.state === 'resting' || b.state === 'rolling') {
-          settle(b);
+        if (b.state === 'resting') {
+          rollOnSnow(b, dt);
         } else if (b.state === 'flying') {
           b.vy += GRAVITY * dt;
           b.x += b.vx * dt;
@@ -590,7 +607,7 @@ export function Snowfall({
           }
           const top = pile ? surfaceAt(pile, b.x) : null;
           if (pile && top !== null && b.vy > 0 && b.y + r * 0.82 >= top && b.y - r < pile.top + 24) {
-            if (b.vy < 380 && Math.abs(b.vx) < 380) {
+            if (b.vy < 380 && Math.abs(b.vx) < 380 && b.x > pile.left + r && b.x < pile.left + pile.width - r) {
               // A gentle landing: it stays on the snow.
               b.state = 'resting';
               b.vx = 0;
@@ -674,17 +691,18 @@ export function Snowfall({
     const onPointerMove = (event: PointerEvent) => {
       if (!snowballs || event.pointerType !== 'mouse') return;
       const { x, y } = toLocal(event.clientX, event.clientY);
-      const moved = mouse ? Math.hypot(x - mouse.x, y - mouse.y) : 0;
-      mouse = { x, y };
+      const now = performance.now();
+      const seconds = mouse ? Math.max(0.008, (now - mouse.t) / 1000) : 1;
+      const mvx = mouse ? Math.max(-1500, Math.min(1500, (x - mouse.x) / seconds)) : 0;
+      mouse = { x, y, t: now };
       if (held) {
         held.x = x;
         held.y = y;
-        const now = performance.now();
         trail.push({ x, y, t: now });
         trail = trail.filter((p) => now - p.t < 90);
         return;
       }
-      roll(x, y, Math.min(moved, 60));
+      push(x, y, mvx);
     };
 
     const onPointerUp = () => {
@@ -703,7 +721,6 @@ export function Snowfall({
 
     const onPointerLeave = () => {
       mouse = null;
-      for (const b of balls) if (b.state === 'rolling') b.state = 'resting';
     };
 
     // Switch colors with the light and dark theme.

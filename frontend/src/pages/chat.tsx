@@ -594,6 +594,7 @@ export default function ChatPage() {
           accept={false}
           maxLength={QUESTION_MAX}
           counter="characters"
+          voiceEnabled
           placeholder="Ask anything about your documents"
           header={
             <div className="ws-composer__chips">

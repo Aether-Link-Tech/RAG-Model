@@ -653,6 +653,7 @@ export default function ChatPage() {
           setSourcesModalTurn(null);
         }}
         title="Cited Sources"
+        size="lg"
       >
         <SourcesPanel
           embedded

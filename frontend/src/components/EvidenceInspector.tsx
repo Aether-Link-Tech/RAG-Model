@@ -33,12 +33,11 @@ export default function EvidenceInspector({ source, onClose, canOpenViewer = fal
   }, [open, source]);
 
   if (!source) return null;
-  const pct = Math.round(Math.max(0, Math.min(1, source.score)) * 100);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-[65] flex justify-end">
       <div
-        className="evidence-backdrop fixed inset-0 bg-[var(--backdrop)] backdrop-blur-xs"
+        className="evidence-backdrop fixed inset-0 z-0 bg-[var(--backdrop)] backdrop-blur-xs"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -72,21 +71,6 @@ export default function EvidenceInspector({ source, onClose, canOpenViewer = fal
             <X className="size-4" aria-hidden="true" />
           </UiButton>
         </div>
-
-        <dl className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--ws-border)] bg-[var(--ws-surface-2)] p-3 text-xs">
-          <div>
-            <dt className="text-[var(--ws-muted)]">Page</dt>
-            <dd className="mt-0.5 font-medium text-[var(--ws-text)] tabular-nums">{source.page ?? '—'}</dd>
-          </div>
-          <div>
-            <dt className="text-[var(--ws-muted)]">Section</dt>
-            <dd className="mt-0.5 truncate font-medium text-[var(--ws-text)]">{source.section || '—'}</dd>
-          </div>
-          <div>
-            <dt className="text-[var(--ws-muted)]">Relevance</dt>
-            <dd className="mt-0.5 font-medium text-[var(--ws-text)] tabular-nums">{pct}%</dd>
-          </div>
-        </dl>
 
         {source.source_type === 'ocr' && (
           <p className="flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">

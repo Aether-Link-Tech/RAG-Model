@@ -111,6 +111,7 @@
 
 .sources-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2, 8px);
   margin: 0;
   padding: 0;
@@ -118,6 +119,8 @@
 }
 
 .source-card {
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--border, #dce2ec);
   border-radius: var(--radius-surface, 10px);
   background: var(--bg-surface, #ffffff);
@@ -133,6 +136,7 @@
 
 .source-card__head {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: flex-start;
   gap: var(--space-2, 8px);
@@ -141,6 +145,7 @@
   background: transparent;
   color: var(--text);
   text-align: left;
+  cursor: pointer;
 }
 
 .source-card__marker {
@@ -260,6 +265,8 @@
 .source-card__text {
   display: -webkit-box;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text-secondary, #424e61);
   font-size: var(--text-xs, 0.75rem);
   line-height: 1.55;
@@ -281,7 +288,7 @@
 .evidence-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 65;  /* above pop-ups (.modal-backdrop is 60) */
+  z-index: 0;
   background: var(--backdrop);
 }
 

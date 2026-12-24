@@ -5,6 +5,8 @@ import type { ChatSource } from '../types';
 function formatPassageText(value: string): string {
   return value
     .replace(/\s*##+\s*/g, '\n')
+    .replace(/[\uE000-\uF8FF]+\s*\n+\s*/g, '• ')
+    .replace(/[\uE000-\uF8FF]+\s*/g, '• ')
     .replace(/^\n+|\n+$/g, '');
 }
 
@@ -46,7 +48,6 @@ export function SourceCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const isOpen = expanded || highlighted;
-  const pct = Math.round(Math.max(0, Math.min(1, source.score)) * 100);
 
   return (
     <li
@@ -79,12 +80,6 @@ export function SourceCard({
           )}
         </span>
         <span className="source-card__right">
-          <span className="source-card__score-wrap" title={`Relevance ${pct}%`}>
-            <span className="source-card__score-num tabular-nums">{pct}%</span>
-            <span className="source-card__score" aria-hidden="true">
-              <i style={{ width: `${pct}%` }} />
-            </span>
-          </span>
           {isOpen ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
         </span>
       </button>
@@ -146,9 +141,11 @@ export default function SourcesPanel({
     }
   }
 
+  const sortedSources = [...sources].sort((a, b) => a.marker - b.marker);
+
   return (
     <aside
-      className={embedded ? 'flex flex-col gap-3' : 'sources-panel'}
+      className={embedded ? 'flex min-w-0 flex-col gap-3' : 'sources-panel'}
       aria-label="Retrieved sources"
     >
       <div className={embedded ? 'flex items-center justify-between gap-2' : 'sources-panel__head'}>
@@ -199,8 +196,8 @@ export default function SourcesPanel({
         </p>
       )}
 
-      <div className="sources-panel__body">
-        {pending && sources.length === 0 ? (
+      <div className={embedded ? 'min-w-0' : 'sources-panel__body'}>
+        {pending && sortedSources.length === 0 ? (
           <ul className="sources-skeleton" aria-busy="true" aria-label="Loading sources">
             {[0, 1, 2].map((i) => (
               <li key={i} className="sources-skeleton__card">
@@ -209,9 +206,9 @@ export default function SourcesPanel({
               </li>
             ))}
           </ul>
-        ) : sources.length > 0 ? (
+        ) : sortedSources.length > 0 ? (
           <ol className="sources-list" id={`${turnId ?? 'current'}-sources`}>
-            {sources.map((s) => (
+            {sortedSources.map((s) => (
               <SourceCard
                 key={`${turnId ?? 'current'}-${s.marker}`}
                 source={s}

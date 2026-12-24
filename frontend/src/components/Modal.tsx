@@ -12,6 +12,7 @@ interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   tone?: 'default' | 'danger';
+  size?: 'md' | 'lg';
   icon?: ReactNode;
   closable?: boolean;
 }
@@ -23,6 +24,7 @@ export default function Modal({
   children,
   footer,
   tone = 'default',
+  size = 'md',
   icon,
   closable = true,
 }: ModalProps) {
@@ -40,15 +42,15 @@ export default function Modal({
     >
       <div
         ref={dialogRef}
-        className={`relative w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-[var(--shadow-float)] outline-none ${
-          tone === 'danger' ? 'border-t-2 border-t-destructive' : ''
-        }`}
+        className={`relative flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-[var(--shadow-float)] outline-none ${
+          size === 'lg' ? 'max-w-2xl' : 'max-w-md'
+        } ${tone === 'danger' ? 'border-t-2 border-t-destructive' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <div className="mb-3 flex items-start gap-3">
+        <div className="mb-3 flex shrink-0 items-start gap-3">
           {icon && (
             <span
               className={`grid size-9 shrink-0 place-items-center rounded-full ${
@@ -80,11 +82,11 @@ export default function Modal({
             </Button>
           )}
         </div>
-        <div className="break-words text-sm leading-relaxed text-muted-foreground">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden break-words pr-1 text-sm leading-relaxed text-muted-foreground">
           {children}
         </div>
         {footer && (
-          <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+          <div className="mt-6 flex shrink-0 flex-wrap items-center justify-end gap-2">
             {footer}
           </div>
         )}

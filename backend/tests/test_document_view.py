@@ -126,19 +126,44 @@ async def test_unicode_filename_uses_rfc5987_inline_disposition(async_client, te
     assert disposition.startswith("inline; filename*=utf-8''")
 
 
-async def test_owner_gets_415_for_unsupported_docx_format(async_client, test_user: User):
+async def test_owner_views_private_docx_inline(async_client, test_user: User):
+    body = _minimal_docx()
     doc_id = await _upload(
         async_client,
         test_user,
-        _minimal_docx(),
+        body,
         name="spec.docx",
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
 
     response = await async_client.get(_url(doc_id), headers=_headers(test_user))
 
+    assert response.status_code == 200
+    assert response.content == body
+    assert (
+        response.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert response.headers.get("content-disposition", "").startswith("inline;")
+    cache_control = response.headers.get("cache-control", "").lower()
+    assert "private" in cache_control and "no-store" in cache_control
+    assert response.headers.get("x-content-type-options") == "nosniff"
+
+
+async def test_owner_gets_415_for_unsupported_mime_type(async_client, test_user: User):
+    doc_id = await _upload(async_client, test_user, b"binary payload", name="notes.txt")
+    async with _CleanupSessionLocal() as admin_session:
+        await admin_session.execute(
+            update(Document)
+            .where(Document.id == uuid.UUID(doc_id))
+            .values(mime_type="application/octet-stream")
+        )
+        await admin_session.commit()
+
+    response = await async_client.get(_url(doc_id), headers=_headers(test_user))
+
     assert response.status_code == 415
-    assert "PDF and TXT" in response.json()["detail"]
+    assert "PDF, TXT, PNG, JPG, and DOCX" in response.json()["detail"]
 
 
 async def test_other_users_private_document_is_404(async_client, test_user: User, test_user_2: User):
@@ -198,6 +223,13 @@ async def test_other_user_gets_404_not_415_for_public_docx(
         name="public-spec.docx",
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
+    async with _CleanupSessionLocal() as admin_session:
+        await admin_session.execute(
+            update(Document)
+            .where(Document.id == uuid.UUID(doc_id))
+            .values(mime_type="application/octet-stream")
+        )
+        await admin_session.commit()
 
     response = await async_client.get(_url(doc_id), headers=_headers(test_user_2))
 

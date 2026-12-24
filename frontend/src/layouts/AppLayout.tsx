@@ -14,6 +14,8 @@ import AccountModal from '../components/AccountModal';
 import { useToast } from '../components/Toast';
 import { UploadManagerProvider } from '../components/UploadManager';
 import UploadTray from '../components/UploadTray';
+import DeleteChatDialog from '../components/DeleteChatDialog';
+import { usePinnedChats } from '../hooks/usePinnedChats';
 import { Snowfall } from '../components/ui/snowfall';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
@@ -32,6 +34,10 @@ export interface WorkspaceContextValue {
   /** Falling snow over the workspace; the choice is kept in this browser. */
   snowOn?: boolean;
   toggleSnow?: () => void;
+  /** All of the user's chats, newest first (used by the All chats page). */
+  conversations?: ConversationSummary[];
+  /** Ask "Do you really want to delete?" and delete the chat if confirmed. */
+  requestDeleteConversation?: (id: string) => void;
 }
 
 const SNOW_KEY = 'aether.snow';
@@ -205,15 +211,33 @@ export default function AppLayout() {
     navigate('/login', { replace: true });
   }
 
+  const { unpin } = usePinnedChats(user?.id);
+  const [pendingDelete, setPendingDelete] = useState<ConversationSummary | null>(null);
+  const [deletingChat, setDeletingChat] = useState(false);
+
+  // The bin icon only asks first; the chat is deleted after "Delete chat" is pressed.
+  const requestDeleteConversation = useCallback(
+    (id: string) => {
+      const chat = conversations.find((c) => c.id === id);
+      if (chat) setPendingDelete(chat);
+    },
+    [conversations],
+  );
+
   async function handleDeleteConversation(id: string) {
+    setDeletingChat(true);
     try {
       await deleteConversation(id);
       setConversations((prev) => prev.filter((c) => c.id !== id));
+      unpin(id);
       if (activeConversationId === id) {
         navigate('/chat', { replace: true });
       }
+      setPendingDelete(null);
     } catch {
       toast.error('Delete failed', 'Could not delete conversation.');
+    } finally {
+      setDeletingChat(false);
     }
   }
 
@@ -227,8 +251,21 @@ export default function AppLayout() {
       setDocHealth,
       snowOn,
       toggleSnow,
+      conversations,
+      requestDeleteConversation,
     }),
-    [refreshSidebar, openMobileSidebar, toggleSidebar, sidebarCollapsed, quota, setDocHealth, snowOn, toggleSnow],
+    [
+      refreshSidebar,
+      openMobileSidebar,
+      toggleSidebar,
+      sidebarCollapsed,
+      quota,
+      setDocHealth,
+      snowOn,
+      toggleSnow,
+      conversations,
+      requestDeleteConversation,
+    ],
   );
 
   // AL-365: one upload list for every page of this session (per user: it is dropped on sign-out).
@@ -250,7 +287,7 @@ export default function AppLayout() {
           onCloseMobile={() => setMobileOpen(false)}
           onNewChat={() => navigate(`/chat?new=${Date.now()}`)}
           onSelectConversation={(id) => navigate(`/chat?c=${id}`)}
-          onDeleteConversation={(id) => void handleDeleteConversation(id)}
+          onDeleteConversation={requestDeleteConversation}
           onOpenAccount={(tab) => setAccountModal({ open: true, tab })}
           onLogout={() => void handleLogout()}
           onCollapse={toggleSidebar}
@@ -290,6 +327,13 @@ export default function AppLayout() {
         />
 
         <UploadTray />
+
+        <DeleteChatDialog
+          title={pendingDelete ? pendingDelete.title || 'Untitled chat' : null}
+          deleting={deletingChat}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => pendingDelete && void handleDeleteConversation(pendingDelete.id)}
+        />
       </div>
     </UploadManagerProvider>
   );

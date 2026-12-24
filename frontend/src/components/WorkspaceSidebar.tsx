@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
 import {
   Activity,
   Bell,
@@ -11,6 +12,8 @@ import {
   MessageSquare,
   MoreHorizontal,
   PanelLeftClose,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Settings,
@@ -108,6 +111,59 @@ export default function WorkspaceSidebar({
   const filteredConversations = q
     ? conversations.filter((c) => c.title.toLowerCase().includes(q))
     : conversations;
+  const { pinned, togglePin } = usePinnedChats(user?.id);
+  const { pinnedItems, others } = splitPinned(filteredConversations, pinned);
+  // The sidebar shows the latest chats; "View all chats" opens the full list.
+  const SIDEBAR_CHAT_LIMIT = 30;
+  const recentItems = others.slice(0, SIDEBAR_CHAT_LIMIT);
+
+  const renderChat = (c: ConversationSummary, isPinned: boolean) => {
+    const active = location.pathname === '/chat' && activeConversationId === c.id;
+    const title = c.title || 'Untitled chat';
+    return (
+      <div
+        key={c.id}
+        className={`ws-thread-row${active ? ' ws-thread-row--active' : ''}${isPinned ? ' ws-thread-row--pinned' : ''}`}
+      >
+        <button
+          type="button"
+          className="ws-thread-row__btn"
+          title={title}
+          onClick={() => {
+            onSelectConversation(c.id);
+            onCloseMobile();
+          }}
+        >
+          {isPinned && <Pin size={11} className="ws-thread-row__pin-mark" aria-hidden="true" />}
+          <span className="ws-thread-row__title">{title}</span>
+        </button>
+        <button
+          type="button"
+          className="ws-thread-row__action"
+          aria-label={isPinned ? `Unpin ${title}` : `Pin ${title}`}
+          title={isPinned ? 'Unpin' : 'Pin to top'}
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePin(c.id);
+          }}
+        >
+          {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+        </button>
+        <button
+          type="button"
+          className="ws-thread-row__action ws-thread-row__del"
+          aria-label={`Delete ${title}`}
+          title="Delete"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDeleteConversation(c.id);
+          }}
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+    );
+  };
   const filteredCollections = q
     ? collections.filter((c) => c.name.toLowerCase().includes(q))
     : collections;
@@ -251,41 +307,30 @@ export default function WorkspaceSidebar({
             </button>
 
             {historyOpen && (
-              <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div className="ws-history">
                 {filteredConversations.length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'var(--ws-muted)', padding: '4px 8px' }}>
-                    {q ? 'No matching chats' : 'No past conversations'}
-                  </div>
+                  <div className="ws-history__empty">{q ? 'No matching chats' : 'No past conversations'}</div>
                 ) : (
-                  filteredConversations.slice(0, 20).map((c) => {
-                    const active = location.pathname === '/chat' && activeConversationId === c.id;
-                    return (
-                      <div key={c.id} className={`ws-thread-row${active ? ' ws-thread-row--active' : ''}`}>
-                        <button
-                          type="button"
-                          className="ws-thread-row__btn"
-                          title={c.title}
-                          onClick={() => {
-                            onSelectConversation(c.id);
-                            onCloseMobile();
-                          }}
-                        >
-                          {c.title}
-                        </button>
-                        <button
-                          type="button"
-                          className="ws-thread-row__del"
-                          aria-label={`Delete ${c.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteConversation(c.id);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    );
-                  })
+                  <div className="ws-history__scroll">
+                    {pinnedItems.length > 0 && (
+                      <>
+                        <div className="ws-history__label">Pinned</div>
+                        {pinnedItems.map((c) => renderChat(c, true))}
+                        {recentItems.length > 0 && <div className="ws-history__label">Recent</div>}
+                      </>
+                    )}
+                    {recentItems.map((c) => renderChat(c, false))}
+                  </div>
+                )}
+                {conversations.length > 0 && (
+                  <Link
+                    to="/chats"
+                    className={`ws-history__all${location.pathname === '/chats' ? ' is-active' : ''}`}
+                    onClick={onCloseMobile}
+                  >
+                    View all chats
+                    <span className="ws-history__count">{conversations.length}</span>
+                  </Link>
                 )}
               </div>
             )}

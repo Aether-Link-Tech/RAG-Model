@@ -5,7 +5,7 @@ import AccountModal from '../components/AccountModal';
 import { useToast } from '../components/Toast';
 import { UploadManagerProvider } from '../components/UploadManager';
 import UploadTray from '../components/UploadTray';
-import { AuroraDots } from '../components/ui/aurora-dots';
+import { Snowfall } from '../components/ui/snowfall';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
 import { deleteConversation, listConversations } from '../services/chatService';
@@ -121,10 +121,7 @@ export default function AppLayout() {
         />
 
         <main className="ws-main">
-          <AuroraDots
-            colors={['#4f46e5', '#6366f1', '#8b5cf6']}
-            className="pointer-events-none absolute inset-0 z-0 opacity-60"
-          />
+          <Snowfall className="pointer-events-none absolute inset-0 z-0" />
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
             <Outlet context={outletContext} />
           </div>

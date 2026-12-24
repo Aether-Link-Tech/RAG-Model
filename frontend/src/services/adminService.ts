@@ -7,6 +7,9 @@ import type {
   ChromaCollectionDetail,
   ChromaCollectionKind,
   ChromaCollectionsResponse,
+  ChromaDocumentDetail,
+  ChromaDocumentsResponse,
+  ChromaDocumentTarget,
   ChromaIntegrityReport,
   ChromaStatus,
   User,
@@ -191,5 +194,60 @@ export async function deleteChromaCollection(collectionName: string): Promise<Ch
 
 export async function getChromaIntegrity(): Promise<ChromaIntegrityReport> {
   const { data } = await api.get<ChromaIntegrityReport>('/admin/chromadb/integrity');
+  return data;
+}
+
+export interface ChromaDocumentsQuery {
+  kind?: ChromaCollectionKind | '';
+  q?: string;
+  since?: string;
+  until?: string;
+  before?: string;
+  after?: string;
+}
+
+export async function getChromaDocuments(
+  query: ChromaDocumentsQuery = {},
+): Promise<ChromaDocumentsResponse> {
+  const params: Record<string, string> = {};
+  if (query.kind) params.kind = query.kind;
+  if (query.q?.trim()) params.q = query.q.trim();
+  if (query.since) params.since = query.since;
+  if (query.until) params.until = query.until;
+  if (query.before) params.before = query.before;
+  if (query.after) params.after = query.after;
+  const { data } = await api.get<ChromaDocumentsResponse>('/admin/chromadb/documents', { params });
+  return data;
+}
+
+export async function getChromaDocumentDetail(
+  collectionName: string,
+  documentId: string,
+): Promise<ChromaDocumentDetail> {
+  const { data } = await api.get<ChromaDocumentDetail>(
+    `/admin/chromadb/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(documentId)}`,
+  );
+  return data;
+}
+
+export async function bulkDeleteChromaDocuments(
+  targets: ChromaDocumentTarget[],
+): Promise<ChromaActionResponse> {
+  const { data } = await api.post<ChromaActionResponse>('/admin/chromadb/documents/bulk-delete', {
+    targets,
+    confirm: true,
+  });
+  return data;
+}
+
+export async function bulkDownloadChromaDocuments(
+  targets: ChromaDocumentTarget[],
+  format: 'json' | 'jsonl' = 'json',
+): Promise<Blob> {
+  const { data } = await api.post<Blob>(
+    '/admin/chromadb/documents/bulk-download',
+    { targets, format },
+    { responseType: 'blob' },
+  );
   return data;
 }

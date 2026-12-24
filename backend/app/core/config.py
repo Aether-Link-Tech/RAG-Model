@@ -79,6 +79,9 @@ class Settings(BaseConfig):
         "CHROMA_PRIVATE_COLLECTION_TEMPLATE", "user_{user_id}_private"
     )
     CHROMA_EMBEDDING_DIM: int = int(os.getenv("CHROMA_EMBEDDING_DIM", "768"))
+    INTEGRITY_REPORT_PATH: str = os.getenv(
+        "INTEGRITY_REPORT_PATH", "/data/reports/integrity-latest.json"
+    )
 
     # Answer model providers (FR-089 / AL-368), tried in this order: the first one that answers
     # wins. Hosted APIs replace the local LLM, which made laptops lag. A provider without an

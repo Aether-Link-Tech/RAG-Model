@@ -89,6 +89,17 @@
   padding: 14px 12px 12px;
   gap: 12px;
   user-select: none;
+  transition: width 180ms ease, padding 180ms ease, border-color 180ms ease;
+}
+
+@media (min-width: 961px) {
+  .ws-shell.is-sidebar-collapsed .ws-sidebar {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    border-right-color: transparent;
+    overflow: hidden;
+  }
 }
 
 .ws-sidebar__header {

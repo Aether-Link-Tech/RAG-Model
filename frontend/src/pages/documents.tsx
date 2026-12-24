@@ -412,9 +412,9 @@ export default function DocumentsPage() {
                 type="button"
                 variant="outline"
                 size="icon"
-                className="ws-mobile-only size-8 rounded-lg"
-                aria-label="Open sidebar"
-                onClick={() => outlet?.openMobileSidebar()}
+                className="size-8 rounded-lg"
+                aria-label="Toggle sidebar"
+                onClick={() => outlet?.toggleSidebar()}
               >
                 <PanelLeft className="size-4" aria-hidden="true" />
               </Button>

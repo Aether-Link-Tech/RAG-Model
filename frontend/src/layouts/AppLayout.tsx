@@ -16,6 +16,8 @@ import type { Collection, ConversationSummary, UploadCheckResponse } from '../ty
 export interface WorkspaceContextValue {
   refreshSidebar: () => Promise<void>;
   openMobileSidebar: () => void;
+  toggleSidebar: () => void;
+  sidebarCollapsed: boolean;
   quota: UploadCheckResponse | null;
   setDocHealth: (counts: { busy: number; failed: number }) => void;
 }
@@ -37,6 +39,14 @@ export default function AppLayout() {
   }, []);
   const openMobileSidebar = useCallback(() => setMobileOpen(true), []);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const toggleSidebar = useCallback(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches) {
+      setMobileOpen((prev) => !prev);
+    } else {
+      setSidebarCollapsed((prev) => !prev);
+    }
+  }, []);
   const [accountModal, setAccountModal] = useState<{ open: boolean; tab: 'account' | 'settings' }>({
     open: false,
     tab: 'account',
@@ -81,16 +91,18 @@ export default function AppLayout() {
     () => ({
       refreshSidebar,
       openMobileSidebar,
+      toggleSidebar,
+      sidebarCollapsed,
       quota,
       setDocHealth,
     }),
-    [refreshSidebar, openMobileSidebar, quota, setDocHealth],
+    [refreshSidebar, openMobileSidebar, toggleSidebar, sidebarCollapsed, quota, setDocHealth],
   );
 
   // AL-365: one upload list for every page of this session (per user: it is dropped on sign-out).
   return (
     <UploadManagerProvider key={user?.id ?? 'none'} userId={user?.id ?? null}>
-      <div className="ws-shell">
+      <div className={sidebarCollapsed ? 'ws-shell is-sidebar-collapsed' : 'ws-shell'}>
         <WorkspaceSidebar
           user={user}
           collections={collections}

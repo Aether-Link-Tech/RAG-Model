@@ -2,15 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronUp, Copy, FileText, ScanText } from 'lucide-react';
 import type { ChatSource } from '../types';
 
+function formatPassageText(value: string): string {
+  return value
+    .replace(/\s*##+\s*/g, '\n')
+    .replace(/[\uE000-\uF8FF]+\s*\n+\s*/g, '• ')
+    .replace(/[\uE000-\uF8FF]+\s*/g, '• ')
+    .replace(/^\n+|\n+$/g, '');
+}
+
 /** Highlights the supporting sentence inside an excerpt when available. */
 export function HighlightedExcerpt({ text, highlight }: { text: string; highlight?: string | null }) {
-  const index = highlight ? text.indexOf(highlight) : -1;
-  if (!highlight || index < 0) return <>{text}</>;
+  const displayText = formatPassageText(text);
+  const displayHighlight = highlight ? formatPassageText(highlight) : null;
+  const index = displayHighlight ? displayText.indexOf(displayHighlight) : -1;
+  if (!displayHighlight || index < 0) return <>{displayText}</>;
   return (
     <>
-      {text.slice(0, index)}
-      <mark className="rounded bg-amber-400/20 px-0.5 text-amber-200">{highlight}</mark>
-      {text.slice(index + highlight.length)}
+      {displayText.slice(0, index)}
+      <mark className="source-highlight rounded bg-[var(--highlight-bg)] px-1 py-0.5 text-[var(--highlight-text)]">
+        {displayHighlight}
+      </mark>
+      {displayText.slice(index + displayHighlight.length)}
     </>
   );
 }
@@ -36,7 +48,6 @@ export function SourceCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const isOpen = expanded || highlighted;
-  const pct = Math.round(Math.max(0, Math.min(1, source.score)) * 100);
 
   return (
     <li
@@ -69,18 +80,12 @@ export function SourceCard({
           )}
         </span>
         <span className="source-card__right">
-          <span className="source-card__score-wrap" title={`Relevance ${pct}%`}>
-            <span className="source-card__score-num tabular-nums">{pct}%</span>
-            <span className="source-card__score" aria-hidden="true">
-              <i style={{ width: `${pct}%` }} />
-            </span>
-          </span>
           {isOpen ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
         </span>
       </button>
 
       <div className={`source-card__body${isOpen ? ' is-open' : ''}`}>
-        <p className="source-card__text">
+        <p className="source-card__text whitespace-pre-line">
           <HighlightedExcerpt text={source.text} highlight={source.highlight} />
         </p>
       </div>
@@ -95,6 +100,7 @@ interface SourcesPanelProps {
   insufficient: boolean;
   pending: boolean;
   highlightedMarker: number | null;
+  embedded?: boolean;
   turnOptions?: { id: string; index: number; question: string; sourceCount: number }[];
   onSelectTurn?: (turnId: string) => void;
 }
@@ -106,6 +112,7 @@ export default function SourcesPanel({
   insufficient,
   pending,
   highlightedMarker,
+  embedded = false,
   turnOptions = [],
   onSelectTurn,
 }: SourcesPanelProps) {
@@ -134,12 +141,21 @@ export default function SourcesPanel({
     }
   }
 
+  const sortedSources = [...sources].sort((a, b) => a.marker - b.marker);
+
   return (
-    <aside className="sources-panel" aria-label="Retrieved sources">
-      <div className="sources-panel__head">
+    <aside
+      className={embedded ? 'flex min-w-0 flex-col gap-3' : 'sources-panel'}
+      aria-label="Retrieved sources"
+    >
+      <div className={embedded ? 'flex items-center justify-between gap-2' : 'sources-panel__head'}>
         <div className="sources-panel__title">
-          <h2>Sources</h2>
-          {sources.length > 0 && <span className="sources-panel__count tabular-nums">{sources.length}</span>}
+          {!embedded && <h2>Sources</h2>}
+          {sources.length > 0 && (
+            <span className="sources-panel__count tabular-nums">
+              {embedded ? `${sources.length} ${sources.length === 1 ? 'source' : 'sources'}` : sources.length}
+            </span>
+          )}
         </div>
         {sources.length > 0 && (
           <button
@@ -180,8 +196,8 @@ export default function SourcesPanel({
         </p>
       )}
 
-      <div className="sources-panel__body">
-        {pending && sources.length === 0 ? (
+      <div className={embedded ? 'min-w-0' : 'sources-panel__body'}>
+        {pending && sortedSources.length === 0 ? (
           <ul className="sources-skeleton" aria-busy="true" aria-label="Loading sources">
             {[0, 1, 2].map((i) => (
               <li key={i} className="sources-skeleton__card">
@@ -190,9 +206,9 @@ export default function SourcesPanel({
               </li>
             ))}
           </ul>
-        ) : sources.length > 0 ? (
+        ) : sortedSources.length > 0 ? (
           <ol className="sources-list" id={`${turnId ?? 'current'}-sources`}>
-            {sources.map((s) => (
+            {sortedSources.map((s) => (
               <SourceCard
                 key={`${turnId ?? 'current'}-${s.marker}`}
                 source={s}

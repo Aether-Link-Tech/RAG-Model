@@ -127,7 +127,15 @@ ALLOWED_MIME_TYPES = {
     ".jpeg": "image/jpeg",
 }
 
-VIEWABLE_MIME_TYPES = frozenset({"application/pdf", "text/plain"})
+VIEWABLE_MIME_TYPES = frozenset(
+    {
+        "application/pdf",
+        "text/plain",
+        "image/png",
+        "image/jpeg",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+)
 
 STREAM_CHUNK_SIZE = 65536
 DANGEROUS_INTERMEDIATE_EXTENSIONS = {
@@ -927,7 +935,7 @@ async def stream_document_content(
     if document.mime_type not in VIEWABLE_MIME_TYPES:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Inline viewing is currently supported only for PDF and TXT files.",
+            detail="Inline viewing is supported for PDF, TXT, PNG, JPG, and DOCX files.",
         )
     _require_verified_file(document)
 

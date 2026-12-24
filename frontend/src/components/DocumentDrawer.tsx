@@ -1,13 +1,37 @@
 // Side panel for one document: details (FR-009), download (owner only), rename/replace (FR-010),
 // delete with confirmation (FR-011), publish a private document to everyone (FR-082),
-// and for admins the landing-page showcase switch.
-import { useRef, useState, useEffect } from 'react';
+// retry failed processing, ask in chat, and for admins the landing-page showcase switch.
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { Download, Eye, FilePen, Globe, MessageSquareText, RefreshCcw, Trash2, TriangleAlert, X } from 'lucide-react';
-import Button from './Button';
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FilePen,
+  Globe,
+  MessageSquarePlus,
+  MessageSquareText,
+  RefreshCcw,
+  RefreshCw,
+  ScanText,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './ui/dialog';
 import FileIcon from './FileIcon';
-import Modal from './Modal';
 import RejectionDialog from './RejectionDialog';
 import { StatusBadge, VisibilityBadge } from './Badges';
 import { useToast } from './Toast';
@@ -19,6 +43,7 @@ import {
   publishDocument,
   renameDocument,
   replaceDocument,
+  retryDocument,
 } from '../services/documentService';
 import { moveDocument } from '../services/collectionService';
 import { setShowcase } from '../services/adminService';
@@ -26,7 +51,7 @@ import { ALLOWED_EXTENSIONS } from '../services/config';
 import { useSession } from '../hooks/useSession';
 import { getErrorMessage, hasStatus } from '../services/api';
 import { describeUploadError, precheck, type UploadRejection } from '../utils/uploadErrors';
-import { extensionOf, formatBytes, formatDate } from '../utils/format';
+import { extensionOf, fileKind, formatBytes, formatDate } from '../utils/format';
 import type { Collection, Document } from '../types';
 
 interface Props {
@@ -57,7 +82,10 @@ export default function DocumentDrawer({
   const drawerRef = useRef<HTMLElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState<null | 'download' | 'rename' | 'replace' | 'delete' | 'move' | 'publish' | 'showcase'>(null);
+  const [copiedHash, setCopiedHash] = useState(false);
+  const [busy, setBusy] = useState<
+    null | 'download' | 'rename' | 'replace' | 'delete' | 'move' | 'publish' | 'showcase' | 'retry'
+  >(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const { user } = useSession();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -67,6 +95,7 @@ export default function DocumentDrawer({
     setRenaming(false);
     setConfirmDelete(false);
     setConfirmPublish(false);
+    setCopiedHash(false);
     setName(doc?.filename ?? '');
   }, [doc?.id]);
 
@@ -80,6 +109,8 @@ export default function DocumentDrawer({
   const canPublish = owner && current.visibility === 'private';
   const publishReady = current.status === 'indexed';
   const isAdmin = user?.role === 'admin';
+  const isImageOcr = fileKind(current.filename) === 'img';
+  const ext = extensionOf(current.filename);
 
   async function move(collectionId: string | null) {
     if (!doc) return;
@@ -107,6 +138,19 @@ export default function DocumentDrawer({
     }
   }
 
+  async function retry() {
+    setBusy('retry');
+    try {
+      const updated = await retryDocument(current.id);
+      onChanged(updated);
+      toast.success('Retry queued', `${current.filename} is being processed again.`);
+    } catch (error) {
+      toast.error('Could not retry document', getErrorMessage(error, 'Please try again.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function toggleShowcase() {
     setBusy('showcase');
     try {
@@ -129,8 +173,8 @@ export default function DocumentDrawer({
       setRenaming(false);
       return;
     }
-    if (extensionOf(trimmed) !== extensionOf(current.filename)) {
-      toast.error('Keep the file type', `The name must still end with ${extensionOf(current.filename)}.`);
+    if (extensionOf(trimmed) !== ext) {
+      toast.error('Keep the file type', `The name must still end with ${ext}.`);
       return;
     }
     setBusy('rename');
@@ -194,95 +238,158 @@ export default function DocumentDrawer({
     }
   }
 
+  async function copyHash() {
+    try {
+      await navigator.clipboard.writeText(current.file_hash);
+      setCopiedHash(true);
+      setTimeout(() => setCopiedHash(false), 1600);
+    } catch {
+      toast.error('Copy failed', 'Could not copy SHA-256 hash.');
+    }
+  }
+
   return createPortal(
     <>
-      <div className="drawer-backdrop" onClick={onClose} />
+      <div
+        className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-xs transition-opacity duration-150 ease-[var(--ease-out)]"
+        onClick={onClose}
+      />
       <aside
         ref={drawerRef}
-        className="drawer"
+        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col gap-5 overflow-y-auto border-l border-border bg-card p-6 text-card-foreground shadow-[var(--shadow-float)] animate-[drawer-in-right_200ms_var(--ease-out)_both]"
         role="dialog"
         aria-modal="true"
         aria-label={`Document ${current.filename}`}
         tabIndex={-1}
       >
-        <div className="drawer__head">
+        <div className="flex items-start gap-3">
           <FileIcon filename={current.filename} size="lg" />
-          <div className="drawer__title">
+          <div className="min-w-0 flex-1 space-y-2">
             {renaming ? (
               <form
-                className="rename-form"
+                className="space-y-1.5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void saveName();
                 }}
               >
-                <input
-                  autoFocus
-                  aria-label="New file name"
-                  value={name}
-                  maxLength={255}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Escape' && setRenaming(false)}
-                />
-                <Button type="submit" loading={busy === 'rename'}>
-                  Save
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    autoFocus
+                    aria-label="New file name"
+                    value={name}
+                    maxLength={255}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Escape' && setRenaming(false)}
+                    className="h-8 text-sm"
+                  />
+                  <Button type="submit" variant="brand" size="sm" disabled={busy === 'rename' || !name.trim()}>
+                    {busy === 'rename' ? 'Saving…' : 'Save'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setName(current.filename);
+                      setRenaming(false);
+                    }}
+                    disabled={busy === 'rename'}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+                {ext && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Keep the <code className="font-mono">{ext}</code> extension.
+                  </p>
+                )}
               </form>
             ) : (
-              <h3 title={current.filename}>{current.filename}</h3>
+              <h2
+                className="text-base font-semibold tracking-tight text-foreground [overflow-wrap:anywhere]"
+                title={current.filename}
+              >
+                {current.filename}
+              </h2>
             )}
-            <div className="drawer__badges">
+            <div className="flex flex-wrap items-center gap-1.5">
               <StatusBadge status={current.status} />
               <VisibilityBadge visibility={current.visibility} isOwner={owner} />
+              {isImageOcr && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                  <ScanText className="size-3" aria-hidden="true" />
+                  OCR
+                </span>
+              )}
+              {current.showcase && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-brand-border bg-brand-subtle px-2 py-0.5 text-[11px] font-semibold text-info">
+                  <Sparkles className="size-3" aria-hidden="true" />
+                  Showcase
+                </span>
+              )}
             </div>
           </div>
-          <button type="button" className="icon-button" aria-label="Close details" onClick={onClose}>
-            <X size={19} />
-          </button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+            aria-label="Close details"
+            onClick={onClose}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
         </div>
 
         {(current.status === 'failed' || current.status === 'rejected') && current.error_message && (
-          <div className="drawer__error">
-            <TriangleAlert size={17} />
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] p-3 text-xs leading-relaxed text-[var(--danger)] [overflow-wrap:anywhere]">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
-              <strong>{current.status === 'rejected' ? 'Rejected:' : 'Processing failed:'}</strong>{' '}
+              <strong className="font-semibold">
+                {current.status === 'rejected' ? 'Rejected:' : 'Processing failed:'}
+              </strong>{' '}
               {current.error_message}
             </span>
           </div>
         )}
 
-        <dl className="drawer__facts">
-          <div>
-            <dt>Type</dt>
-            <dd>{extensionOf(current.filename).slice(1).toUpperCase() || current.mime_type}</dd>
+        <dl className="grid grid-cols-1 divide-y divide-border rounded-xl border border-border bg-muted/30 text-sm">
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="text-xs font-medium text-muted-foreground">Type</dt>
+            <dd className="font-medium text-foreground">
+              {ext.slice(1).toUpperCase() || current.mime_type}
+              {isImageOcr ? ' · Image OCR' : ''}
+            </dd>
           </div>
-          <div>
-            <dt>Size</dt>
-            <dd>{formatBytes(current.file_size)}</dd>
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="text-xs font-medium text-muted-foreground">Size</dt>
+            <dd className="font-medium tabular-nums text-foreground">{formatBytes(current.file_size)}</dd>
           </div>
-          <div>
-            <dt>Uploaded</dt>
-            <dd>{formatDate(current.created_at)}</dd>
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="text-xs font-medium text-muted-foreground">Uploaded</dt>
+            <dd className="tabular-nums text-foreground">{formatDate(current.created_at)}</dd>
           </div>
           {current.updated_at && (
-            <div>
-              <dt>Updated</dt>
-              <dd>{formatDate(current.updated_at)}</dd>
+            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+              <dt className="text-xs font-medium text-muted-foreground">Updated</dt>
+              <dd className="tabular-nums text-foreground">{formatDate(current.updated_at)}</dd>
             </div>
           )}
-          <div>
-            <dt>Owner</dt>
-            <dd>{owner ? 'You' : 'Another user (shared publicly)'}</dd>
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="text-xs font-medium text-muted-foreground">Owner</dt>
+            <dd className="text-foreground">{owner ? 'You' : 'Another user (shared publicly)'}</dd>
           </div>
           {owner && (
-            <div className="drawer__collection">
-              <dt>Collection</dt>
+            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+              <dt className="text-xs font-medium text-muted-foreground">Collection</dt>
               <dd>
                 <select
                   aria-label="Move to collection"
                   value={current.collection_id ?? ''}
                   disabled={busy !== null}
                   onChange={(e) => void move(e.target.value || null)}
+                  className="h-8 max-w-[190px] rounded-lg border border-border bg-background px-2.5 py-0 text-xs font-medium leading-none text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-50"
                 >
                   <option value="">Uncategorized</option>
                   {collections.map((c) => (
@@ -294,85 +401,159 @@ export default function DocumentDrawer({
               </dd>
             </div>
           )}
-          <div>
-            <dt>SHA-256</dt>
-            <dd className="mono" title={current.file_hash}>
-              {current.file_hash.slice(0, 16)}…
+          {current.has_preview && (
+            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+              <dt className="text-xs font-medium text-muted-foreground">Preview</dt>
+              <dd className="text-xs font-medium text-[var(--success)]">Safe preview ready</dd>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+            <dt className="text-xs font-medium text-muted-foreground">SHA-256</dt>
+            <dd className="flex items-center gap-1.5">
+              <span className="font-mono text-xs text-muted-foreground" title={current.file_hash}>
+                {current.file_hash.slice(0, 16)}…
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-6 rounded-md text-muted-foreground hover:text-foreground"
+                aria-label="Copy SHA-256 hash"
+                title={copiedHash ? 'Copied!' : 'Copy full SHA-256 hash'}
+                onClick={() => void copyHash()}
+              >
+                {copiedHash ? (
+                  <Check className="size-3.5 text-[var(--success)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
             </dd>
           </div>
         </dl>
 
-        <div className="drawer__actions">
+        <div className="mt-auto flex flex-col gap-2">
           {canView && (
             <Button
-              wide
+              type="button"
+              variant="brand"
+              className="w-full"
               onClick={() => {
                 onClose();
                 navigate(`/documents/${current.id}/view`, { state: { returnTo: '/documents' } });
               }}
               disabled={busy !== null}
             >
-              <Eye size={17} /> View document
+              <Eye className="size-4" aria-hidden="true" /> View document
+            </Button>
+          )}
+          {current.status === 'indexed' && (
+            <Button
+              type="button"
+              variant={canView || owner ? 'outline' : 'brand'}
+              className="w-full"
+              onClick={() => {
+                onClose();
+                navigate('/chat', { state: { askDoc: current.filename } });
+              }}
+              disabled={busy !== null}
+            >
+              <MessageSquarePlus className="size-4" aria-hidden="true" /> Ask in chat
+            </Button>
+          )}
+          {owner && current.status === 'failed' && (
+            <Button
+              type="button"
+              variant={canView ? 'outline' : 'brand'}
+              className="w-full"
+              onClick={() => void retry()}
+              disabled={busy !== null}
+            >
+              <RefreshCw className={`size-4${busy === 'retry' ? ' animate-spin' : ''}`} aria-hidden="true" />
+              {busy === 'retry' ? 'Queueing retry…' : 'Retry processing'}
             </Button>
           )}
           {owner && (
             <Button
-              variant={canView ? 'ghost' : 'primary'}
-              wide
+              type="button"
+              variant={canView || current.status === 'failed' ? 'outline' : 'brand'}
+              className="w-full"
               onClick={download}
-              loading={busy === 'download'}
-              loadingText="Preparing download"
+              disabled={busy !== null}
             >
-              <Download size={17} /> Download
+              <Download className="size-4" aria-hidden="true" />
+              {busy === 'download' ? 'Preparing download…' : 'Download'}
             </Button>
           )}
           {isAdmin && current.visibility === 'public' && current.status === 'indexed' && (
             <Button
-              variant="ghost"
-              wide
+              type="button"
+              variant="outline"
+              className="w-full"
               onClick={toggleShowcase}
-              loading={busy === 'showcase'}
-              loadingText="Saving"
               disabled={busy !== null && busy !== 'showcase'}
             >
-              <Globe size={16} /> {current.showcase ? 'Remove from landing page' : 'Show on landing page'}
+              <Globe className="size-4" aria-hidden="true" />
+              {busy === 'showcase'
+                ? 'Saving…'
+                : current.showcase
+                  ? 'Remove from landing page'
+                  : 'Show on landing page'}
             </Button>
           )}
           {owner && (
-            <div className="drawer__row">
-              <Button variant="ghost" onClick={() => setRenaming(true)} disabled={busy !== null || renaming}>
-                <FilePen size={16} /> Rename
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRenaming(true)}
+                disabled={busy !== null || renaming}
+              >
+                <FilePen className="size-4" aria-hidden="true" /> Rename
               </Button>
               <Button
-                variant="ghost"
+                type="button"
+                variant="outline"
                 onClick={() => replaceInput.current?.click()}
-                loading={busy === 'replace'}
-                loadingText="Replacing"
+                disabled={busy !== null}
               >
-                <RefreshCcw size={16} /> Replace file
+                <RefreshCcw className="size-4" aria-hidden="true" />
+                {busy === 'replace' ? 'Replacing…' : 'Replace file'}
               </Button>
             </div>
           )}
           {canPublish && (
             <Button
-              variant="ghost"
-              wide
+              type="button"
+              variant="outline"
+              className="w-full"
               onClick={() => setConfirmPublish(true)}
               disabled={busy !== null || !publishReady}
               title={publishReady ? 'Share this document with every user' : 'Available once the document is indexed'}
             >
-              <Globe size={16} /> Publish to everyone
+              <Globe className="size-4" aria-hidden="true" /> Publish to everyone
             </Button>
           )}
           {canDelete && (
-            <Button variant="danger" wide onClick={() => setConfirmDelete(true)} disabled={busy !== null}>
-              <Trash2 size={16} /> Delete document
-            </Button>
+            <div className="mt-2 border-t border-border pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setConfirmDelete(true)}
+                disabled={busy !== null}
+              >
+                <Trash2 className="size-4" aria-hidden="true" /> Delete document
+              </Button>
+            </div>
           )}
           {!owner && (
-            <p className="muted small drawer__note">
-              <MessageSquareText size={15} /> Shared publicly by another user. You can ask questions about it and see
-              the cited passages; only the owner can download the file.
+            <p className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+              <MessageSquareText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                Shared publicly by another user. You can ask questions about it and see the cited passages; only the
+                owner can download the file.
+              </span>
             </p>
           )}
         </div>
@@ -390,49 +571,54 @@ export default function DocumentDrawer({
         />
       </aside>
 
-      <Modal
-        open={confirmDelete}
-        tone="danger"
-        title={`Delete ${current.filename}?`}
-        icon={<Trash2 size={20} />}
-        onClose={() => busy !== 'delete' && setConfirmDelete(false)}
-        closable={busy !== 'delete'}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmDelete(false)} disabled={busy === 'delete'}>
+      <Dialog open={confirmDelete} onOpenChange={(nextOpen) => busy !== 'delete' && setConfirmDelete(nextOpen)}>
+        <DialogContent showCloseButton={busy !== 'delete'} className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-destructive/10 text-destructive">
+                <Trash2 className="size-5" aria-hidden="true" />
+              </span>
+              <DialogTitle className="[overflow-wrap:anywhere]">{`Delete ${current.filename}?`}</DialogTitle>
+            </div>
+            <DialogDescription className="pt-1">
+              This cannot be undone. The file, its search index and all related data will be removed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)} disabled={busy === 'delete'}>
               Cancel
             </Button>
-            <Button variant="danger" onClick={remove} loading={busy === 'delete'} loadingText="Deleting">
-              Delete permanently
+            <Button type="button" variant="destructive" onClick={remove} disabled={busy === 'delete'}>
+              {busy === 'delete' ? 'Deleting…' : 'Delete permanently'}
             </Button>
-          </>
-        }
-      >
-        <p>This cannot be undone. The file, its search index and all related data will be removed.</p>
-      </Modal>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      <Modal
-        open={confirmPublish}
-        title={`Publish ${current.filename}?`}
-        icon={<Globe size={20} />}
-        onClose={() => busy !== 'publish' && setConfirmPublish(false)}
-        closable={busy !== 'publish'}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmPublish(false)} disabled={busy === 'publish'}>
+      <Dialog open={confirmPublish} onOpenChange={(nextOpen) => busy !== 'publish' && setConfirmPublish(nextOpen)}>
+        <DialogContent showCloseButton={busy !== 'publish'} className="sm:max-w-md">
+          <DialogHeader>
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-subtle text-brand">
+                <Globe className="size-5" aria-hidden="true" />
+              </span>
+              <DialogTitle className="[overflow-wrap:anywhere]">{`Publish ${current.filename}?`}</DialogTitle>
+            </div>
+            <DialogDescription className="pt-1">
+              Every signed-in user will be able to ask questions about this document and see the cited passages; only
+              you can download the file. Your name is not shown. The private copy is replaced by the public one.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmPublish(false)} disabled={busy === 'publish'}>
               Cancel
             </Button>
-            <Button onClick={publish} loading={busy === 'publish'} loadingText="Publishing">
-              Publish
+            <Button type="button" variant="brand" onClick={publish} disabled={busy === 'publish'}>
+              {busy === 'publish' ? 'Publishing…' : 'Publish'}
             </Button>
-          </>
-        }
-      >
-        <p>
-          Every signed-in user will be able to ask questions about this document and see the cited passages; only you can
-          download the file. Your name is not shown. The private copy is replaced by the public one.
-        </p>
-      </Modal>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <RejectionDialog
         rejection={rejection}

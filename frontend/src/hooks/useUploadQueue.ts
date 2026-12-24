@@ -183,13 +183,32 @@ export function useUploadQueue({ onDocument }: Options = {}) {
     setItems((list) => list.filter((item) => !isFinished(item)));
   }, []);
 
+  const clearReady = useCallback(() => {
+    setItems((list) => list.filter((item) => item.status !== 'ready'));
+  }, []);
+
   // Sends one file; resolves with the stored document, or null when it was refused.
   const send = useCallback(
-    async (item: UploadItem, visibility: DocumentVisibility): Promise<Document | null> => {
+    async (
+      item: UploadItem,
+      visibility: DocumentVisibility,
+      collectionId?: string | null,
+    ): Promise<Document | null> => {
       if (!item.file) return null;
       patch(item.id, { status: 'uploading', progress: 0, visibility, rejection: null, error: null });
       try {
-        const doc = await uploadDocument(item.file, visibility, (percent) => patch(item.id, { progress: percent }));
+        const doc = collectionId
+          ? await uploadDocument(
+              item.file,
+              visibility,
+              (percent) => patch(item.id, { progress: percent }),
+              collectionId,
+            )
+          : await uploadDocument(
+              item.file,
+              visibility,
+              (percent) => patch(item.id, { progress: percent }),
+            );
         patch(item.id, { ...fromDocument(doc), progress: 100 });
         onDocumentRef.current?.(doc, 'uploaded');
         return doc;
@@ -202,7 +221,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
   );
 
   const start = useCallback(
-    async (visibility: DocumentVisibility): Promise<BatchResult | null> => {
+    async (visibility: DocumentVisibility, collectionId?: string | null): Promise<BatchResult | null> => {
       const batch = itemsRef.current.filter((item) => item.status === 'ready');
       if (busyRef.current || !batch.length) return null;
       busyRef.current = true;
@@ -234,7 +253,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
             result.rejected += 1;
             continue;
           }
-          const doc = await send(item, visibility);
+          const doc = await send(item, visibility, visibility === 'private' ? collectionId : null);
           if (doc) result.docs.push(doc);
           else result.rejected += 1;
         }
@@ -309,7 +328,7 @@ export function useUploadQueue({ onDocument }: Options = {}) {
     return () => clearInterval(timer);
   }, [followKey, patch]);
 
-  return { items, busy, notice, add, remove, clearFinished, start, retry, resume };
+  return { items, busy, notice, add, remove, clearFinished, clearReady, start, retry, resume };
 }
 
 export type UploadQueue = ReturnType<typeof useUploadQueue>;

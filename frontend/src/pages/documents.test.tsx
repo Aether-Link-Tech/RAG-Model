@@ -70,7 +70,7 @@ describe('routing & auth', () => {
   it('logs out from the sidebar user menu', async () => {
     renderAt('/documents');
     await userEvent.click(await screen.findByRole('button', { name: /account menu/i }));
-    await userEvent.click(await screen.findByRole('button', { name: /log out/i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /log out/i }));
     expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
     expect(session.isAuthenticated()).toBe(false);
   });
@@ -89,9 +89,10 @@ describe('documents page', () => {
   it('filters and searches', async () => {
     renderAt('/documents');
     await screen.findAllByTestId('doc-row');
-    await userEvent.click(screen.getByRole('tab', { name: /needs attention/i }));
+    const filterGroup = within(screen.getByRole('group', { name: /document filter/i }));
+    await userEvent.click(filterGroup.getByRole('button', { name: /needs attention/i }));
     expect(screen.getAllByTestId('doc-row')).toHaveLength(1);
-    await userEvent.click(screen.getByRole('tab', { name: /^all$/i }));
+    await userEvent.click(filterGroup.getByRole('button', { name: /^all$/i }));
     await userEvent.type(screen.getByLabelText(/search documents/i), 'hand');
     expect(screen.getAllByTestId('doc-row')).toHaveLength(1);
   });

@@ -5,19 +5,24 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  Database,
   FileText,
   LogOut,
   MessageSquare,
+  Monitor,
+  Moon,
   MoreHorizontal,
   Plus,
   Search,
   Settings,
   ShieldAlert,
+  Sun,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import LiveSearchResults from './LiveSearchResults';
 import { LIVE_SEARCH_MIN_CHARS, useLiveSearch } from '../hooks/useLiveSearch';
+import { useTheme, type ThemePreference } from '../hooks/useTheme';
 import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
 import { formatBytes } from '../utils/format';
 
@@ -60,11 +65,29 @@ export default function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { preference, setTheme } = useTheme();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [historyOpen, setHistoryOpen] = useState(true);
-  const [collectionsOpen, setCollectionsOpen] = useState(true);
+  const isChatRoute = location.pathname.startsWith('/chat');
+  const isDocsRoute = location.pathname.startsWith('/documents');
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const [historyOpen, setHistoryOpen] = useState(isChatRoute);
+  const [collectionsOpen, setCollectionsOpen] = useState(isDocsRoute);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // Adapt expanded sidebar sections to the active page context.
+  useEffect(() => {
+    if (isAdminRoute) {
+      setHistoryOpen(false);
+      setCollectionsOpen(false);
+    } else if (isChatRoute) {
+      setHistoryOpen(true);
+      setCollectionsOpen(false);
+    } else if (isDocsRoute) {
+      setCollectionsOpen(true);
+      setHistoryOpen(false);
+    }
+  }, [isAdminRoute, isChatRoute, isDocsRoute]);
   // FR-097: the same box also searches inside the user's own and public documents.
   const live = useLiveSearch(query);
   const showLive = query.trim().length >= LIVE_SEARCH_MIN_CHARS;
@@ -91,10 +114,17 @@ export default function WorkspaceSidebar({
     : collections;
 
   const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
-  const storagePct =
+  const rawStoragePct =
     quota && quota.storage_limit > 0
-      ? Math.min(100, Math.round((quota.storage_used / quota.storage_limit) * 100))
+      ? Math.min(100, Math.max(0, (quota.storage_used / quota.storage_limit) * 100))
       : 0;
+  const storagePct = Math.round(rawStoragePct);
+  const storageBarWidth =
+    quota && quota.storage_used > 0 ? Math.max(2, rawStoragePct) : 0;
+  const storagePctLabel =
+    quota && quota.storage_used > 0 && rawStoragePct < 1 ? '<1%' : `${storagePct}%`;
+  const storageTone =
+    storagePct >= 90 ? 'danger' : storagePct >= 75 ? 'warn' : 'normal';
 
   return (
     <>
@@ -186,14 +216,15 @@ export default function WorkspaceSidebar({
 
             <Link
               to="/documents"
-              className={`ws-nav-item${location.pathname === '/documents' ? ' ws-nav-item--active' : ''}`}
-              onClick={onCloseMobile}
+              className={`ws-nav-item${isDocsRoute ? ' ws-nav-item--active' : ''}`}
+              onClick={() => {
+                onCloseMobile();
+              }}
             >
               <span className="ws-nav-item__left">
                 <FileText size={16} aria-hidden="true" />
                 <span className="ws-nav-item__text">My Documents</span>
               </span>
-              <ChevronRight size={14} aria-hidden="true" />
             </Link>
 
             <button
@@ -248,61 +279,44 @@ export default function WorkspaceSidebar({
                 )}
               </div>
             )}
-
-            <button
-              type="button"
-              className="ws-nav-item"
-              onClick={() => {
-                onOpenAccount('account');
-                onCloseMobile();
-              }}
-            >
-              <span className="ws-nav-item__left">
-                <UserIcon size={16} aria-hidden="true" />
-                <span className="ws-nav-item__text">Account</span>
-              </span>
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              className="ws-nav-item"
-              onClick={() => {
-                onOpenAccount('settings');
-                onCloseMobile();
-              }}
-            >
-              <span className="ws-nav-item__left">
-                <Settings size={16} aria-hidden="true" />
-                <span className="ws-nav-item__text">Settings</span>
-              </span>
-            </button>
-
-            {user?.role === 'admin' && (
-              <>
-                <Link
-                  to="/admin/users"
-                  className={`ws-nav-item${location.pathname === '/admin/users' ? ' ws-nav-item--active' : ''}`}
-                  onClick={onCloseMobile}
-                >
-                  <span className="ws-nav-item__left">
-                    <Activity size={16} aria-hidden="true" />
-                    <span className="ws-nav-item__text">User Health</span>
-                  </span>
-                </Link>
-                <Link
-                  to="/admin/audit"
-                  className={`ws-nav-item${location.pathname === '/admin/audit' ? ' ws-nav-item--active' : ''}`}
-                  onClick={onCloseMobile}
-                >
-                  <span className="ws-nav-item__left">
-                    <ShieldAlert size={16} aria-hidden="true" />
-                    <span className="ws-nav-item__text">Audit Log</span>
-                  </span>
-                </Link>
-              </>
-            )}
           </div>
+
+          {/* Admin Section (separated from Workspace, visible only to admins) */}
+          {user?.role === 'admin' && (
+            <div className="ws-nav-group">
+              <div className="ws-nav-label">Admin</div>
+              <Link
+                to="/admin/users"
+                className={`ws-nav-item${location.pathname === '/admin/users' ? ' ws-nav-item--active' : ''}`}
+                onClick={onCloseMobile}
+              >
+                <span className="ws-nav-item__left">
+                  <Activity size={16} aria-hidden="true" />
+                  <span className="ws-nav-item__text">User Health</span>
+                </span>
+              </Link>
+              <Link
+                to="/admin/audit"
+                className={`ws-nav-item${location.pathname === '/admin/audit' ? ' ws-nav-item--active' : ''}`}
+                onClick={onCloseMobile}
+              >
+                <span className="ws-nav-item__left">
+                  <ShieldAlert size={16} aria-hidden="true" />
+                  <span className="ws-nav-item__text">Audit Log</span>
+                </span>
+              </Link>
+              <Link
+                to="/admin/chromadb"
+                className={`ws-nav-item${location.pathname === '/admin/chromadb' ? ' ws-nav-item--active' : ''}`}
+                onClick={onCloseMobile}
+              >
+                <span className="ws-nav-item__left">
+                  <Database size={16} aria-hidden="true" />
+                  <span className="ws-nav-item__text">ChromaDB</span>
+                </span>
+              </Link>
+            </div>
+          )}
 
           {/* Collections (Folders) */}
           {collections.length > 0 && (
@@ -346,20 +360,46 @@ export default function WorkspaceSidebar({
         {/* Real Storage & Upload Quota Card (from POST /api/v1/documents/upload-check) */}
         {quota && (
           <div className="ws-quota-card">
-            <div className="ws-quota-card__title">Storage Limit</div>
-            <div className="ws-quota-card__desc">
+            <div className="ws-quota-card__head">
+              <span
+                className={`ws-quota-card__title${
+                  storageTone === 'danger'
+                    ? ' ws-quota-card__title--danger'
+                    : storageTone === 'warn'
+                      ? ' ws-quota-card__title--warn'
+                      : ''
+                }`}
+              >
+                Storage
+              </span>
+              {quota.storage_limit > 0 && (
+                <span className="ws-quota-card__pct tabular-nums">{storagePctLabel}</span>
+              )}
+            </div>
+            <div className="ws-quota-card__desc tabular-nums">
               {quota.storage_limit > 0
                 ? `${formatBytes(quota.storage_used)} of ${formatBytes(quota.storage_limit)} used`
                 : `${formatBytes(quota.storage_used)} used`}
               {quota.uploads_left !== null ? ` · ${quota.uploads_left} uploads left` : ''}
             </div>
             {quota.storage_limit > 0 && (
-              <div className="ws-quota-bar" role="progressbar" aria-valuenow={storagePct} aria-valuemin={0} aria-valuemax={100}>
+              <div
+                className="ws-quota-bar"
+                role="progressbar"
+                aria-label="Storage used"
+                aria-valuenow={storagePct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
                 <div
                   className={`ws-quota-bar__fill${
-                    storagePct >= 90 ? ' ws-quota-bar__fill--danger' : storagePct >= 75 ? ' ws-quota-bar__fill--warn' : ''
+                    storageTone === 'danger'
+                      ? ' ws-quota-bar__fill--danger'
+                      : storageTone === 'warn'
+                        ? ' ws-quota-bar__fill--warn'
+                        : ''
                   }`}
-                  style={{ width: `${storagePct}%` }}
+                  style={{ width: `${storageBarWidth}%` }}
                 />
               </div>
             )}
@@ -371,7 +411,9 @@ export default function WorkspaceSidebar({
           <button
             type="button"
             className="ws-user-footer__btn"
-            onClick={() => onOpenAccount('account')}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMenuOpen((v) => !v)}
           >
             <span className="ws-avatar" aria-hidden="true">{initials}</span>
             <span className="ws-user-meta">
@@ -386,12 +428,15 @@ export default function WorkspaceSidebar({
             type="button"
             className="ws-icon-btn"
             aria-label="Account menu"
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
             onClick={() => setMenuOpen((v) => !v)}
           >
             <MoreHorizontal size={16} />
           </button>
           {menuOpen && (
             <div
+              role="menu"
               style={{
                 position: 'absolute',
                 bottom: '48px',
@@ -400,13 +445,28 @@ export default function WorkspaceSidebar({
                 border: '1px solid var(--ws-border-strong)',
                 borderRadius: 10,
                 padding: 4,
-                minWidth: 160,
+                minWidth: 180,
                 boxShadow: 'var(--shadow-float)',
                 zIndex: 50,
               }}
             >
               <button
                 type="button"
+                role="menuitem"
+                className="ws-nav-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAccount('account');
+                }}
+              >
+                <span className="ws-nav-item__left">
+                  <UserIcon size={14} />
+                  <span>Account</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 className="ws-nav-item"
                 onClick={() => {
                   setMenuOpen(false);
@@ -418,8 +478,95 @@ export default function WorkspaceSidebar({
                   <span>Settings</span>
                 </span>
               </button>
+              {user?.role === 'admin' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ws-nav-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigate('/admin/users');
+                    onCloseMobile();
+                  }}
+                >
+                  <span className="ws-nav-item__left">
+                    <Activity size={14} />
+                    <span>Admin Dashboard</span>
+                  </span>
+                </button>
+              )}
+              <div
+                style={{
+                  height: 1,
+                  background: 'var(--ws-border)',
+                  margin: '4px 6px',
+                }}
+              />
+              <div style={{ padding: '4px 8px 6px' }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 500,
+                    color: 'var(--ws-muted)',
+                    marginBottom: 4,
+                  }}
+                >
+                  Theme
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Theme"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: 4,
+                  }}
+                >
+                  {(
+                    [
+                      { id: 'light', label: 'Light', icon: Sun },
+                      { id: 'dark', label: 'Dark', icon: Moon },
+                      { id: 'system', label: 'System', icon: Monitor },
+                    ] as const satisfies readonly { id: ThemePreference; label: string; icon: typeof Sun }[]
+                  ).map(({ id, label, icon: Icon }) => {
+                    const active = preference === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        aria-label={label}
+                        title={label}
+                        onClick={() => setTheme(id)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          height: 28,
+                          borderRadius: 6,
+                          border: active ? '1px solid var(--ws-accent)' : '1px solid var(--ws-border)',
+                          background: active ? 'var(--ws-accent-subtle)' : 'transparent',
+                          color: active ? 'var(--ws-accent)' : 'var(--ws-text-soft)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Icon size={14} aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div
+                style={{
+                  height: 1,
+                  background: 'var(--ws-border)',
+                  margin: '4px 6px',
+                }}
+              />
               <button
                 type="button"
+                role="menuitem"
                 className="ws-nav-item"
                 style={{ color: 'var(--ws-red)' }}
                 onClick={() => {

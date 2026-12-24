@@ -151,12 +151,25 @@ export async function publishDocument(id: string): Promise<Document & { warning?
   return data;
 }
 
-export const VIEWABLE_MIME_TYPES = new Set(['application/pdf', 'text/plain']);
+export const VIEWABLE_MIME_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'image/png',
+  'image/jpeg',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
 
 export function isViewableDocument(doc: Pick<Document, 'mime_type' | 'filename'>): boolean {
   if (VIEWABLE_MIME_TYPES.has(doc.mime_type)) return true;
   const lower = doc.filename.toLowerCase();
-  return lower.endsWith('.pdf') || lower.endsWith('.txt');
+  return (
+    lower.endsWith('.pdf') ||
+    lower.endsWith('.txt') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.docx')
+  );
 }
 
 export interface DocumentContentPayload {

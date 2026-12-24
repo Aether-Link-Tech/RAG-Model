@@ -5,7 +5,19 @@
 // for other people's public files the panel shows the cited passage instead.
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, ExternalLink, FileText, Lock, ScanText, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Download,
+  ExternalLink,
+  FileImage,
+  FileText,
+  Lock,
+  Maximize2,
+  Minimize2,
+  PanelRightClose,
+  ScanText,
+} from 'lucide-react';
 import axios from 'axios';
 import PdfViewer from './PdfViewer';
 import TxtViewer from './TxtViewer';
@@ -36,6 +48,22 @@ function kindOf(doc: Document, mime: string | null): FileKind {
   if (type === 'image/png' || type === 'image/jpeg' || ['.png', '.jpg', '.jpeg'].includes(ext)) return 'image';
   if (type.includes('wordprocessingml') || ext === '.docx') return 'docx';
   return 'other';
+}
+
+function fileTypeLabel(name: string, loaded: Loaded | null): string {
+  const ext = extensionOf(loaded && loaded.status === 'ready' ? loaded.doc.filename : name).replace('.', '');
+  return ext ? ext.toUpperCase() : 'FILE';
+}
+
+function downloadFile(data: ArrayBuffer, mime: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([data], { type: mime || 'application/octet-stream' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function readWidth(): number {
@@ -101,6 +129,7 @@ export default function SourcePreviewPanel({
   const [width, setWidth] = useState(readWidth);
   const [wide, setWide] = useState(() => window.matchMedia?.('(min-width: 1100px)').matches ?? true);
   const [resizing, setResizing] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const cache = useRef(new Map<string, Loaded>());
 
   // Load (or reuse) the file of the selected source.
@@ -131,7 +160,8 @@ export default function SourcePreviewPanel({
     return () => query.removeEventListener?.('change', onChange);
   }, []);
 
-  const shownWidth = Math.min(width, Math.round(window.innerWidth * SOURCE_PANEL_MAX_SHARE));
+  const maxWidth = Math.round(window.innerWidth * SOURCE_PANEL_MAX_SHARE);
+  const shownWidth = expanded ? maxWidth : Math.min(width, maxWidth);
   useEffect(() => {
     onLayoutWidth?.(open && wide ? shownWidth : 0);
   }, [open, wide, shownWidth, onLayoutWidth]);
@@ -156,6 +186,7 @@ export default function SourcePreviewPanel({
       const startX = event.clientX;
       const startWidth = shownWidth;
       setResizing(true);
+      setExpanded(false);
       const onMove = (e: PointerEvent) => {
         const max = Math.round(window.innerWidth * SOURCE_PANEL_MAX_SHARE);
         setWidth(Math.min(max, Math.max(SOURCE_PANEL_MIN, startWidth + (startX - e.clientX))));
@@ -196,10 +227,9 @@ export default function SourcePreviewPanel({
 
   let status: string | null = null;
   if (loaded?.status === 'ready') {
-    if (loaded.kind === 'image') status = 'Images are shown whole. The text read from this image is highlighted below.';
-    else if (found === true) status = `The cited part is highlighted${pageLabel ? ` on ${pageLabel}` : ''}.`;
-    else if (found === false)
-      status = `The exact words could not be matched in the file${pageLabel ? `, so ${pageLabel} is shown` : ''}. The cited passage is below.`;
+    if (loaded.kind === 'image') status = 'Text from this image is highlighted below';
+    else if (found === true) status = 'Cited part highlighted';
+    else if (found === false) status = 'Exact words not found, see the passage below';
   }
 
   const body = (() => {
@@ -265,22 +295,43 @@ export default function SourcePreviewPanel({
             onPointerDown={onResizeStart}
           />
         )}
-        <header className="source-preview__head">
-          <div className="source-preview__title">
-            <FileText size={16} aria-hidden="true" />
-            <span title={active.document_name}>{active.document_name}</span>
-            {pageLabel && <span className="source-preview__page">{pageLabel}</span>}
-            {active.source_type === 'ocr' && (
-              <span className="source-preview__ocr" title="Text read from an image">
-                <ScanText size={11} aria-hidden="true" /> OCR
-              </span>
-            )}
-          </div>
+        <div className="source-preview__tabsbar">
+          <nav className="source-preview__tabs" aria-label="Cited sources">
+            {sources.map((s) => {
+              const isActive = s.marker === active.marker;
+              const isImage = /\.(png|jpe?g)$/i.test(s.document_name);
+              return (
+                <button
+                  key={s.marker}
+                  type="button"
+                  className={`source-preview__tab${isActive ? ' is-active' : ''}`}
+                  aria-pressed={isActive}
+                  title={`${s.document_name}${s.page != null ? `, page ${s.page}` : ''}`}
+                  onClick={() => onSelect(s.marker)}
+                >
+                  <span className="source-preview__tab-marker">{s.marker}</span>
+                  {isImage ? <FileImage size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />}
+                  <span className="source-preview__tab-name">{s.document_name}</span>
+                </button>
+              );
+            })}
+          </nav>
           <div className="source-preview__actions">
+            {wide && (
+              <button
+                type="button"
+                className="source-preview__iconbtn"
+                aria-label={expanded ? 'Make panel smaller' : 'Make panel bigger'}
+                title={expanded ? 'Make smaller' : 'Make bigger'}
+                onClick={() => setExpanded((v) => !v)}
+              >
+                {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              </button>
+            )}
             {loaded?.status === 'ready' && onOpenFullViewer && (
               <button
                 type="button"
-                className="ws-icon-btn"
+                className="source-preview__iconbtn"
                 aria-label="Open in full viewer"
                 title="Open in full viewer"
                 onClick={() => onOpenFullViewer(active)}
@@ -288,38 +339,45 @@ export default function SourcePreviewPanel({
                 <ExternalLink size={15} />
               </button>
             )}
-            <button type="button" className="ws-icon-btn" aria-label="Close source" title="Close" onClick={onClose}>
-              <X size={16} />
+            <button
+              type="button"
+              className="source-preview__iconbtn"
+              aria-label="Close source"
+              title="Close"
+              onClick={onClose}
+            >
+              <PanelRightClose size={16} />
             </button>
           </div>
-        </header>
+        </div>
 
-        {sources.length > 1 && (
-          <nav className="source-preview__tabs" aria-label="Cited sources">
-            {sources.map((s) => (
-              <button
-                key={s.marker}
-                type="button"
-                className={`source-preview__tab${s.marker === active.marker ? ' is-active' : ''}`}
-                aria-pressed={s.marker === active.marker}
-                title={`${s.document_name}${s.page != null ? `, page ${s.page}` : ''}`}
-                onClick={() => onSelect(s.marker)}
-              >
-                <span className="source-preview__tab-marker">{s.marker}</span>
-                <span className="source-preview__tab-name">{s.document_name}</span>
-                {s.page != null && <span className="source-preview__tab-page">p. {s.page}</span>}
-              </button>
-            ))}
-          </nav>
-        )}
-
-        {status && (
-          <p className="source-preview__status" role="status">
+        <div className="source-preview__toolbar">
+          <span className="source-preview__type">{fileTypeLabel(active.document_name, loaded)}</span>
+          {pageLabel && <span className="source-preview__page">{pageLabel}</span>}
+          {active.source_type === 'ocr' && (
+            <span className="source-preview__ocr" title="Text read from an image">
+              <ScanText size={11} aria-hidden="true" /> OCR
+            </span>
+          )}
+          <span className="source-preview__status" role={status ? 'status' : undefined} title={status ?? undefined}>
             {status}
-          </p>
-        )}
+          </span>
+          {loaded?.status === 'ready' && (
+            <button
+              type="button"
+              className="source-preview__download"
+              onClick={() => downloadFile(loaded.data, loaded.mime, loaded.doc.filename)}
+              aria-label={`Download ${loaded.doc.filename}`}
+              title="Download"
+            >
+              <Download size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
 
-        <div className="source-preview__body">{body}</div>
+        <div className="source-preview__body">
+          <div className="source-preview__surface">{body}</div>
+        </div>
 
         <section className={`source-preview__passage${passageOpen ? ' is-open' : ''}`}>
           <button

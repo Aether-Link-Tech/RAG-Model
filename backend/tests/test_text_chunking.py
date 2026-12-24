@@ -10,7 +10,7 @@ import pytest
 import tiktoken
 
 from backend.app.core.config import settings
-from backend.app.services.text_chunking import ExtractedText, chunk_text
+from backend.app.services.text_chunking import ExtractedText, chunk_text, split_text
 
 
 def _document(text: str, *, page: int = 1, section: str = "Overview") -> ExtractedText:
@@ -18,11 +18,26 @@ def _document(text: str, *, page: int = 1, section: str = "Overview") -> Extract
 
 
 def test_default_chunk_sizes() -> None:
-    assert settings.CHUNK_SIZE_TOKENS == 800
-    assert settings.CHUNK_OVERLAP_TOKENS == 100
-    # the character-based pipeline chunker keeps its own defaults
-    assert settings.CHUNK_SIZE == 1000
-    assert settings.CHUNK_OVERLAP == 200
+    assert settings.CHUNK_SIZE_TOKENS == 400
+    assert settings.CHUNK_OVERLAP_TOKENS == 80
+
+
+def test_split_text_respects_boundaries_and_overlap() -> None:
+    text = (
+        "Alice was beginning to get very tired of sitting by her sister on the bank. "
+        "Once or twice she had peeped into the book her sister was reading, but it had no pictures. "
+        "Suddenly a White Rabbit with pink eyes ran close by her and took a watch out of its pocket."
+    )
+    chunks = split_text(text, chunk_size=24, overlap=6)
+    assert len(chunks) >= 2
+    # Never cuts mid-word: every chunk starts and ends on a complete word from the source text.
+    source_words = set(text.split())
+    for piece in chunks:
+        words = piece.split()
+        assert words[0] in source_words
+        assert words[-1] in source_words
+    # Adjacent chunks share overlapping words for continuity.
+    assert set(chunks[0].split()) & set(chunks[1].split())
 
 
 def test_custom_chunk_sizes_are_read_from_environment(monkeypatch) -> None:

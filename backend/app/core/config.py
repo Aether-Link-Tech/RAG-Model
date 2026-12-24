@@ -85,6 +85,8 @@ class Settings(BaseConfig):
     # API key is skipped. "ollama" (local, LLM_MODEL) can still be listed for offline work.
     LLM_PROVIDERS: str = os.getenv("LLM_PROVIDERS", "groq,alibaba")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    # Optional comma-separated Groq API keys tried in order (after GROQ_API_KEY) on error/429.
+    GROQ_API_KEYS: str = os.getenv("GROQ_API_KEYS", "")
     GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     # Measured 18 Dec 2026: cites as [1] and rewrites a follow-up in ~0.3 s with reasoning off.
     # gpt-oss-120b cited as 【1】 and spent a 32-token rewrite budget on reasoning (empty output).
@@ -200,11 +202,11 @@ class Settings(BaseConfig):
     CONVERSATION_MAX_HISTORY_TURNS: int = int(
         os.getenv("CONVERSATION_MAX_HISTORY_TURNS", "50")
     )
-
     # Question answering (Sprint 3: FR-028 / FR-030 / FR-031 / FR-046)
     # Per provider and attempt: a hanging provider must not hold up the fallback for long.
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.1"))
+    QA_HYBRID_MIN_KEYWORD_RELEVANCE: float = float(os.getenv("QA_HYBRID_MIN_KEYWORD_RELEVANCE", "0.01"))
     # Passages kept for the answer. EP-10 used 4 for the local 3B model; with the Groq API
     # (Sprint 4) 6 passages fit easily and hybrid search adds keyword hits (#110).
     QA_RETRIEVAL_K: int = int(os.getenv("QA_RETRIEVAL_K", "6"))
@@ -231,13 +233,11 @@ class Settings(BaseConfig):
     QA_AGREE_SIMILARITY: float = float(os.getenv("QA_AGREE_SIMILARITY", "0.83"))
     # When the model declines although a source sentence closely matches the question, answer with that
     # sentence, quoted and cited. Calibrated: answerable questions >= 0.636, unanswerable <= 0.612.
-    QA_QUOTE_FALLBACK_MIN: float = float(os.getenv("QA_QUOTE_FALLBACK_MIN", "0.65"))
-    QA_VERIFY_CLAIMS: bool = os.getenv("QA_VERIFY_CLAIMS", "True").lower() in ("true", "1")
-    # Calibrated with nomic-embed-text: faithful paraphrases 0.88-0.90; plausible-but-unsupported
-    # 0.71, wrong source 0.57, unrelated 0.54.
-    QA_CLAIM_MIN_SUPPORT: float = float(os.getenv("QA_CLAIM_MIN_SUPPORT", "0.78"))
     # Calibrated on nomic-embed-text: correct single-passage answers scored 0.64-0.72 similarity.
     QA_UNCERTAIN_MAX_DISTANCE: float = float(os.getenv("QA_UNCERTAIN_MAX_DISTANCE", "0.5"))
+
+    # Per-user rate limit on authenticated POST /api/v1/chat/ask (0 disables).
+    CHAT_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("CHAT_RATE_LIMIT_PER_MINUTE", "30"))
 
     # Public landing page Q&A: guests ask questions over admin-approved showcase documents only.
     PUBLIC_ASK_ENABLED: bool = os.getenv("PUBLIC_ASK_ENABLED", "True").lower() in ("true", "1")
@@ -302,18 +302,9 @@ class Settings(BaseConfig):
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
-    # Character-based chunker used by the current upload pipeline (services/chunking.py).
-    # CHUNK_SIZE is the hard maximum; cuts fall between words.
-    CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1000"))
-    CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))
-    # Minimum new text per chunk: a short tail is balanced with the chunk before it, and a
-    # short chunk joins its neighbour when both have the same page, section and source type.
-    CHUNK_MIN_SIZE: int = int(os.getenv("CHUNK_MIN_SIZE", "200"))
-    # Chunks with fewer letters/digits than this are noise (page numbers, stray symbols).
-    CHUNK_MIN_READABLE_CHARS: int = int(os.getenv("CHUNK_MIN_READABLE_CHARS", "3"))
     # Token-based, section-aware chunker (FR-016, services/text_chunking.py)
-    CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "800"))
-    CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "100"))
+    CHUNK_SIZE_TOKENS: int = int(os.getenv("CHUNK_SIZE_TOKENS", "400"))
+    CHUNK_OVERLAP_TOKENS: int = int(os.getenv("CHUNK_OVERLAP_TOKENS", "80"))
 
     # Parser Sandbox (FR-067 / AL-163 / AL-164)
     PARSER_SANDBOX_ENABLED: bool = os.getenv("PARSER_SANDBOX_ENABLED", "True").lower() in ("true", "1")
@@ -334,9 +325,12 @@ class Settings(BaseConfig):
     # Safe preview copy (FR-091 / AL-376): up to 30 MB, base64 in JSON (about 40 MB).
     PARSER_PREVIEW_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_PREVIEW_MAX_OUTPUT_BYTES", str(48 * 1024 * 1024)))
 
-    # OCR of images inside PDF / DOCX (FR-058 – FR-063), run in-process with local models.
+    # OCR of images inside PDF / DOCX (FR-058 – FR-063), delegated to the Whisper OCR service.
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "False").lower() in ("true", "1")
+    WHISPER_OCR_URL: str = os.getenv("WHISPER_OCR_URL", "http://whisper:9000")
     OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "adaptive")
+    OCR_ADAPTIVE_LANG: str = os.getenv("OCR_ADAPTIVE_LANG", "eng")
+    OCR_ADAPTIVE_FORMAT: str = os.getenv("OCR_ADAPTIVE_FORMAT", "markdown")
     # FR-085 / AL-352: total OCR time per document; a large PDF can hold hundreds of images.
     OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "300"))
     # AL-421: one image per batch, so the budget is checked before every image. A running

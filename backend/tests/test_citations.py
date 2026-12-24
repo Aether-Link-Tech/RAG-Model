@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.conversation import Citation
 from backend.app.models.document import Document
-from backend.app.schemas.chat import ChatAnswer, ChatSource, ClaimCheck
+from backend.app.schemas.chat import ChatAnswer, ChatSource
 from backend.app.services import conversation_store
 from backend.tests.conftest import TestingSessionLocal
 
@@ -64,29 +64,13 @@ def test_build_citation_rows_maps_multiple_markers_and_skips_duplicates_or_bad_i
             _source(2, str(doc2), "Policy.pdf", page=None, section=None),
             _source(3, "not-a-uuid", "Bad.pdf", page=1, section="X"),
         ],
-        claims=[
-            ClaimCheck(
-                text="Leave is 22 days",
-                markers=[1],
-                supported=True,
-                score=0.92,
-                chunk_id=f"{doc1}:0",
-            ),
-            ClaimCheck(
-                text="Notice is 2 weeks",
-                markers=[2],
-                supported=True,
-                score=0.88,
-                chunk_id=f"{doc2}:4",
-            ),
-        ],
     )
 
     rows = conversation_store.build_citation_rows(msg_id, user_id, answer)
     assert len(rows) == 2
     assert [(r.marker, r.document_id, r.chunk_id, r.page, r.section) for r in rows] == [
-        (1, doc1, f"{doc1}:0", 3, "Leave"),
-        (2, doc2, f"{doc2}:4", None, None),
+        (1, doc1, None, 3, "Leave"),
+        (2, doc2, None, None, None),
     ]
 
 
@@ -127,10 +111,6 @@ async def test_save_turn_persists_normalized_citations_and_cascades_on_document_
             _source(1, str(doc1.id), "handbook.pdf", page=4, section="PTO"),
             _source(2, str(doc2.id), "policy.pdf", page=None, section=None),
         ],
-        claims=[
-            ClaimCheck(text="Leave is 22 days", markers=[1], supported=True, score=0.95, chunk_id=f"{doc1.id}:2"),
-            ClaimCheck(text="Remote work is allowed", markers=[2], supported=True, score=0.9, chunk_id=f"{doc2.id}:0"),
-        ],
     )
 
     async with TestingSessionLocal() as session:
@@ -152,7 +132,7 @@ async def test_save_turn_persists_normalized_citations_and_cascades_on_document_
         ).scalars().all()
         assert len(stored) == 2
         assert stored[0].marker == 1 and stored[0].document_id == doc1.id
-        assert stored[0].chunk_id == f"{doc1.id}:2" and stored[0].page == 4 and stored[0].section == "PTO"
+        assert stored[0].chunk_id is None and stored[0].page == 4 and stored[0].section == "PTO"
         assert stored[1].marker == 2 and stored[1].document_id == doc2.id
         assert stored[1].page is None and stored[1].section is None
 

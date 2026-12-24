@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronUp, Copy, FileText, ScanText } from 'lucide-react';
 import type { ChatSource } from '../types';
 
@@ -9,7 +9,7 @@ export function HighlightedExcerpt({ text, highlight }: { text: string; highligh
   return (
     <>
       {text.slice(0, index)}
-      <mark className="source-highlight">{highlight}</mark>
+      <mark className="rounded bg-amber-400/20 px-0.5 text-amber-200">{highlight}</mark>
       {text.slice(index + highlight.length)}
     </>
   );
@@ -110,13 +110,25 @@ export default function SourcesPanel({
   onSelectTurn,
 }: SourcesPanelProps) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   async function copyAll() {
     if (!sources.length) return;
     try {
       await navigator.clipboard?.writeText(formatSourcesText(sources));
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
     } catch {
       /* clipboard permission denied */
     }
@@ -130,7 +142,13 @@ export default function SourcesPanel({
           {sources.length > 0 && <span className="sources-panel__count tabular-nums">{sources.length}</span>}
         </div>
         {sources.length > 0 && (
-          <button type="button" className="button button--ghost button--sm" onClick={copyAll}>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            aria-label={copied ? 'Copied' : 'Copy sources'}
+            title={copied ? 'Copied' : 'Copy sources'}
+            onClick={copyAll}
+          >
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
             <span>{copied ? 'Copied' : 'Copy sources'}</span>
           </button>
@@ -172,13 +190,13 @@ export default function SourcesPanel({
               </li>
             ))}
           </ul>
-        ) : sources.length > 0 && turnId ? (
-          <ol className="sources-list" id={`${turnId}-sources`}>
+        ) : sources.length > 0 ? (
+          <ol className="sources-list" id={`${turnId ?? 'current'}-sources`}>
             {sources.map((s) => (
               <SourceCard
-                key={`${turnId}-${s.marker}`}
+                key={`${turnId ?? 'current'}-${s.marker}`}
                 source={s}
-                turnId={turnId}
+                turnId={turnId ?? 'current'}
                 highlighted={highlightedMarker === s.marker}
               />
             ))}

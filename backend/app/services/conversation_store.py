@@ -22,7 +22,6 @@ from backend.app.models.document import Document
 from backend.app.schemas.chat import (
     ChatAnswer,
     ChatSource,
-    ClaimCheck,
     Comparison,
     ConversationDetail,
     ConversationMessage,
@@ -73,12 +72,6 @@ def build_citation_rows(
     created_at: datetime | None = None,
 ) -> list[Citation]:
     """Build normalized `Citation` ORM rows from a completed `ChatAnswer` (FR-043 / AL-316)."""
-    chunk_by_marker: dict[int, str] = {}
-    for claim in answer.claims:
-        if claim.supported and claim.chunk_id:
-            for m in claim.markers:
-                chunk_by_marker.setdefault(m, claim.chunk_id[:128])
-
     rows: list[Citation] = []
     seen_markers: set[int] = set()
     for source in answer.sources:
@@ -97,7 +90,7 @@ def build_citation_rows(
                 user_id=user_id,
                 marker=source.marker,
                 document_id=doc_uuid,
-                chunk_id=chunk_by_marker.get(source.marker),
+                chunk_id=None,
                 page=source.page,
                 section=source.section[:255] if source.section else None,
                 created_at=created_at or datetime.now(timezone.utc),
@@ -116,8 +109,6 @@ def serialize_answer_metadata(answer: ChatAnswer) -> dict[str, Any]:
         "insufficient": bool(answer.insufficient),
         "uncertain": bool(answer.uncertain),
         "uncertain_reason": answer.uncertain_reason,
-        "claims": [c.model_dump(mode="json") for c in answer.claims],
-        "removed_claims": int(answer.removed_claims),
         "injection_detected": bool(answer.injection_detected),
         "comparison": answer.comparison.model_dump(mode="json") if answer.comparison else None,
         "intent": answer.intent,
@@ -161,8 +152,6 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
         "insufficient": False,
         "uncertain": False,
         "uncertain_reason": None,
-        "claims": [],
-        "removed_claims": 0,
         "injection_detected": False,
         "comparison": None,
         "intent": None,
@@ -180,19 +169,7 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
     defaults["uncertain"] = bool(raw.get("uncertain", False))
     reason = raw.get("uncertain_reason")
     defaults["uncertain_reason"] = str(reason) if isinstance(reason, str) and reason else None
-    defaults["removed_claims"] = int(raw.get("removed_claims") or 0)
     defaults["injection_detected"] = bool(raw.get("injection_detected", False))
-
-    raw_claims = raw.get("claims")
-    if isinstance(raw_claims, list):
-        claims: list[ClaimCheck] = []
-        for item in raw_claims:
-            if isinstance(item, dict):
-                try:
-                    claims.append(ClaimCheck.model_validate(item))
-                except Exception:
-                    logger.debug("Skipping malformed stored claim check", exc_info=True)
-        defaults["claims"] = claims
 
     raw_comp = raw.get("comparison")
     if isinstance(raw_comp, dict):
@@ -204,6 +181,7 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
     raw_intent = raw.get("intent")
     if isinstance(raw_intent, str) and raw_intent in (
         "conversational",
+        "general_knowledge",
         "document_query",
         "out_of_scope",
     ):
@@ -235,12 +213,11 @@ async def _accessible_document_ids(
     return set(result.scalars().all())
 
 
-def _filter_sources_and_claims(
+def _filter_sources(
     sources: list[ChatSource],
-    claims: list[ClaimCheck],
     accessible_ids: set[uuid.UUID],
-) -> tuple[list[ChatSource], list[ClaimCheck]]:
-    """Drop inaccessible citations and claims pointing only to dropped markers (AL-319 / AL-320)."""
+) -> list[ChatSource]:
+    """Drop inaccessible citations (AL-319 / AL-320)."""
     kept_sources: list[ChatSource] = []
     for source in sources:
         doc_uuid = _parse_doc_uuid(source.document_id)
@@ -248,14 +225,7 @@ def _filter_sources_and_claims(
             continue
         # Re-validate through ChatSource(extra="ignore") so internal fields never survive.
         kept_sources.append(ChatSource.model_validate(source.model_dump()))
-
-    kept_markers = {s.marker for s in kept_sources}
-    kept_claims: list[ClaimCheck] = []
-    for claim in claims:
-        if claim.markers and not any(m in kept_markers for m in claim.markers):
-            continue
-        kept_claims.append(claim.model_copy())
-    return kept_sources, kept_claims
+    return kept_sources
 
 
 async def sanitize_answer_citations(
@@ -274,12 +244,8 @@ async def sanitize_answer_citations(
         (s.document_id for s in answer.sources),
         user_role=user_role,
     )
-    kept_sources, kept_claims = _filter_sources_and_claims(
-        answer.sources,
-        answer.claims,
-        accessible_ids,
-    )
-    return answer.model_copy(update={"sources": kept_sources, "claims": kept_claims})
+    kept_sources = _filter_sources(answer.sources, accessible_ids)
+    return answer.model_copy(update={"sources": kept_sources})
 
 
 def _to_message_schema(
@@ -289,9 +255,8 @@ def _to_message_schema(
 ) -> ConversationMessage:
     meta = unpack_message_metadata(msg.citations) if msg.role == "assistant" else unpack_message_metadata(None)
     sources = meta["sources"]
-    claims = meta["claims"]
-    if accessible_ids is not None and (sources or claims):
-        sources, claims = _filter_sources_and_claims(sources, claims, accessible_ids)
+    if accessible_ids is not None and sources:
+        sources = _filter_sources(sources, accessible_ids)
     role = msg.role if msg.role in ("user", "assistant", "system") else "assistant"
     return ConversationMessage(
         id=msg.id,
@@ -302,8 +267,6 @@ def _to_message_schema(
         insufficient=meta["insufficient"],
         uncertain=meta["uncertain"],
         uncertain_reason=meta["uncertain_reason"],
-        claims=claims,
-        removed_claims=meta["removed_claims"],
         injection_detected=meta["injection_detected"],
         comparison=meta["comparison"],
         intent=meta["intent"],

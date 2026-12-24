@@ -48,8 +48,6 @@ services:
     build:
       context: docker/parser
       dockerfile: Dockerfile
-      additional_contexts:
-        ocr_pipeline: backend/app/services/ocr_pipeline
     image: rag-parser-sandbox:latest
     profiles:
       - parser-build
@@ -72,14 +70,9 @@ services:
       - CLAMD_CONF_MaxScanSize=2000M
 
   whisper:
-    # Nothing in the backend calls Whisper yet: start it only on request
-    # (docker compose --profile whisper up -d whisper).
-    profiles: ["whisper"]
     build:
       context: docker/whisper
       dockerfile: Dockerfile
-      additional_contexts:
-        ocr_pipeline: backend/app/services/ocr_pipeline
     container_name: rag_whisper
     restart: unless-stopped
     ports:
@@ -88,7 +81,6 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-base}
     volumes:
       - whisper_cache:/root/.cache/whisper
-      - hf_cache:/root/.cache/huggingface
 
   ollama:
     build:
@@ -119,8 +111,7 @@ services:
     image: rag-backend:latest
     container_name: rag_backend
     restart: unless-stopped
-    # AL-283: OCR models run in this container; cap them so a large document cannot starve the
-    # database and the other services (Florence-2 peaks around 2 GB, RapidOCR ~0.3 GB).
+    # Cap backend CPU/memory so heavy indexing or reranking cannot starve the database and other services.
     deploy:
       resources:
         limits:
@@ -147,6 +138,8 @@ services:
         condition: service_started
       ollama:
         condition: service_started
+      whisper:
+        condition: service_started
     environment:
       ENV: development
       DEBUG: "false"
@@ -169,10 +162,9 @@ services:
       # into the parser sandbox instead of bind-mounting them (FR-067).
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
-      # OCR of images in PDF / DOCX (FR-058 – FR-063), in-process with local models: Florence-2-base
-      # (cached in hf_cache after the first download) with a RapidOCR fallback (AL-283, models in the wheel).
+      # OCR of images in PDF / DOCX / standalone uploads runs in the whisper service (FR-058 – FR-063).
       OCR_ENABLED: ${OCR_ENABLED:-true}
-      OCR_FALLBACK_ENABLED: ${OCR_FALLBACK_ENABLED:-true}
+      WHISPER_OCR_URL: http://whisper:9000
     volumes:
       - uploads_data:/data/uploads
       - quarantine_data:/data/quarantine
@@ -207,6 +199,8 @@ services:
         condition: service_started
       ollama:
         condition: service_started
+      whisper:
+        condition: service_started
     env_file:
       - path: .env
         required: false
@@ -229,7 +223,7 @@ services:
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
       OCR_ENABLED: ${OCR_ENABLED:-true}
-      OCR_FALLBACK_ENABLED: ${OCR_FALLBACK_ENABLED:-true}
+      WHISPER_OCR_URL: http://whisper:9000
     volumes:
       - uploads_data:/data/uploads
       - quarantine_data:/data/quarantine
@@ -243,7 +237,7 @@ services:
       - backend.app.core.celery_app:celery_app
       - worker
       - --loglevel=info
-      # Each worker process loads the OCR model (~1 GB). Celery's default is one process per CPU core.
+      # Limit worker concurrency to avoid memory contention (Celery defaults to one process per CPU core).
       - --concurrency=${WORKER_CONCURRENCY:-1}
 
   frontend:

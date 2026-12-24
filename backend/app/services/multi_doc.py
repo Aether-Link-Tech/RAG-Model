@@ -68,7 +68,7 @@ def drop_wrong_relation(answer: str, comparison: "Comparison") -> tuple[str, lis
 
     contradict -> "they agree" (with no contrast in the sentence) is wrong, even if each half is
     true of one document. agree -> "they differ / do not agree" is wrong."""
-    from backend.app.services.answer_verification import split_sentences
+    from backend.app.services.text_similarity import split_sentences
 
     if comparison.relation not in ("agree", "contradict"):
         return answer, []

@@ -94,12 +94,15 @@ def _overlap_start(
             low = middle + 1
 
     boundaries = _boundaries(text, start, end)
-    return _preferred_boundary(
-        boundaries,
-        earliest=low,
-        latest=end - 1,
-        choose_latest=False,
-    ) or low
+    return (
+        _preferred_boundary(
+            boundaries,
+            earliest=low,
+            latest=end - 1,
+            choose_latest=False,
+        )
+        or end
+    )
 
 
 def _split_text(
@@ -110,15 +113,17 @@ def _split_text(
 ) -> list[tuple[int, int, str]]:
     chunks: list[tuple[int, int, str]] = []
     start = 0
+    prev_end = 0
 
     while start < len(text):
         hard_end = _max_end(text, start, chunk_size, encoding)
         if hard_end >= len(text):
             end = len(text)
         else:
+            min_end = prev_end + 1 if prev_end > start and prev_end < hard_end else start + 1
             end = _preferred_boundary(
                 _boundaries(text, start, hard_end),
-                earliest=start + 1,
+                earliest=min_end,
                 latest=hard_end,
                 choose_latest=True,
             ) or hard_end
@@ -132,6 +137,7 @@ def _split_text(
         if end >= len(text):
             break
 
+        prev_end = end
         next_start = _overlap_start(text, start, end, overlap, encoding)
         if next_start <= start:
             next_start = end
@@ -205,3 +211,24 @@ def chunk_text(
 
     append_section()
     return chunks
+
+
+def split_text(
+    text: str,
+    chunk_size: int | None = None,
+    overlap: int | None = None,
+) -> list[str]:
+    """Split plain or OCR text into token-sized chunks aligned to paragraph/sentence/word breaks."""
+    size = settings.CHUNK_SIZE_TOKENS if chunk_size is None else chunk_size
+    gap = settings.CHUNK_OVERLAP_TOKENS if overlap is None else overlap
+    if size <= 0:
+        raise ValueError("chunk_size must be positive")
+    if gap < 0:
+        raise ValueError("overlap must not be negative")
+    if gap >= size:
+        raise ValueError("overlap must be smaller than chunk_size")
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    encoding = tiktoken.get_encoding("cl100k_base")
+    return [piece for _, _, piece in _split_text(cleaned, size, gap, encoding)]

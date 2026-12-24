@@ -60,8 +60,8 @@ def test_chunks_never_cross_sections_and_headings_stay_with_their_text():
         (piece, meta.get("section"), meta.get("parent_heading")) for piece, meta in chunks
     ] == [
         ("Preface without heading", None, None),
-        ("Leave Annual leave Twenty days per year", "Annual leave", "Leave"),
-        ("Travel Book early", "Travel", None),
+        ("Leave\nAnnual leave\nTwenty days per year", "Annual leave", "Leave"),
+        ("Travel\nBook early", "Travel", None),
     ]
     assert all("page" not in meta for _, meta in chunks)
 

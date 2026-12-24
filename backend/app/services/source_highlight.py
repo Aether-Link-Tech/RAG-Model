@@ -44,9 +44,6 @@ def best_sentence(passage: str, statements: Iterable[str]) -> Optional[str]:
 
 
 def _statements_for(answer: ChatAnswer, marker: int) -> list[str]:
-    claims = [c.text for c in answer.claims if marker in c.markers and c.supported]
-    if claims:
-        return claims
     cited = [s for s in sentences(answer.answer) if f"[{marker}]" in s]
     return [_MARKER.sub("", s) for s in cited] or [_MARKER.sub("", answer.answer)]
 
@@ -92,6 +89,4 @@ def guest_view(answer: ChatAnswer, max_chars: int) -> ChatAnswer:
     data = with_highlights(answer).model_dump()
     for source in data["sources"]:
         source["text"] = excerpt(source["text"], source.get("highlight"), max_chars)
-    for claim in data["claims"]:
-        claim["chunk_id"] = None
     return ChatAnswer.model_validate(data)

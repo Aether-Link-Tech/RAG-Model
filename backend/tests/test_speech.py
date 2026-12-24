@@ -213,6 +213,10 @@ def test_whisper_container_app_transcribe_contract(monkeypatch):
         stub = types.ModuleType("whisper")
         stub.load_model = lambda _name: None
         monkeypatch.setitem(sys.modules, "whisper", stub)
+    if "ocr_pipeline" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "ocr_pipeline", types.ModuleType("ocr_pipeline"))
+    if "pdf_ocr" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "pdf_ocr", types.ModuleType("pdf_ocr"))
 
     spec = importlib.util.spec_from_file_location("whisper_stt_test_app", _WHISPER_DIR / "app.py")
     whisper_app = importlib.util.module_from_spec(spec)

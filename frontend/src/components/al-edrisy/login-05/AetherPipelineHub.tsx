@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { BookOpenCheck, FileText, Lock, ScanText } from 'lucide-react';
-import logo from '@/assets/images/aether-link-logo.jpg';
+import AetherMark from '@/components/AetherMark';
 import { AnimatedBeam02, AnimatedBeam02Node } from '@/components/al-edrisy/animated-beam-02';
 import { ChromaIcon, FastApiIcon, OllamaIcon, PostgresIcon } from '@/components/TechLogos';
 import { cn } from '@/lib/utils';
@@ -272,11 +272,7 @@ export function AetherPipelineHub() {
             aria-label="Aether Link Hub"
             className="size-16 rounded-[20px] border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 text-white shadow-[var(--shadow-tile)] ring-[6px] ring-[var(--bg-stage)] sm:size-[72px]"
           >
-            <img
-              src={logo}
-              alt="Aether Link"
-              className="size-full rounded-[12px] object-cover"
-            />
+            <AetherMark size={48} animate={false} className="size-full [&>svg]:size-full" />
           </AnimatedBeam02Node>
 
           {renderTile(NODE_ORDER[4])}

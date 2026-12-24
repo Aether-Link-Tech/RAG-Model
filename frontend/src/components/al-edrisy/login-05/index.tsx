@@ -3,7 +3,7 @@
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
-import logo from '@/assets/images/aether-link-logo.jpg';
+import AetherMark from '@/components/AetherMark';
 import Alert from '@/components/Alert';
 import ThemeSwitch from '@/components/ThemeSwitch';
 import { Button } from '@/components/ui/button';
@@ -101,13 +101,7 @@ export function LoginForm05({
           className="mx-auto my-auto flex w-full max-w-[380px] flex-col items-center py-12 text-center lg:py-8"
         >
           {/* Tactile glossy app icon badge */}
-          <div className="grid size-[52px] place-items-center rounded-2xl border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 shadow-[var(--shadow-tile)]">
-            <img
-              src={logo}
-              alt="Aether Link"
-              className="size-full rounded-[10px] object-cover"
-            />
-          </div>
+          <AetherMark size={56} title="Aether Link" className="shadow-[var(--shadow-tile)] rounded-2xl" />
 
           <h1 className="mt-6 text-[1.7rem] font-bold leading-tight tracking-[-0.03em] text-foreground">
             {title}

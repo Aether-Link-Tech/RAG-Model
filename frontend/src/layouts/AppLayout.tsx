@@ -305,6 +305,7 @@ export default function AppLayout() {
           onOpenAccount={(tab) => setAccountModal({ open: true, tab })}
           onLogout={() => void handleLogout()}
           onCollapse={toggleSidebar}
+          snowOn={snowOn}
         />
 
         <div

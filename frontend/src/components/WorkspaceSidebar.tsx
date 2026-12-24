@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
+import AetherMark from './AetherMark';
 import {
   Activity,
   Bell,
@@ -47,6 +48,8 @@ interface WorkspaceSidebarProps {
   onLogout: () => void;
   /** Hide the sidebar (desktop) or close it (mobile). */
   onCollapse?: () => void;
+  /** Snow is on: the logo wears a little snow too. */
+  snowOn?: boolean;
 }
 
 export default function WorkspaceSidebar({
@@ -65,6 +68,7 @@ export default function WorkspaceSidebar({
   onOpenAccount,
   onLogout,
   onCollapse,
+  snowOn = false,
 }: WorkspaceSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -231,7 +235,7 @@ export default function WorkspaceSidebar({
         {/* Header */}
         <div className="ws-sidebar__header">
           <Link to="/chat" className="ws-sidebar__brand" onClick={onCloseMobile}>
-            <span className="ws-sidebar__mark" aria-hidden="true">A</span>
+            <AetherMark size={30} snowing={snowOn} />
             <span>Aether Link</span>
           </Link>
           <button

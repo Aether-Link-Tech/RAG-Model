@@ -17,10 +17,12 @@ from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.db.chroma import get_private_collection
 from backend.app.db.rls import configure_rls_context
+from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services import document_ingest, ocr
 from backend.app.services.document_parser import _load_runner_module, extract_layout
 from backend.app.services.ocr import OCRFailure, OCRText
+from backend.app.services.storage_paths import resolve_document_file_path
 from backend.tests.conftest import TestingSessionLocal, bearer
 
 PNG = "image/png"
@@ -210,6 +212,27 @@ async def test_ocr_engine_failure_asks_the_user_to_retry(async_client, test_user
     res = await upload(async_client, test_user, "scan.png", picture(seed=5), PNG)
     assert res.json()["status"] == "failed"
     assert res.json()["error_message"] == document_ingest.IMAGE_OCR_FAILED_MESSAGE
+
+
+async def test_retry_of_image_still_without_text_is_refused_and_removed(async_client, test_user, image_pipeline):
+    """AL-433: retrying a failed image that still has too little text returns 422 (no NameError)
+    and removes the document and its stored file, like the upload path does."""
+    image_pipeline.fail = "OCR model unavailable"
+    failed = (await upload(async_client, test_user, "scan.png", picture(seed=8), PNG)).json()
+    assert failed["status"] == "failed"
+    async with TestingSessionLocal() as db:
+        await configure_rls_context(db, test_user.id, "user")
+        stored = (await db.execute(select(Document).where(Document.id == uuid.UUID(failed["id"])))).scalar_one()
+        stored_path = resolve_document_file_path(test_user.id, stored.file_path, visibility="private")
+    assert stored_path.exists()
+
+    image_pipeline.fail = None
+    image_pipeline.text = ""
+    res = await async_client.post(f"/api/v1/documents/{failed['id']}/retry", headers=bearer(test_user))
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
+    assert (await async_client.get(f"/api/v1/documents/{failed['id']}", headers=bearer(test_user))).status_code == 404
+    assert not stored_path.exists()
 
 
 async def test_images_fail_clearly_when_ocr_is_turned_off(async_client, test_user, image_pipeline, monkeypatch):

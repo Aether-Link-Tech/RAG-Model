@@ -2,9 +2,10 @@
 // Uses the chat list the sidebar already loads; no backend change.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
-import { MessageSquare, PanelLeft, Pin, PinOff, Plus, Search, Trash2, X } from 'lucide-react';
+import { MessageSquare, PanelLeft, Pin, PinOff, Search, Trash2, X } from 'lucide-react';
 import { GlassToolbar } from '../components/glass';
 import ThemeToggle from '../components/ThemeToggle';
+import NewChatButton from '../components/NewChatButton';
 import { Button } from '@/components/ui/button';
 import { useSession } from '../hooks/useSession';
 import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
@@ -100,16 +101,7 @@ export default function AllChatsPage() {
         }
         right={
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="rounded-lg"
-              onClick={() => navigate(`/chat?new=${Date.now()}`)}
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>New chat</span>
-            </Button>
+            <NewChatButton />
             <ThemeToggle />
           </>
         }

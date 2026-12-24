@@ -96,6 +96,18 @@ export default function AppLayout() {
   const [resizing, setResizing] = useState(false);
   const dragStart = useRef<{ x: number; width: number; collapsed: boolean } | null>(null);
 
+  // Keyboard shortcut for a new chat from anywhere: Cmd+Shift+O (Mac) or Ctrl+Shift+O.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.shiftKey || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.key.toLowerCase() !== 'o') return;
+      event.preventDefault();
+      navigate(`/chat?new=${Date.now()}`);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate]);
+
   // Remember the width and whether the sidebar is hidden.
   useEffect(() => {
     try {

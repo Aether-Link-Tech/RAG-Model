@@ -60,7 +60,11 @@ async function uploadOnDocuments(...names: string[]) {
 }
 
 async function goTo(link: 'chat' | 'documents') {
-  if (link === 'chat') await userEvent.click(screen.getByRole('button', { name: /new chat/i }));
+  if (link === 'chat') {
+    // The sidebar's New Chat (pages also have a New chat shortcut at the top right).
+    const sidebar = screen.getByRole('complementary', { name: 'Workspace navigation' });
+    await userEvent.click(within(sidebar).getByRole('button', { name: /new chat/i }));
+  }
   else await userEvent.click(screen.getByRole('link', { name: /my documents/i }));
 }
 

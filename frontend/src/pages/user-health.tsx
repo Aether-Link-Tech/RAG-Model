@@ -41,6 +41,7 @@ import { getErrorMessage } from '../services/api';
 import { formatDate, formatMegabytes, relativeTime } from '../utils/format';
 import type { AdminUserAction, UserHealth, UserHealthReport, WipeSummary } from '../types';
 import ThemeToggle from '../components/ThemeToggle';
+import NewChatButton from '../components/NewChatButton';
 
 const PAGE_SIZE = 25;
 
@@ -285,6 +286,7 @@ export default function UserHealthPage() {
               <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
               <span>Refresh</span>
             </Button>
+            <NewChatButton />
             <ThemeToggle />
           </>
         }

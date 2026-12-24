@@ -53,6 +53,7 @@ import { extensionOf, fileKind, formatBytes } from '../utils/format';
 import { cn } from '@/lib/utils';
 import type { Collection, Document, UploadCheckResponse } from '../types';
 import ThemeToggle from '../components/ThemeToggle';
+import NewChatButton from '../components/NewChatButton';
 
 type Filter = 'all' | 'mine' | 'shared' | 'failed';
 type KindFilter = 'all' | 'pdf' | 'docx' | 'txt' | 'img';
@@ -460,7 +461,8 @@ export default function DocumentsPage() {
                 />
                 <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
               </Button>
-              <ThemeToggle />
+              <NewChatButton />
+            <ThemeToggle />
             </>
           }
         />

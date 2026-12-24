@@ -32,7 +32,7 @@ import {
 } from '../components/Message';
 import Modal from '../components/Modal';
 import PromptComposer, { type PromptComposerItem } from '../components/PromptComposer';
-import SourcesPanel from '../components/SourcesPanel';
+import SourcePreviewPanel from '../components/SourcePreviewPanel';
 import UploadPanel from '../components/UploadPanel';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { ask, ChatError, getConversation } from '../services/chatService';
@@ -134,12 +134,13 @@ export default function ChatPage() {
 
   const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
   const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [sourcesModalTurn, setSourcesModalTurn] = useState<{
-    id: string;
-    question: string;
-    sources: ChatSource[];
-  } | null>(null);
+  // Side panel that opens the cited file and highlights the passage.
+  const [preview, setPreview] = useState<{ sources: ChatSource[]; marker: number | null } | null>(null);
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const openPreview = useCallback((sources: ChatSource[], marker: number | null = null) => {
+    if (sources.length) setPreview({ sources, marker: marker ?? sources[0].marker });
+  }, []);
+  const closePreview = useCallback(() => setPreview(null), []);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [scopeWarning, setScopeWarning] = useState<string | null>(null);
 
@@ -368,7 +369,7 @@ export default function ChatPage() {
   const isStreaming = turns.some((t) => t.pending);
 
   return (
-    <div className="ws-chat">
+    <div className="ws-chat" style={previewWidth ? { paddingRight: previewWidth } : undefined}>
       {/* Top Bar */}
       <header className="ws-topbar">
         <div className="ws-topbar__left">
@@ -404,10 +405,8 @@ export default function ChatPage() {
             <button
               type="button"
               className="ws-pill-btn"
-              onClick={() => {
-                setSourcesModalTurn(null);
-                setSourcesOpen((v) => !v);
-              }}
+              aria-pressed={Boolean(preview)}
+              onClick={() => (preview ? closePreview() : openPreview(latestSources))}
             >
               <BookOpen size={14} />
               <span>Sources ({latestSources.length})</span>
@@ -549,10 +548,7 @@ export default function ChatPage() {
                             type="button"
                             className="ws-icon-btn"
                             title="Inspect sources"
-                            onClick={() => {
-                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
-                              setSourcesOpen(true);
-                            }}
+                            onClick={() => openPreview(ans.sources)}
                           >
                             <BookOpen size={14} />
                           </button>
@@ -567,10 +563,7 @@ export default function ChatPage() {
                           <button
                             type="button"
                             className="ws-pill-btn"
-                            onClick={() => {
-                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
-                              setSourcesOpen(true);
-                            }}
+                            onClick={() => openPreview(ans.sources)}
                           >
                             <span>Show sources</span>
                             <ArrowRight size={13} />
@@ -666,26 +659,20 @@ export default function ChatPage() {
         </div>
       </div>
 
-      {/* Sources Drawer */}
-      <Modal
-        open={sourcesOpen}
-        onClose={() => {
-          setSourcesOpen(false);
-          setSourcesModalTurn(null);
+      <SourcePreviewPanel
+        open={Boolean(preview)}
+        sources={preview?.sources ?? []}
+        activeMarker={preview?.marker ?? null}
+        onSelect={(marker) => setPreview((p) => (p ? { ...p, marker } : p))}
+        onClose={closePreview}
+        onLayoutWidth={setPreviewWidth}
+        onOpenFullViewer={(src) => {
+          const pageQuery = src.page != null && src.page >= 1 ? `?page=${src.page}` : '';
+          navigate(`/documents/${encodeURIComponent(src.document_id)}/view${pageQuery}`, {
+            state: { returnTo: `${location.pathname}${location.search}` },
+          });
         }}
-        title="Cited Sources"
-        size="lg"
-      >
-        <SourcesPanel
-          embedded
-          turnId={sourcesModalTurn?.id ?? latestSourcesTurn?.id ?? null}
-          question={sourcesModalTurn?.question ?? latestSourcesTurn?.question ?? null}
-          sources={sourcesModalTurn?.sources ?? latestSources}
-          insufficient={false}
-          pending={false}
-          highlightedMarker={inspectorSource?.marker ?? null}
-        />
-      </Modal>
+      />
 
       {inspectorSource && (
         <EvidenceInspector
@@ -693,11 +680,11 @@ export default function ChatPage() {
           onClose={() => setInspectorSource(null)}
           canOpenViewer={canOpenInspectorDoc}
           onOpenViewer={(src) => {
-            const pageQuery = src.page != null && src.page >= 1 ? `?page=${src.page}` : '';
+            // Open the file next to the chat with the cited part highlighted.
+            const turnSources =
+              turns.find((t) => t.answer?.sources?.some((s) => s === src))?.answer?.sources ?? [src];
             setInspectorSource(null);
-            navigate(`/documents/${encodeURIComponent(src.document_id)}/view${pageQuery}`, {
-              state: { returnTo: `${location.pathname}${location.search}` },
-            });
+            openPreview(turnSources, src.marker);
           }}
         />
       )}

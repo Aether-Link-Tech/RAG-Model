@@ -223,16 +223,31 @@ export function Snowfall({
       return { x: clientX - rect.left, y: clientY - rect.top };
     };
 
+    // The canvas is as big as the window, so moving the sidebar or a side panel
+    // never has to rebuild it (rebuilding is what made the snow blink). Only the
+    // area the snow uses changes; the page clips anything outside it.
+    let bufferW = 0;
+    let bufferH = 0;
+    let bufferDpr = 0;
     const resize = () => {
       const rect = area ? area.getBoundingClientRect() : canvas.getBoundingClientRect();
       width = Math.max(1, Math.floor(rect.width));
       height = Math.max(1, Math.floor(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const needW = Math.max(width, window.innerWidth);
+      const needH = Math.max(height, window.innerHeight);
+      if (needW > bufferW || needH > bufferH || dpr !== bufferDpr) {
+        bufferW = needW;
+        bufferH = needH;
+        bufferDpr = dpr;
+        canvas.width = Math.floor(bufferW * dpr);
+        canvas.height = Math.floor(bufferH * dpr);
+        canvas.style.width = `${bufferW}px`;
+        canvas.style.height = `${bufferH}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      // Flakes outside a narrower area move back inside it.
+      for (const f of flakes) if (f.x > width) f.x = Math.random() * width;
 
       const target = Math.min(maxFlakes, Math.round(((width * height) / 10000) * density));
       if (flakes.length > target) flakes = flakes.slice(0, target);
@@ -246,8 +261,17 @@ export function Snowfall({
     const freshHeights = (columns: number) => new Float32Array(columns);
 
     // Follow the chat input. If it only moved, keep the snow; if it changed width, stretch it.
+    let boxEl: Element | null = null;
+    let boxRadius = 16;
     const updatePile = () => {
-      const box = pileSelector ? document.querySelector(pileSelector) : null;
+      if (!boxEl || !boxEl.isConnected || tick % 60 === 0) {
+        const nextBox = pileSelector ? document.querySelector(pileSelector) : null;
+        if (nextBox !== boxEl) {
+          boxEl = nextBox;
+          boxRadius = boxEl ? parseFloat(getComputedStyle(boxEl).borderTopLeftRadius) || 16 : 16;
+        }
+      }
+      const box = boxEl;
       if (!box || !area?.contains(box)) {
         pile = null;
         return;
@@ -258,7 +282,7 @@ export function Snowfall({
         return;
       }
       const { x, y } = toLocal(rect.left, rect.top);
-      const radius = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 16;
+      const radius = boxRadius;
       const columns = Math.max(2, Math.ceil(rect.width / PILE_STEP) + 1);
       if (!pile) {
         pile = { left: x, top: y, width: rect.width, radius, heights: freshHeights(columns) };
@@ -273,12 +297,19 @@ export function Snowfall({
         }
         pile.heights = next;
       }
+      // Snowballs resting on the cap move with it.
+      const dx = x - pile.left;
+      if (dy || dx) {
+        for (const b of balls) {
+          if (b.state !== 'resting') continue;
+          b.y += dy;
+          b.x += dx;
+        }
+      }
       pile.left = x;
       pile.top = y;
       pile.width = rect.width;
       pile.radius = radius;
-      // Snowballs resting on the cap move with it.
-      if (dy) for (const b of balls) if (b.state === 'resting') b.y += dy;
     };
 
     /** The box's top edge at this x, following its rounded corners. */
@@ -554,9 +585,9 @@ export function Snowfall({
       const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
       last = now;
       tick += 1;
-      if (tick % 15 === 1) updatePile();
+      updatePile();
       if (pile && tick % 6 === 0) smoothPile(pile);
-      ctx.clearRect(0, 0, width, height);
+      ctx.clearRect(0, 0, bufferW, bufferH);
 
       // Falling flakes.
       for (const f of flakes) {

@@ -1902,3 +1902,391 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- Source side panel: open the cited file and highlight the passage ----------- */
+.source-preview {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 46;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  background: var(--ws-canvas);
+  border-left: 1px solid var(--ws-border-strong);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 18%);
+  animation: source-preview-in 0.22s ease-out;
+}
+
+.source-preview.is-docked {
+  box-shadow: none;
+}
+
+@keyframes source-preview-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.source-preview__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: var(--backdrop, rgb(0 0 0 / 45%));
+}
+
+.source-preview__resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  width: 9px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.source-preview__resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.source-preview__resizer:hover::after,
+.source-preview.is-resizing .source-preview__resizer::after {
+  background: var(--ws-violet);
+}
+
+.source-preview.is-resizing,
+.source-preview.is-resizing * {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.source-preview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--ws-border);
+}
+
+.source-preview__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.source-preview__title > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-preview__page,
+.source-preview__ocr {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-text-secondary);
+}
+
+.source-preview__actions {
+  display: flex;
+  gap: 2px;
+}
+
+.source-preview__tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ws-border);
+  scrollbar-width: thin;
+}
+
+.source-preview__tab {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 5px 10px 5px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+  color: var(--ws-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.source-preview__tab:hover {
+  border-color: var(--ws-border-strong);
+  color: var(--ws-text);
+}
+
+.source-preview__tab.is-active {
+  border-color: var(--ws-violet);
+  background: var(--bg-active);
+  color: var(--ws-text);
+}
+
+.source-preview__tab-marker {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ws-hover);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.source-preview__tab.is-active .source-preview__tab-marker {
+  background: var(--ws-violet);
+  color: #fff;
+}
+
+.source-preview__tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-preview__tab-page {
+  flex-shrink: 0;
+  color: var(--ws-muted);
+}
+
+.source-preview__status {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+  border-bottom: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+}
+
+.source-preview__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.source-preview__body > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.source-preview__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px 24px;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ws-text-secondary);
+}
+
+.source-preview__state--error {
+  color: var(--ws-red);
+}
+
+.source-preview__passage {
+  flex-shrink: 0;
+  border-top: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+}
+
+.source-preview__passage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ws-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.source-preview__passage-text {
+  max-height: 28vh;
+  overflow-y: auto;
+  padding: 0 16px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ws-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Highlights in the file: the whole cited part lightly, the key sentence strongly. */
+.source-mark {
+  background: rgb(250 204 21 / 26%);
+  color: inherit;
+  border-radius: 3px;
+  padding: 1px 0;
+  scroll-margin: 80px;
+}
+
+.source-mark--key {
+  background: rgb(250 204 21 / 58%);
+  box-shadow: 0 0 0 1px rgb(234 179 8 / 55%);
+}
+
+:root[data-theme='light'] .source-mark {
+  background: rgb(250 204 21 / 35%);
+}
+
+:root[data-theme='light'] .source-mark--key {
+  background: rgb(250 204 21 / 75%);
+}
+
+.doc-viewer__pdf-text-layer span.pdf-cited {
+  background: rgb(250 204 21 / 32%);
+  border-radius: 2px;
+}
+
+.doc-viewer__pdf-text-layer span.pdf-cited--key {
+  background: rgb(250 204 21 / 60%);
+}
+
+/* Word file view */
+.docx-view {
+  overflow-y: auto;
+  padding: 20px;
+  background: var(--ws-surface-2, var(--ws-hover));
+}
+
+.docx-view__page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 36px 40px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 14px;
+  line-height: 1.65;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.docx-view__page h1,
+.docx-view__page h2,
+.docx-view__page h3,
+.docx-view__page strong {
+  color: #111827;
+}
+
+.docx-view__page h1 {
+  font-size: 22px;
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+
+.docx-view__page h2 {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 18px 0 8px;
+}
+
+.docx-view__page h3 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 14px 0 6px;
+}
+
+.docx-view__page p {
+  margin: 0 0 8px;
+}
+
+.docx-view__li {
+  padding-left: 18px;
+  position: relative;
+}
+
+.docx-view__li::before {
+  content: '•';
+  position: absolute;
+  left: 4px;
+}
+
+.docx-view__table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+}
+
+.docx-view__table td {
+  border: 1px solid #d1d5db;
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.docx-view__page .source-mark {
+  color: #111827;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .source-preview {
+    animation: none;
+  }
+}
+
+/* pdf.js text layer sizing (same rules as pdf.js's own viewer), so selection,
+   search marks and source highlights line up with the words on the page. */
+.doc-viewer__pdf-text-layer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+
+.doc-viewer__pdf-text-layer > :not(.markedContent),
+.doc-viewer__pdf-text-layer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.doc-viewer__pdf-text-layer .markedContent {
+  display: contents;
+}

@@ -105,39 +105,53 @@ export default function AppLayout() {
     }
   }, [sidebarWidth, sidebarCollapsed]);
 
+  // Drag the sidebar edge. The move and release are followed on the whole window,
+  // so the resize cursor always goes back to normal when the mouse is let go,
+  // even if it is let go outside the edge or outside the browser.
+  const stopResize = useRef<(() => void) | null>(null);
+
   const onResizeStart = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      stopResize.current?.();
       dragStart.current = { x: event.clientX, width: sidebarCollapsed ? 0 : sidebarWidth, collapsed: sidebarCollapsed };
       setResizing(true);
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const start = dragStart.current;
+        if (!start) return;
+        const next = start.width + (moveEvent.clientX - start.x);
+        if (next < SIDEBAR_HIDE_AT) {
+          // Hidden by dragging: it comes back at the normal width.
+          setSidebarCollapsed(true);
+          setSidebarWidth(SIDEBAR_DEFAULT);
+        } else {
+          setSidebarCollapsed(false);
+          setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(next))));
+        }
+      };
+      const onUp = () => stop();
+      const stop = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        window.removeEventListener('blur', onUp);
+        dragStart.current = null;
+        stopResize.current = null;
+        setResizing(false);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('blur', onUp);
+      stopResize.current = stop;
     },
     [sidebarCollapsed, sidebarWidth],
   );
 
-  const onResizeMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = dragStart.current;
-    if (!start) return;
-    const next = start.width + (event.clientX - start.x);
-    if (next < SIDEBAR_HIDE_AT) {
-      // Hidden by dragging: it comes back at the normal width.
-      setSidebarCollapsed(true);
-      setSidebarWidth(SIDEBAR_DEFAULT);
-    } else {
-      setSidebarCollapsed(false);
-      setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(next))));
-    }
-  }, []);
-
-  const onResizeEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragStart.current) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    dragStart.current = null;
-    setResizing(false);
-  }, []);
+  // Never leave the page stuck in "resizing" if the layout goes away mid-drag.
+  useEffect(() => () => stopResize.current?.(), []);
 
   const onResizeKey = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -304,9 +318,6 @@ export default function AppLayout() {
           tabIndex={0}
           title="Drag to resize. Double-click to reset."
           onPointerDown={onResizeStart}
-          onPointerMove={onResizeMove}
-          onPointerUp={onResizeEnd}
-          onPointerCancel={onResizeEnd}
           onDoubleClick={onResizeReset}
           onKeyDown={onResizeKey}
         />

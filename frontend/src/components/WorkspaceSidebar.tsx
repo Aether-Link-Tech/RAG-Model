@@ -76,6 +76,34 @@ export default function WorkspaceSidebar({
   const [historyOpen, setHistoryOpen] = useState(isChatRoute);
   const [collectionsOpen, setCollectionsOpen] = useState(isDocsRoute);
   const [menuOpen, setMenuOpen] = useState(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  // Close the account menu on a click outside it, or with Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (footerRef.current && !footerRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  // Close it when the page changes too.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatar_url]);
 
   // Adapt expanded sidebar sections to the active page context.
   useEffect(() => {
@@ -169,6 +197,21 @@ export default function WorkspaceSidebar({
     : collections;
 
   const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
+  const displayName = user?.full_name?.trim() || user?.email || 'Account';
+  const avatar = (size: 'sm' | 'lg') =>
+    user?.avatar_url && !avatarFailed ? (
+      <img
+        src={user.avatar_url}
+        alt=""
+        className={`ws-avatar ws-avatar--img${size === 'lg' ? ' ws-avatar--lg' : ''}`}
+        referrerPolicy="no-referrer"
+        onError={() => setAvatarFailed(true)}
+      />
+    ) : (
+      <span className={`ws-avatar${size === 'lg' ? ' ws-avatar--lg' : ''}`} aria-hidden="true">
+        {initials}
+      </span>
+    );
   const rawStoragePct =
     quota && quota.storage_limit > 0
       ? Math.min(100, Math.max(0, (quota.storage_used / quota.storage_limit) * 100))
@@ -462,7 +505,7 @@ export default function WorkspaceSidebar({
         )}
 
         {/* User Footer */}
-        <div className="ws-user-footer" style={{ position: 'relative' }}>
+        <div className="ws-user-footer" style={{ position: 'relative' }} ref={footerRef}>
           <button
             type="button"
             className="ws-user-footer__btn"
@@ -470,7 +513,7 @@ export default function WorkspaceSidebar({
             aria-haspopup="menu"
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <span className="ws-avatar" aria-hidden="true">{initials}</span>
+            {avatar('sm')}
             <span className="ws-user-meta">
               <span className="ws-user-name">{user?.full_name?.trim() || user?.email}</span>
               <span className="ws-user-role">
@@ -500,11 +543,32 @@ export default function WorkspaceSidebar({
                 border: '1px solid var(--ws-border-strong)',
                 borderRadius: 10,
                 padding: 4,
-                minWidth: 180,
+                minWidth: 220,
+                maxWidth: 'min(280px, calc(100vw - 24px))',
                 boxShadow: 'var(--shadow-float)',
                 zIndex: 50,
               }}
             >
+              <div className="ws-account-card">
+                {avatar('lg')}
+                <span className="ws-account-card__text">
+                  <span className="ws-account-card__name" title={displayName}>
+                    {displayName}
+                  </span>
+                  {user?.email && (
+                    <span className="ws-account-card__email" title={user.email}>
+                      {user.email}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div
+                style={{
+                  height: 1,
+                  background: 'var(--ws-border)',
+                  margin: '4px 6px',
+                }}
+              />
               <button
                 type="button"
                 role="menuitem"

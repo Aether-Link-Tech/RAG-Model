@@ -41,6 +41,10 @@ index or a wrong filter cannot expose a chunk.
 - `backend/tests/test_chunk_access_control.py`: the authorization check itself
 - `backend/tests/test_keyword_search.py`, `test_hybrid_search.py`: isolation per mode
 
-## Not covered
+## Other entry points
 
-`POST /api/v1/retrieval/keyword` and the chat pipeline do not accept these filters.
+- `POST /api/v1/retrieval/keyword` does not take these filters; it searches every chunk the caller may read.
+- Chat (`POST /api/v1/chat/ask`) takes the scope switches `include_private` / `include_public`. When the
+  question names documents (an @mention or a filename, `query_intent.resolve_mentioned_documents`), the search
+  is narrowed to those document ids; a follow-up keeps the documents of the previous turn. The ids are passed
+  as `document_ids` to the same retrieval, so every chunk still goes through `query_authorized_chunks`.

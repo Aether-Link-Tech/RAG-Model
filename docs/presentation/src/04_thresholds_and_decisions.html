@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style> td { padding: 10px 18px; } </style></head><body>
+<div class="eyebrow">How the system decides</div><div class="brand">AETHER LINK</div>
+<h1>Thresholds &amp; decisions</h1>
+<p class="sub">Distance = how far apart two meanings are (0 = identical). Similarity = 1 − distance.
+Values come from <span class="hl">backend/app/core/config.py</span> on develop.</p>
+<table>
+  <tr><th style="width:32%">Check</th><th style="width:22%">Threshold</th><th>What happens</th></tr>
+  <tr><td>What kind of question?</td><td><span class="pill p">router confidence ≥ 0.65</span></td><td>Chat, general, document question or refusal; below it the assistant asks to clarify</td></tr>
+  <tr><td>Is a passage relevant?</td><td><span class="pill">distance &lt; 0.55</span></td><td>Farther passages are dropped</td></tr>
+  <tr><td>Close to the best match?</td><td><span class="pill">best + 0.12</span></td><td>Passages far behind the best one are dropped (distractors)</td></tr>
+  <tr><td>Enough evidence?</td><td><span class="pill a">2 passages or 1 ≤ 0.5</span></td><td>Otherwise: <b>"not enough information"</b>, and the model is not even called</td></tr>
+  <tr><td>Context size</td><td><span class="pill">6 passages · 6,000 tokens</span></td><td>Closest passages first, cut at sentence ends; history gets its own 1,500 tokens</td></tr>
+  <tr><td>Comparing documents</td><td><span class="pill p">0.68 · 0.83</span></td><td>≥ 0.68 same topic; ≥ 0.83 they agree; otherwise they differ or contradict</td></tr>
+  <tr><td>Search results (search page)</td><td><span class="pill">similarity ≥ 0.5 · keyword ≥ 0.2</span></td><td>Weaker results are hidden; hybrid keeps a result if either side passes</td></tr>
+  <tr><td>Chunk size</td><td><span class="pill g">400 tokens · 80 overlap</span></td><td>Documents are split at sentence and paragraph boundaries</td></tr>
+  <tr><td>Near-duplicate upload</td><td><span class="pill r">≥ 50% similar</span></td><td>Upload refused (MinHash, 128 values, 3-word shingles)</td></tr>
+  <tr><td>Limits</td><td><span class="pill r">1 GB · 30 questions / min</span></td><td>Per file and per user; guests get 5 free questions a day</td></tr>
+</table>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

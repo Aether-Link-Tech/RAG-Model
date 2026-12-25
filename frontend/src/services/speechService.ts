@@ -1,9 +1,20 @@
-import api, { getErrorMessage } from './api';
+import api, { getErrorMessage, statusOf } from './api';
 import { MAX_AUDIO_UPLOAD_BYTES } from './config';
 
 export interface TranscriptionResponse {
   text: string;
   language: string | null;
+}
+
+/** A failed transcription; `status` is the HTTP status (undefined when the server could not be reached). */
+export class TranscriptionError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+  ) {
+    super(message);
+    this.name = 'TranscriptionError';
+  }
 }
 
 export interface TranscribeAudioOptions {
@@ -51,6 +62,34 @@ export async function transcribeAudio(
       language: data?.language ?? null,
     };
   } catch (err) {
-    throw new Error(getErrorMessage(err, 'Failed to transcribe audio. Please try again.'));
+    throw new TranscriptionError(getErrorMessage(err, 'Failed to transcribe audio. Please try again.'), statusOf(err));
+  }
+}
+
+export class SynthesisError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+  ) {
+    super(message);
+    this.name = 'SynthesisError';
+  }
+}
+
+/** One sentence of a live voice reply as WAV audio (POST /speech/synthesize, Kokoro on the server). */
+export async function synthesizeSpeech(
+  text: string,
+  options: { voice?: string; speed?: number; signal?: AbortSignal } = {},
+): Promise<ArrayBuffer> {
+  try {
+    const { data } = await api.post<ArrayBuffer>(
+      '/speech/synthesize',
+      { text, voice: options.voice, speed: options.speed ?? 1.0 },
+      { responseType: 'arraybuffer', signal: options.signal },
+    );
+    return data;
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    throw new SynthesisError('Voice reply failed.', status);
   }
 }

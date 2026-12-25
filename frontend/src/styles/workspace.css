@@ -351,40 +351,6 @@
   font-weight: 500;
 }
 
-.ws-thread-row__action {
-  flex-shrink: 0;
-  opacity: 0;
-  display: grid;
-  place-items: center;
-  border: 0;
-  background: transparent;
-  color: var(--ws-muted);
-  padding: 4px;
-  border-radius: 6px;
-  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.ws-thread-row__action:hover {
-  color: var(--ws-text);
-  background: var(--ws-hover);
-}
-
-.ws-thread-row:hover .ws-thread-row__action,
-.ws-thread-row:focus-within .ws-thread-row__action {
-  opacity: 1;
-}
-
-/* Touch screens have no hover: keep the buttons visible. */
-@media (hover: none) {
-  .ws-thread-row__action {
-    opacity: 1;
-  }
-}
-
-.ws-thread-row__del:hover {
-  color: var(--ws-red);
-}
-
 /* Bottom Storage Quota Card */
 .ws-quota-card {
   border-radius: 12px;
@@ -1807,44 +1773,6 @@
 .ws-allchats__meta {
   font-size: 12px;
   color: var(--ws-muted);
-}
-
-.ws-allchats__actions {
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-
-.ws-allchats__row:hover .ws-allchats__actions,
-.ws-allchats__row:focus-within .ws-allchats__actions {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .ws-allchats__actions {
-    opacity: 1;
-  }
-}
-
-.ws-allchats__action {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ws-muted);
-}
-
-.ws-allchats__action:hover {
-  background: var(--ws-surface-2, var(--ws-hover));
-  color: var(--ws-text);
-}
-
-.ws-allchats__action--danger:hover {
-  color: var(--ws-red);
 }
 
 .ws-allchats__empty {

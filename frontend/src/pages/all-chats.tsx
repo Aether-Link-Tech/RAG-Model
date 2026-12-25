@@ -2,13 +2,15 @@
 // Uses the chat list the sidebar already loads; no backend change.
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
-import { MessageSquare, PanelLeft, Pin, PinOff, Search, Trash2, X } from 'lucide-react';
+import { MessageSquare, PanelLeft, Pin, Search, X } from 'lucide-react';
 import { GlassToolbar } from '../components/glass';
 import ThemeToggle from '../components/ThemeToggle';
+import ChatMenu from '../components/ChatMenu';
 import NewChatButton from '../components/NewChatButton';
 import { Button } from '@/components/ui/button';
 import { useSession } from '../hooks/useSession';
 import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
+import { useChatOrganizer } from '../hooks/useChatOrganizer';
 import { relativeTime } from '../utils/format';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import type { ConversationSummary } from '../types';
@@ -17,7 +19,8 @@ export default function AllChatsPage() {
   const outlet = useOutletContext<WorkspaceContextValue | null>();
   const navigate = useNavigate();
   const { user } = useSession();
-  const { pinned, togglePin } = usePinnedChats(user?.id);
+  const { pinned } = usePinnedChats(user?.id);
+  const { unread, sections, sectionOf } = useChatOrganizer(user?.id);
   const [query, setQuery] = useState('');
   const conversations = useMemo(() => outlet?.conversations ?? [], [outlet?.conversations]);
 
@@ -36,8 +39,10 @@ export default function AllChatsPage() {
 
   const renderRow = (c: ConversationSummary, isPinned: boolean) => {
     const title = c.title || 'Untitled chat';
+    const isUnread = unread.includes(c.id);
+    const section = sections.find((s) => s.id === sectionOf[c.id]);
     return (
-      <li key={c.id} className="ws-allchats__row">
+      <li key={c.id} className={`ws-allchats__row${isUnread ? ' ws-allchats__row--unread' : ''}`}>
         <button type="button" className="ws-allchats__open" onClick={() => openChat(c.id)} title={title}>
           <span className="ws-allchats__icon" aria-hidden="true">
             {isPinned ? <Pin size={14} /> : <MessageSquare size={14} />}
@@ -48,29 +53,16 @@ export default function AllChatsPage() {
               {c.updated_at ? `Last message ${relativeTime(c.updated_at)}` : 'No messages yet'}
               {typeof c.message_count === 'number' &&
                 ` · ${c.message_count} ${c.message_count === 1 ? 'message' : 'messages'}`}
+              {section && ` · ${section.name}`}
             </span>
           </span>
+          {isUnread && <span className="chat-unread-dot" role="img" aria-label="Unread" />}
         </button>
-        <div className="ws-allchats__actions">
-          <button
-            type="button"
-            className="ws-allchats__action"
-            aria-label={isPinned ? `Unpin ${title}` : `Pin ${title}`}
-            title={isPinned ? 'Unpin' : 'Pin to top'}
-            onClick={() => togglePin(c.id)}
-          >
-            {isPinned ? <PinOff size={15} /> : <Pin size={15} />}
-          </button>
-          <button
-            type="button"
-            className="ws-allchats__action ws-allchats__action--danger"
-            aria-label={`Delete ${title}`}
-            title="Delete"
-            onClick={() => outlet?.requestDeleteConversation?.(c.id)}
-          >
-            <Trash2 size={15} />
-          </button>
-        </div>
+        <ChatMenu
+          chat={c}
+          userId={user?.id}
+          onDelete={(id) => outlet?.requestDeleteConversation?.(id)}
+        />
       </li>
     );
   };

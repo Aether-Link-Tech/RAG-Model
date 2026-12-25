@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
+import { splitSections, useChatOrganizer } from '../hooks/useChatOrganizer';
 import AetherMark from './AetherMark';
+import ChatRow from './ChatRow';
+import SectionHeading from './SectionHeading';
 import {
   Activity,
   Bell,
@@ -13,13 +16,10 @@ import {
   MessageSquare,
   MoreHorizontal,
   PanelLeftClose,
-  Pin,
-  PinOff,
   Plus,
   Search,
   Settings,
   ShieldAlert,
-  Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import LiveSearchResults from './LiveSearchResults';
@@ -143,59 +143,32 @@ export default function WorkspaceSidebar({
   const filteredConversations = q
     ? conversations.filter((c) => c.title.toLowerCase().includes(q))
     : conversations;
-  const { pinned, togglePin } = usePinnedChats(user?.id);
+  const { pinned } = usePinnedChats(user?.id);
+  const { unread, sections, sectionOf, setUnread } = useChatOrganizer(user?.id);
   const { pinnedItems, others } = splitPinned(filteredConversations, pinned);
+  const { groups, rest } = splitSections(others, sections, sectionOf);
+  // While searching, only sections with a match are shown.
+  const shownGroups = q ? groups.filter((g) => g.items.length > 0) : groups;
   // The sidebar shows the latest chats; "View all chats" opens the full list.
   const SIDEBAR_CHAT_LIMIT = 30;
-  const recentItems = others.slice(0, SIDEBAR_CHAT_LIMIT);
+  const recentItems = rest.slice(0, SIDEBAR_CHAT_LIMIT);
 
-  const renderChat = (c: ConversationSummary, isPinned: boolean) => {
-    const active = location.pathname === '/chat' && activeConversationId === c.id;
-    const title = c.title || 'Untitled chat';
-    return (
-      <div
-        key={c.id}
-        className={`ws-thread-row${active ? ' ws-thread-row--active' : ''}${isPinned ? ' ws-thread-row--pinned' : ''}`}
-      >
-        <button
-          type="button"
-          className="ws-thread-row__btn"
-          title={title}
-          onClick={() => {
-            onSelectConversation(c.id);
-            onCloseMobile();
-          }}
-        >
-          {isPinned && <Pin size={11} className="ws-thread-row__pin-mark" aria-hidden="true" />}
-          <span className="ws-thread-row__title">{title}</span>
-        </button>
-        <button
-          type="button"
-          className="ws-thread-row__action"
-          aria-label={isPinned ? `Unpin ${title}` : `Pin ${title}`}
-          title={isPinned ? 'Unpin' : 'Pin to top'}
-          onClick={(e) => {
-            e.stopPropagation();
-            togglePin(c.id);
-          }}
-        >
-          {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-        </button>
-        <button
-          type="button"
-          className="ws-thread-row__action ws-thread-row__del"
-          aria-label={`Delete ${title}`}
-          title="Delete"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDeleteConversation(c.id);
-          }}
-        >
-          <Trash2 size={13} />
-        </button>
-      </div>
-    );
-  };
+  const renderChat = (c: ConversationSummary) => (
+    <ChatRow
+      key={c.id}
+      chat={c}
+      userId={user?.id}
+      active={location.pathname === '/chat' && activeConversationId === c.id}
+      pinned={pinned.includes(c.id)}
+      unread={unread.includes(c.id)}
+      onOpen={(id) => {
+        setUnread(id, false);
+        onSelectConversation(id);
+        onCloseMobile();
+      }}
+      onDelete={onDeleteConversation}
+    />
+  );
   const filteredCollections = q
     ? collections.filter((c) => c.name.toLowerCase().includes(q))
     : collections;
@@ -362,11 +335,23 @@ export default function WorkspaceSidebar({
                     {pinnedItems.length > 0 && (
                       <>
                         <div className="ws-history__label">Pinned</div>
-                        {pinnedItems.map((c) => renderChat(c, true))}
-                        {recentItems.length > 0 && <div className="ws-history__label">Recent</div>}
+                        {pinnedItems.map(renderChat)}
                       </>
                     )}
-                    {recentItems.map((c) => renderChat(c, false))}
+                    {shownGroups.map(({ section, items }) => (
+                      <div key={section.id} role="group" aria-label={section.name}>
+                        <SectionHeading section={section} userId={user?.id} />
+                        {items.length > 0 ? (
+                          items.map(renderChat)
+                        ) : (
+                          <div className="ws-history__empty">No chats here</div>
+                        )}
+                      </div>
+                    ))}
+                    {recentItems.length > 0 && (pinnedItems.length > 0 || shownGroups.length > 0) && (
+                      <div className="ws-history__label">Recent</div>
+                    )}
+                    {recentItems.map(renderChat)}
                   </div>
                 )}
                 {conversations.length > 0 && (

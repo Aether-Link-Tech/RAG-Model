@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
 import ThemeToggle from '../components/ThemeToggle';
+import { useChatOrganizer } from '../hooks/useChatOrganizer';
 import EvidenceInspector from '../components/EvidenceInspector';
 import { Markdown } from '../components/Markdown';
 import {
@@ -122,6 +123,7 @@ export default function ChatPage() {
 
   const [conversationId, setConversationId] = useState<string | null>(conversationParam);
   const [title, setTitle] = useState('New chat');
+  const { titles } = useChatOrganizer(user?.id);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
 
@@ -386,7 +388,7 @@ export default function ChatPage() {
           >
             <PanelLeft size={16} />
           </button>
-          <span className="ws-topbar__title">{title}</span>
+          <span className="ws-topbar__title">{(conversationId && titles[conversationId]) || title}</span>
         </div>
         <div className="ws-topbar__actions">
           {outlet?.toggleSnow && (

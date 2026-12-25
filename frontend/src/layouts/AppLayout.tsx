@@ -16,6 +16,7 @@ import { UploadManagerProvider } from '../components/UploadManager';
 import UploadTray from '../components/UploadTray';
 import DeleteChatDialog from '../components/DeleteChatDialog';
 import { usePinnedChats } from '../hooks/usePinnedChats';
+import { useChatOrganizer } from '../hooks/useChatOrganizer';
 import { Snowfall } from '../components/ui/snowfall';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
@@ -81,7 +82,13 @@ export default function AppLayout() {
   const toast = useToast();
 
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [savedConversations, setConversations] = useState<ConversationSummary[]>([]);
+  const { titles, setUnread, forgetChat } = useChatOrganizer(user?.id);
+  // Show the user's own chat names everywhere the list is used.
+  const conversations = useMemo(
+    () => savedConversations.map((c) => (titles[c.id] ? { ...c, title: titles[c.id] } : c)),
+    [savedConversations, titles],
+  );
   const [quota, setQuota] = useState<UploadCheckResponse | null>(null);
   const [docHealth, setDocHealthState] = useState<{ busy: number; failed: number }>({ busy: 0, failed: 0 });
   const setDocHealth = useCallback((counts: { busy: number; failed: number }) => {
@@ -216,6 +223,11 @@ export default function AppLayout() {
 
   const activeConversationId = searchParams.get('c');
 
+  // Opening a chat marks it as read.
+  useEffect(() => {
+    if (activeConversationId) setUnread(activeConversationId, false);
+  }, [activeConversationId, setUnread]);
+
   const refreshSidebar = useCallback(async () => {
     const [cols, convs, check] = await Promise.allSettled([
       listCollections(),
@@ -256,6 +268,7 @@ export default function AppLayout() {
       await deleteConversation(id);
       setConversations((prev) => prev.filter((c) => c.id !== id));
       unpin(id);
+      forgetChat(id);
       if (activeConversationId === id) {
         navigate('/chat', { replace: true });
       }

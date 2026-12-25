@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AllChatsPage from './all-chats';
@@ -65,18 +66,21 @@ describe('All chats page', () => {
     expect(screen.getByText(/1 chat matches/i)).toBeInTheDocument();
   });
 
-  it('asks before deleting instead of deleting straight away', () => {
+  it('asks before deleting instead of deleting straight away', async () => {
     const ctx = renderPage({});
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Holiday plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Holiday plan' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     expect(ctx.requestDeleteConversation).toHaveBeenCalledWith('c3');
   });
 
-  it('moves a pinned chat to the Pinned section', () => {
+  it('moves a pinned chat to the Pinned section', async () => {
     renderPage({});
-    fireEvent.click(screen.getByRole('button', { name: 'Pin Holiday plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Holiday plan' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Pin/ }));
     const pinnedSection = screen.getByRole('region', { name: 'Pinned chats' });
     expect(within(pinnedSection).getByText('Holiday plan')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Unpin Holiday plan' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Holiday plan' }));
+    expect(await screen.findByRole('menuitem', { name: /^Unpin/ })).toBeInTheDocument();
   });
 });
 

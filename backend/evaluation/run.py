@@ -2,15 +2,17 @@
 
     python -m backend.evaluation.run                 # all suites, writes docs/EVALUATION.md
     python -m backend.evaluation.run --quick         # 15 questions, for a fast check
+    python -m backend.evaluation.run --report-only   # rebuild the report from docs/evaluation_results.json
 
 Uses the production pieces: services.text_chunking (live chunker), the real embedding model
-(nomic-embed-text through Ollama), cosine ChromaDB collections, and qa.prepare_from_passages /
-complete_answer with the real local LLM (settings.LLM_MODEL). Only the per-user database
-authorization is skipped: every document here belongs to one evaluation user.
+(settings.EMBEDDING_MODEL through Ollama), cosine ChromaDB collections, qa.prepare_from_passages /
+qa.answer, the intent router for follow-ups, and the configured LLM provider chain (services.llm).
+Only the per-user database authorization is skipped: every document here belongs to one
+evaluation user, so the run needs no database.
 
 Pipelines compared (FR-055):
   context-aware  relevance cut, evidence sufficiency, injection cleaning, multi-document
-                 handling, claim verification (the production defaults)
+                 handling, token-budgeted context, citation checks (the production path)
   standard       top-5 passages straight into the same prompt; no checks after the model
 """
 from __future__ import annotations
@@ -18,9 +20,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
+import re
 import statistics
+import subprocess
 import time
+import unicodedata
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,13 +35,72 @@ from pathlib import Path
 import chromadb
 
 from backend.app.core.config import settings
-from backend.app.services import grounded_prompt, llm, qa
+from backend.app.services import grounded_prompt, llm, qa, query_intent
 from backend.app.services.text_chunking import split_text
 from backend.app.services.context_window import Passage, select_passages
 from backend.app.services.embedding import embed_query, embed_texts
+from backend.app.services.query_rewriter import Turn
 from backend.evaluation.dataset import COMPARISONS, DOCUMENTS, FOLLOW_UPS, QUESTIONS, UNANSWERABLE
 
-REPORT = Path(__file__).resolve().parents[2] / "docs" / "EVALUATION.md"
+ROOT = Path(__file__).resolve().parents[2]
+REPORT = ROOT / "docs" / "EVALUATION.md"
+RESULTS = ROOT / "docs" / "evaluation_results.json"
+LATENCY_TARGET_S = 5.0
+
+
+# ------------------------------------------------------------------ LLM call log
+class _ProviderLog(logging.Handler):
+    """Counts which provider/model answered each LLM call and which ones failed over."""
+
+    _ANSWER = re.compile(r"^LLM answer from (\S+) \((.+?)\) in")
+    _FAILED = re.compile(r"^LLM provider (\S+) \((.+?)\) failed")
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.answered: Counter[str] = Counter()
+        self.failed: Counter[str] = Counter()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if m := self._ANSWER.match(message):
+            self.answered[f"{m.group(1)} {m.group(2)}"] += 1
+        elif m := self._FAILED.match(message):
+            self.failed[f"{m.group(1)} {m.group(2)}"] += 1
+
+
+@contextmanager
+def provider_log():
+    logger = logging.getLogger(llm.__name__)
+    handler, old_level = _ProviderLog(), logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        yield handler
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+
+
+def _answer_chain() -> list[str]:
+    """The configured providers and models, in the order services.llm tries them."""
+    chain = []
+    for name in [p.strip() for p in settings.LLM_PROVIDERS.split(",") if p.strip()]:
+        if name == "groq" and (settings.GROQ_API_KEY or settings.GROQ_API_KEYS):
+            models = [settings.GROQ_MODEL] + [m.strip() for m in settings.GROQ_FALLBACK_MODELS.split(",") if m.strip()]
+            chain += [f"groq {m}" for m in models]
+        elif name == "alibaba" and settings.ALIBABA_API_KEY:
+            chain.append(f"alibaba {settings.ALIBABA_MODEL}")
+        elif name == "ollama":
+            chain.append(f"ollama {settings.LLM_MODEL}")
+    return chain
+
+
+def _git_commit() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                              text=True, timeout=10).stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
 
 
 # ------------------------------------------------------------------ index + retrieve
@@ -61,8 +127,13 @@ class Index:
                 for cid, doc, meta, dist in zip(res["ids"][0], res["documents"][0], res["metadatas"][0], res["distances"][0])]
 
 
+def _norm(text: str) -> str:
+    """Case- and space-insensitive form: NFKC turns narrow / no-break spaces into plain ones."""
+    return " ".join(unicodedata.normalize("NFKC", text).split()).lower()
+
+
 def _has(text: str, phrase: str) -> bool:
-    return phrase.lower() in text.lower()
+    return _norm(phrase) in _norm(text)
 
 
 def _pct(values: list[float], q: float) -> float:
@@ -130,9 +201,9 @@ async def answer_standard(index: Index, question: str) -> Outcome:
     return Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources], seconds, 0)
 
 
-async def _safe(fn, index, question) -> Outcome:
+async def _safe(fn, *args) -> Outcome:
     try:
-        return await fn(index, question)
+        return await fn(*args)
     except Exception as exc:  # counted as failures (FR-054)
         return Outcome("", False, [], 0.0, 0, error=f"{type(exc).__name__}: {exc}"[:200])
 
@@ -190,17 +261,53 @@ async def multi_doc_eval() -> dict:
             "both_documents_used": sum(r["both_documents_used"] for r in rows) / n, "rows": rows}
 
 
+async def answer_follow_up(index: Index, first: str, follow: str) -> tuple[Outcome, dict]:
+    """The chat's follow-up path without the database (mirrors qa.prepare).
+
+    The first question is answered, then the intent router sees it as history together with the
+    document inventory and writes the standalone search query; the follow-up is answered with
+    that query and the history, as POST /chat/ask does.
+    """
+    first_out = await answer_context_aware(index, first)
+    history = [Turn(question=first, answer=first_out.answer,
+                    documents=tuple(dict.fromkeys(s["document_name"] for s in first_out.sources)),
+                    intent=query_intent.QueryIntent.DOCUMENT_QUERY.value)]
+    inventory = query_intent.DocumentInventory(accessible_count=len(DOCUMENTS), filenames=tuple(DOCUMENTS))
+    start = time.perf_counter()
+    decision = await query_intent.route_query(None, None, follow, history=history, inventory=inventory)
+    search_query = decision.retrieval_query(follow)
+    is_followup = (decision.uses_history and decision.reason != "disabled") or qa._is_followup_reformat(follow)
+    if is_followup and not decision.standalone_query:
+        search_query = f"{first}\n{follow}"
+    prompt_question = search_query
+    if is_followup and follow.strip().lower() not in search_query.lower():
+        prompt_question = f"{search_query}\n\nFollow-up instruction (follow this format/request): {follow.strip()}"
+    k = settings.QA_MULTIDOC_FETCH if qa.multi_doc.is_comparison(search_query) else settings.QA_RETRIEVAL_K
+    found = [p for p in await index.search(search_query, k) if p.distance < settings.QA_MAX_DISTANCE]
+    prepared = qa.prepare_from_passages(prompt_question, found, history=history if is_followup else ())
+    result = await qa.answer(prepared)
+    out = Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources],
+                  time.perf_counter() - start, 0)
+    return out, {"intent": decision.intent.value, "standalone_query": decision.standalone_query,
+                 "used_history": is_followup}
+
+
 async def follow_up_eval(index: Index) -> dict:
     rows = []
     for first, follow, expect in FOLLOW_UPS:
         alone = await _safe(answer_context_aware, index, follow)
-        with_history = await _safe(answer_context_aware, index, f"{first} {follow}")
+        try:
+            chat, route = await answer_follow_up(index, first, follow)
+        except Exception as exc:
+            chat, route = Outcome("", False, [], 0.0, 0, error=f"{type(exc).__name__}: {exc}"[:200]), {}
         rows.append({"first": first, "follow_up": follow, "expect": expect,
                      "alone_correct": not alone.insufficient and _has(alone.answer, expect),
-                     "with_history_correct": not with_history.insufficient and _has(with_history.answer, expect)})
+                     "chat_path_correct": not chat.insufficient and _has(chat.answer, expect),
+                     "intent": route.get("intent"), "standalone_query": route.get("standalone_query"),
+                     "answer": chat.answer[:200], "error": chat.error})
     n = len(rows)
     return {"scenarios": n, "follow_up_alone": sum(r["alone_correct"] for r in rows) / n,
-            "follow_up_with_history": sum(r["with_history_correct"] for r in rows) / n, "rows": rows}
+            "follow_up_chat_path": sum(r["chat_path_correct"] for r in rows) / n, "rows": rows}
 
 
 # ------------------------------------------------------------------ report
@@ -208,22 +315,51 @@ def _p(x: float) -> str:
     return f"{x * 100:.0f}%"
 
 
+def _cell(text) -> str:
+    return str(text or "").replace("|", "\\|").replace("\n", " ")
+
+
 def write_report(res: dict) -> None:
     r, ca, st, md, fu, perf = res["retrieval"], res["context_aware"], res["standard"], res["multi_doc"], res["follow_up"], res["performance"]
+    chain = res.get("answer_chain") or [res.get("llm", "unknown")]
+    calls = res.get("llm_calls") or {}
+    answered, failed = calls.get("answered", {}), calls.get("failed", {})
+    total_failed = sum(failed.values())
+    n_ans, n_unans = len(ca["rows"]), len(ca["unanswerable"])
+    minutes = res.get("duration_s", 0) / 60
+
+    if answered:
+        by_model = ", ".join(f"`{m}` {c}" for m, c in sorted(answered.items(), key=lambda x: -x[1]))
+        behaviour = f"LLM calls answered per model: {by_model}."
+        if total_failed:
+            by_fail = ", ".join(f"`{m}` {c}" for m, c in sorted(failed.items(), key=lambda x: -x[1]))
+            behaviour += (f" Calls that hit a rate limit or error and moved to the next model: {by_fail}. "
+                          "Latency below includes those retries.")
+    else:
+        behaviour = "Not recorded for this run."
+
     lines = [
         "# RAG Evaluation Report (EP-10: FR-052 – FR-056)",
         "",
-        f"Generated {res['generated']} by `python -m backend.evaluation.run`. Models: LLM `{res['llm']}`, "
-        f"embeddings `{res['embedding']}`, both local through Ollama on a CPU-only host. "
-        f"Corpus: {len(DOCUMENTS)} IT-policy documents ({perf['chunks']} chunks), {r['questions']} answerable "
-        f"questions with known answers, {len(UNANSWERABLE)} unanswerable questions, {md['scenarios']} comparison "
-        f"scenarios, {fu['scenarios']} follow-up scenarios (`backend/evaluation/dataset.py`).",
+        f"Run on {res['generated']} with `python -m backend.evaluation.run`, code at commit `{res.get('commit', 'unknown')}`"
+        + (f", in {minutes:.0f} minutes" if minutes else "") + ".",
+        "Raw results: [`evaluation_results.json`](evaluation_results.json).",
+        "",
+        "## Setup",
+        "",
+        "| Item | Value |", "| --- | --- |",
+        "| Answer models (tried in order) | " + " → ".join(f"`{c}`" for c in chain) + " |",
+        f"| Embeddings | `{res['embedding']}` through Ollama |",
+        "| Vector store | In-memory ChromaDB, cosine distance. No database: every document belongs to one evaluation user, so the RLS re-check is not part of this run |",
+        f"| Corpus | {len(DOCUMENTS)} IT-policy documents ({perf['chunks']} chunks) from `backend/evaluation/dataset.py` |",
+        f"| Questions | {n_ans} answerable with known answers, {n_unans} unanswerable, {md['scenarios']} comparison scenarios, {fu['scenarios']} follow-up scenarios |",
+        f"| Provider behaviour | {behaviour} |",
         "",
         "## Retrieval quality (FR-052)",
         "",
         "A chunk is relevant when it belongs to the right document and contains the answer phrase. "
         f"Each question has {r['avg_relevant_chunks']:.1f} relevant chunk(s) on average, so P@5 cannot exceed about "
-        f"{min(1, r['avg_relevant_chunks'] / 5):.2f}; recall and MRR are the meaningful numbers here.",
+        f"{min(1, r['avg_relevant_chunks'] / 5):.2f}; recall and MRR are the meaningful numbers.",
         "",
         "| Metric | Value |", "| --- | --- |",
         f"| Hit@1 (best chunk is relevant) | {r['Hit@1']:.2f} |",
@@ -234,9 +370,11 @@ def write_report(res: dict) -> None:
         "",
         "## Answer quality: standard vs context-aware RAG (FR-053, FR-055)",
         "",
-        "Same questions, same retrieval and the same model. *Standard* sends the top 5 passages to the prompt and "
-        "returns the model's answer. *Context-aware* is the production pipeline: relevance cut, evidence "
-        "sufficiency, injection cleaning, multi-document handling and claim verification.",
+        "Same questions, same retrieval, same models. *Standard* sends the top 5 passages to the prompt and returns "
+        "the model's answer. *Context-aware* is the production answering path (`qa.prepare_from_passages` + "
+        "`qa.answer`): relevance cut, evidence sufficiency, injection cleaning, multi-document handling, "
+        "token-budgeted context and citation checks. An answer counts as correct when it contains the expected "
+        "fact (case, spacing and Unicode space variants ignored).",
         "",
         "| Metric | Standard | Context-aware | Better |", "| --- | --- | --- | --- |",
     ]
@@ -248,87 +386,113 @@ def write_report(res: dict) -> None:
         ("Answers containing unsupported statements", "answers_with_unsupported", False),
         ("False refusal on answerable questions", "false_refusals", False),
     ]
-    wins = 0
+    wins = ties = 0
     for label, key, higher in rows:
         a, b = st[key], ca[key]
         better = "context-aware" if (b > a if higher else b < a) else ("same" if a == b else "standard")
         wins += better == "context-aware"
+        ties += better == "same"
         lines.append(f"| {label} | {_p(a)} | {_p(b)} | {better} |")
     lines += [
         f"| Answer latency P50 / P95 | {st['answer_p50_s']:.1f} s / {st['answer_p95_s']:.1f} s | "
         f"{ca['answer_p50_s']:.1f} s / {ca['answer_p95_s']:.1f} s | {'context-aware' if ca['answer_p95_s'] < st['answer_p95_s'] else 'standard'} |",
         "",
-        f"Context-aware RAG is better on **{wins} of {len(rows)}** quality metrics "
-        f"(story target: at least 3).",
+        f"Context-aware is better on {wins} of the {len(rows)} quality metrics and equal on {ties} "
+        "(story target: better on at least 3).",
+        "",
+        "Wrong or refused answers (context-aware):",
+        "",
+    ]
+    misses = [x for x in ca["rows"] if not x["correct"]]
+    lines += [f"- {x['question']} → " + ("refused" if x["refused"] else f"*{_cell(x['answer'][:200])}*")
+              for x in misses] or ["- none"]
+    p95_note = (f"P95 is above the {LATENCY_TARGET_S:.0f} s target."
+                if ca["answer_p95_s"] > LATENCY_TARGET_S else f"P95 meets the {LATENCY_TARGET_S:.0f} s target.")
+    if total_failed and ca["answer_p95_s"] > LATENCY_TARGET_S:
+        p95_note += (f" {total_failed} calls were rate-limited or failed and waited for retries before the next "
+                     "model answered; that waiting is included.")
+    lines += [
         "",
         "## Performance (FR-054)",
         "",
         "| Measure | Value | Target |", "| --- | --- | --- |",
-        f"| Query latency P50 / P95 (full answer, context-aware) | {ca['answer_p50_s']:.1f} s / {ca['answer_p95_s']:.1f} s | P95 < 5 s |",
-        f"| Retrieval latency P50 / P95 | {r['retrieval_p50_s'] * 1000:.0f} ms / {r['retrieval_p95_s'] * 1000:.0f} ms | |",
+        f"| Query latency P50 / P95 (full answer, context-aware) | {ca['answer_p50_s']:.1f} s / {ca['answer_p95_s']:.1f} s | P95 < {LATENCY_TARGET_S:.0f} s |",
+        f"| Retrieval latency P50 / P95 (query embedding + search) | {r['retrieval_p50_s'] * 1000:,.0f} ms / {r['retrieval_p95_s'] * 1000:,.0f} ms | |",
         f"| Document processing (chunk + embed), mean / max | {perf['processing_mean_s']:.2f} s / {perf['processing_max_s']:.2f} s | < 2 min per document |",
-        f"| Failure rate | {_p(ca['failure_rate'])} | < 2% |",
+        f"| Failure rate, context-aware | {_p(ca['failure_rate'])} ({ca['failures']} of {n_ans + n_unans} questions) | < 2% |",
+        f"| Failure rate, standard | {_p(st['failure_rate'])} ({st['failures']} of {n_ans + n_unans} questions) | |",
+        "",
+        p95_note,
         "",
         "## Multi-document reasoning and follow-ups (FR-056)",
         "",
         "| Measure | Value |", "| --- | --- |",
         f"| Comparison relation correct (agree / contradict) | {md['relation_accuracy'] * md['scenarios']:.0f} / {md['scenarios']} |",
         f"| Both documents used in the comparison | {md['both_documents_used'] * md['scenarios']:.0f} / {md['scenarios']} |",
-        f"| Follow-up answered when asked alone (no memory yet) | {fu['follow_up_alone'] * fu['scenarios']:.0f} / {fu['scenarios']} |",
-        f"| Follow-up answered with the previous question included | {fu['follow_up_with_history'] * fu['scenarios']:.0f} / {fu['scenarios']} |",
+        f"| Follow-up answered when sent on its own (no history) | {fu['follow_up_alone'] * fu['scenarios']:.0f} / {fu['scenarios']} |",
+        f"| Follow-up answered through the chat path (router rewrite + history) | {fu.get('follow_up_chat_path', 0) * fu['scenarios']:.0f} / {fu['scenarios']} |",
         "",
-        "Follow-ups such as \"And elsewhere?\" need conversation memory and question rewriting "
-        "(FR-037 / FR-038, Sprint 3, Musaab). The second row shows the gain to expect once they land; this "
-        "suite will measure them unchanged.",
+        "Chat path: the first question is answered, then the intent router receives it as history with the "
+        "document list and writes a standalone search query; the follow-up is answered from that query with the "
+        "history in the prompt, as `POST /chat/ask` does (without the database).",
         "",
-        "## Details",
-        "",
-        "Wrong or refused answers (context-aware):",
-        "",
+        "| Follow-up | Search query written by the router | Correct |", "| --- | --- | --- |",
     ]
-    misses = [x for x in ca["rows"] if not x["correct"]]
-    lines += [f"- {x['question']} → {'refused' if x['refused'] else x['answer'][:160]!r}" for x in misses] or ["- none"]
-    lines += ["", "Comparison scenarios:", ""]
-    lines += [f"- {x['question']} → expected **{x['expected']}**, got **{x['got']}**" for x in md["rows"]]
-    quoted = [x for x in ca["rows"] if x["answer"].startswith("According to") and not x["correct"]]
+    lines += [f"| {_cell(x['first'])} → {_cell(x['follow_up'])} | {_cell(x.get('standalone_query')) or '(original kept)'} | "
+              f"{'yes' if x.get('chat_path_correct') else 'no'} |" for x in fu["rows"]]
+    lines += ["", "Comparison scenarios:", "", "| Question | Expected | Got |", "| --- | --- | --- |"]
+    lines += [f"| {_cell(x['question'])} | {x['expected']} | {x['got']} |" for x in md["rows"]]
     lines += [
         "",
-        "## Known limitations",
+        "## Reading these numbers",
         "",
-        f"- **P95 latency {ca['answer_p95_s']:.1f} s vs the 5 s target.** The model runs on CPU only; the median is "
-        f"{ca['answer_p50_s']:.1f} s. A GPU (or a smaller model) is needed to meet the target for every question.",
-        "- **Follow-up questions** depend on conversation memory and question rewriting (FR-037 / FR-038), "
-        "which are not built yet; the follow-up rows above measure the baseline.",
-        f"- **Quoted fallback** (used when the model declines although a source sentence matches) quoted the wrong "
-        f"sentence {len(quoted)} time(s): " + ("; ".join(repr(x["question"]) for x in quoted) or "none") +
-        ". Such answers are marked uncertain and quote the document verbatim, so the error is visible to the reader.",
-        "- The corpus is small (12 documents, one chunk each); results on long multi-chunk documents may differ.",
+        f"- The corpus is small ({len(DOCUMENTS)} documents, {perf['chunks']} chunks). OCR quality is measured "
+        "separately in [OCR_ACCURACY_ADAPTIVE.md](OCR_ACCURACY_ADAPTIVE.md).",
+    ]
+    if len(answered) > 1:
+        lines.append("- Answers come from more than one model because of rate limits or errors (see Setup). "
+                     "A paid tier or extra `GROQ_API_KEYS` entries give a single-model run and lower latency.")
+    lines += [
+        "- One run, no repeats: hosted models are not fully deterministic, so expect small changes between runs.",
         "",
-        "Raw results: `docs/evaluation_results.json`. Regenerate this report without re-running: "
-        "`python -m backend.evaluation.run --report-only`.",
+        "## Re-running",
+        "",
+        "```bash",
+        "conda run -n rag-model python -m backend.evaluation.run           # full run",
+        "conda run -n rag-model python -m backend.evaluation.run --quick   # 15 questions",
+        "```",
+        "",
+        "The run needs an LLM provider key (`GROQ_API_KEY` or `ALIBABA_API_KEY`) and Ollama with the embedding "
+        "model. It uses an in-memory Chroma and touches no database. `--report-only` rebuilds this file from the "
+        "JSON.",
         "",
     ]
     REPORT.write_text("\n".join(lines), encoding="utf-8")
 
 
 async def main(quick: bool) -> dict:
+    started = time.perf_counter()
     questions = QUESTIONS[:15] if quick else QUESTIONS
-    index = Index("eval")
-    await index.add(DOCUMENTS)
-    res = {"generated": time.strftime("%Y-%m-%d %H:%M"), "llm": settings.LLM_MODEL, "embedding": settings.EMBEDDING_MODEL}
-    res["performance"] = {"chunks": index.col.count(), "processing_mean_s": statistics.mean(index.processing_seconds),
-                          "processing_max_s": max(index.processing_seconds)}
-    print("retrieval...", flush=True)
-    res["retrieval"] = await retrieval_metrics(index, questions)
-    print("answers (context-aware)...", flush=True)
-    res["context_aware"] = await answer_quality(index, questions, "context-aware")
-    print("answers (standard)...", flush=True)
-    res["standard"] = await answer_quality(index, questions, "standard")
-    print("multi-document...", flush=True)
-    res["multi_doc"] = await multi_doc_eval()
-    print("follow-ups...", flush=True)
-    res["follow_up"] = await follow_up_eval(index)
-    (REPORT.parent / "evaluation_results.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
+    res = {"generated": time.strftime("%Y-%m-%d %H:%M"), "commit": _git_commit(),
+           "answer_chain": _answer_chain(), "embedding": settings.EMBEDDING_MODEL}
+    with provider_log() as calls:
+        index = Index("eval")
+        await index.add(DOCUMENTS)
+        res["performance"] = {"chunks": index.col.count(), "processing_mean_s": statistics.mean(index.processing_seconds),
+                              "processing_max_s": max(index.processing_seconds)}
+        print("retrieval...", flush=True)
+        res["retrieval"] = await retrieval_metrics(index, questions)
+        print("answers (context-aware)...", flush=True)
+        res["context_aware"] = await answer_quality(index, questions, "context-aware")
+        print("answers (standard)...", flush=True)
+        res["standard"] = await answer_quality(index, questions, "standard")
+        print("multi-document...", flush=True)
+        res["multi_doc"] = await multi_doc_eval()
+        print("follow-ups...", flush=True)
+        res["follow_up"] = await follow_up_eval(index)
+    res["llm_calls"] = {"answered": dict(calls.answered), "failed": dict(calls.failed)}
+    res["duration_s"] = round(time.perf_counter() - started)
+    RESULTS.write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
     write_report(res)
     return res
 
@@ -339,7 +503,7 @@ if __name__ == "__main__":
     parser.add_argument("--report-only", action="store_true", help="rewrite the report from docs/evaluation_results.json")
     args = parser.parse_args()
     if args.report_only:
-        out = json.loads((REPORT.parent / "evaluation_results.json").read_text(encoding="utf-8"))
+        out = json.loads(RESULTS.read_text(encoding="utf-8"))
         write_report(out)
     else:
         out = asyncio.run(main(args.quick))

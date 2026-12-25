@@ -50,7 +50,7 @@ Defined in `src/App.tsx`; guards in `src/routes/guards.tsx`.
 | `/chat` | `pages/chat.tsx`: ask your documents, conversations, @mention a document, upload from the chat (`UploadPanel`), voice input | Signed in (`RequireAuth`) |
 | `/documents` | `pages/documents.tsx`: upload, live search, collections, retry, publish, delete | Signed in |
 | `/documents/:documentId/view` | `pages/document-viewer.tsx`: safe preview (PDF, image, text) | Signed in |
-| `/admin/users` | `pages/user-health.tsx`: per-user health, wipe, un-quarantine, OCR outcomes | Admins (`RequireAdmin`) |
+| `/admin/users` | `pages/user-health.tsx`: per-user health, storage limit, wipe, un-quarantine, OCR outcomes | Admins (`RequireAdmin`) |
 | `/admin/audit` | `pages/audit-log.tsx`: audit log | Admins |
 | `/admin/chromadb` | `pages/chromadb-admin.tsx`: vector store status, collections, integrity | Admins |
 
@@ -73,7 +73,7 @@ token from `services/session.ts`; a 401 triggers one silent refresh (`POST /auth
 | `searchService` | Documents (live search) | `POST /retrieval/live` |
 | `speechService` | Chat composer (microphone) | `POST /speech/transcribe` |
 | `publicService` | Landing page | `GET /public/documents`, `GET /public/limits`, `POST /public/ask` |
-| `adminService` | Admin pages | `GET /admin/audit-log`, `GET /admin/users`, `GET /admin/users/health`, `POST /admin/users/{id}/wipe`, `POST /admin/users/{id}/unquarantine`, `PATCH /admin/documents/{id}/showcase`, `/admin/chromadb/*` (status, reconnect, collections, integrity, documents, bulk delete and download) |
+| `adminService` | Admin pages | `GET /admin/audit-log`, `GET /admin/users`, `GET /admin/users/health`, `POST /admin/users/{id}/wipe`, `POST /admin/users/{id}/unquarantine`, `PUT /admin/users/{id}/storage-limit`, `PATCH /admin/documents/{id}/showcase`, `/admin/chromadb/*` (status, reconnect, collections, integrity, documents, bulk delete and download) |
 
 The full endpoint list is in [docs/API_REFERENCE.md](../docs/API_REFERENCE.md); the chat stream format is in
 [docs/API_CHAT.md](../docs/API_CHAT.md).
@@ -108,7 +108,7 @@ The full endpoint list is in [docs/API_REFERENCE.md](../docs/API_REFERENCE.md); 
 - **Voice input:** `useVoiceRecorder` records in the browser and `speechService.transcribeAudio` sends the clip to
   `POST /speech/transcribe`; the text lands in the composer.
 - **Preview:** `document-viewer.tsx` loads `GET /documents/{id}/content` (the safe preview copy) and picks the PDF,
-  image or text viewer.
+  image or text viewer; the PDF and text viewers have a Lens magnifier toggle.
 
 ## Upgrade slots
 

@@ -1,34 +1,34 @@
 {
-  "generated": "2026-12-08 12:59",
+  "generated": "2026-12-25 03:36",
   "llm": "qwen2.5:3b",
   "embedding": "nomic-embed-text",
   "performance": {
     "chunks": 12,
-    "processing_mean_s": 0.12325260074188311,
-    "processing_max_s": 0.9761244580149651
+    "processing_mean_s": 2.7724090583312013,
+    "processing_max_s": 12.46775459998753
   },
   "retrieval": {
     "questions": 53,
-    "P@5": 0.20000000000000004,
-    "P@10": 0.10000000000000002,
+    "P@5": 0.1999999999999999,
+    "P@10": 0.09999999999999995,
     "R@5": 1.0,
     "MRR": 0.9440251572327044,
     "Hit@1": 0.9056603773584906,
     "avg_relevant_chunks": 1.0,
-    "retrieval_p50_s": 0.033967833034694195,
-    "retrieval_p95_s": 0.052168124821037054
+    "retrieval_p50_s": 1.588138799997978,
+    "retrieval_p95_s": 2.423142099985853
   },
   "context_aware": {
     "mode": "context-aware",
-    "accuracy": 0.9433962264150944,
-    "citation_accuracy": 0.9622641509433962,
-    "false_refusals": 0.018867924528301886,
+    "accuracy": 0.9811320754716981,
+    "citation_accuracy": 1.0,
+    "false_refusals": 0.0,
     "unsupported_statements_in_answers": 0,
     "answers_with_unsupported": 0.0,
     "correct_refusal_unanswerable": 1.0,
     "hallucinated_unanswerable": 0.0,
-    "answer_p50_s": 2.6804690409917384,
-    "answer_p95_s": 5.195427458966151,
+    "answer_p50_s": 6.2421815999550745,
+    "answer_p95_s": 8.527858400018886,
     "failures": 0,
     "failure_rate": 0.0,
     "rows": [
@@ -38,7 +38,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.72,
+        "seconds": 4.66,
         "answer": "Passwords must be at least 14 characters long [1].",
         "error": null
       },
@@ -48,8 +48,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.16,
-        "answer": "Passwords must be changed every 180 days. [1]",
+        "seconds": 3.15,
+        "answer": "Passwords must be changed every 180 days [1].",
         "error": null
       },
       {
@@ -58,8 +58,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.42,
-        "answer": "The last 5 passwords cannot be reused. [1]",
+        "seconds": 2.39,
+        "answer": "The last 5 passwords cannot be reused [1].",
         "error": null
       },
       {
@@ -68,8 +68,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.66,
-        "answer": "After too many failed sign-in attempts, the account is locked for 15 minutes. [1]",
+        "seconds": 3.09,
+        "answer": "After 5 failed sign-in attempts, the account is locked for 15 minutes [1].",
         "error": null
       },
       {
@@ -78,7 +78,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.2,
+        "seconds": 2.79,
         "answer": "The approved authenticator app is Microsoft Authenticator [2].",
         "error": null
       },
@@ -88,8 +88,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.03,
-        "answer": "At the IT Service Desk with a valid university ID card. [1]",
+        "seconds": 2.82,
+        "answer": "Lost passwords are reset at the IT Service Desk with a valid university ID card [1].",
         "error": null
       },
       {
@@ -98,8 +98,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.42,
-        "answer": "Staff may work remotely up to two days per week [1].",
+        "seconds": 3.08,
+        "answer": "Staff may work remotely up to two days per week with their line manager's written approval [1].",
         "error": null
       },
       {
@@ -108,18 +108,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.68,
-        "answer": "According to Remote Work Policy.txt: \"Remote work is not available during the first three months of employment\" [1].",
+        "seconds": 3.74,
+        "answer": "No, new employees cannot work remotely during their first three months of employment [1].",
         "error": null
       },
       {
         "question": "What is the name of the university VPN?",
-        "correct": false,
-        "cited_correct": false,
+        "correct": true,
+        "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.09,
-        "answer": "According to Network and WiFi Access.txt: \"Staff and students connect to the Wi-Fi network named FIU-Secure using their university account\" [1].",
+        "seconds": 2.86,
+        "answer": "The university VPN is called FIU-Connect [5].",
         "error": null
       },
       {
@@ -128,7 +128,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.06,
+        "seconds": 4.63,
         "answer": "The core hours for remote staff are 10:00 to 15:00 [1].",
         "error": null
       },
@@ -138,8 +138,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.64,
-        "answer": "At least 10 working days in advance [1]",
+        "seconds": 8.68,
+        "answer": "Remote work from outside the country requires approval from Human Resources at least 10 working days in advance [1].",
         "error": null
       },
       {
@@ -148,8 +148,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.05,
-        "answer": "Full-time staff receive 24 days of paid annual leave per calendar year. [1]",
+        "seconds": 5.51,
+        "answer": "Full-time staff receive 24 days of paid annual leave per calendar year [1].",
         "error": null
       },
       {
@@ -158,7 +158,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.62,
+        "seconds": 7.59,
         "answer": "Up to 5 unused leave days can be carried over to the next year [1].",
         "error": null
       },
@@ -168,18 +168,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.34,
-        "answer": "Up to 5 unused leave days can be carried over to the next year and must be used by 31 March. [1]",
+        "seconds": 6.73,
+        "answer": "Carried-over leave must be used by 31 March [1].",
         "error": null
       },
       {
         "question": "When do I need a medical report for sick leave?",
-        "correct": false,
+        "correct": true,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.87,
-        "answer": "Staff must inform their line manager before 09:30 on the first day of sickness [1].",
+        "seconds": 7.09,
+        "answer": "A medical report is required for sick leave of more than 3 consecutive days [1].",
         "error": null
       },
       {
@@ -188,8 +188,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.74,
-        "answer": "Staff must inform their line manager before 09:30 on the first day of sickness. [1]",
+        "seconds": 7.1,
+        "answer": "You must inform your line manager before 09:30 on the first day of sickness [1].",
         "error": null
       },
       {
@@ -198,8 +198,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.65,
-        "answer": "A data incident must be reported within 24 hours of discovery [1].",
+        "seconds": 7.82,
+        "answer": "A suspected data incident must be reported to the IT Security Office within 24 hours of discovery [1].",
         "error": null
       },
       {
@@ -208,8 +208,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.2,
-        "answer": "[1] The email address to report a security incident is security@fiu.example or by calling extension 4400.",
+        "seconds": 7.82,
+        "answer": "You should report a security incident by emailing security@fiu.example [1].",
         "error": null
       },
       {
@@ -218,8 +218,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.35,
-        "answer": "No, affected devices must be disconnected from the network but must not be switched off, so evidence is preserved. [3]",
+        "seconds": 5.53,
+        "answer": "No, you should not switch off a compromised computer; affected devices must be disconnected from the network but must not be switched off so that evidence is preserved [3].",
         "error": null
       },
       {
@@ -228,8 +228,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 0.8,
-        "answer": "According to Data Incident Response.txt: \"If personal data is affected, the Data Protection Officer notifies the national authority within 72 hours\" [1].",
+        "seconds": 7.73,
+        "answer": "The national authority is notified within 72 hours [1].",
         "error": null
       },
       {
@@ -238,8 +238,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.3,
-        "answer": "The Information Security Committee reviews the written incident report. [1]",
+        "seconds": 7.81,
+        "answer": "The written incident report is reviewed by the Information Security Committee [1].",
         "error": null
       },
       {
@@ -248,8 +248,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.69,
-        "answer": "Flights shorter than 6 hours are booked in economy class. [1]",
+        "seconds": 6.97,
+        "answer": "Short flights are booked in economy class [1].",
         "error": null
       },
       {
@@ -258,8 +258,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.44,
-        "answer": "The hotel limit in capital cities is 150 euros [1].",
+        "seconds": 7.36,
+        "answer": "The hotel limit in capital cities is 150 euros per night [1].",
         "error": null
       },
       {
@@ -268,8 +268,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.3,
-        "answer": "The daily meal allowance is 45 euros. [1]",
+        "seconds": 7.03,
+        "answer": "The daily meal allowance on business trips is 45 euros [1].",
         "error": null
       },
       {
@@ -278,8 +278,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.45,
-        "answer": "You have to submit an expense claim within 30 days after the trip [1].",
+        "seconds": 5.58,
+        "answer": "You must submit expense claims within 30 days after the trip [1].",
         "error": null
       },
       {
@@ -288,8 +288,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.18,
-        "answer": "According to Travel and Expenses Policy.txt: \"Alcohol is never reimbursed\" [1].",
+        "seconds": 8.53,
+        "answer": "No, alcohol is never reimbursed [1].",
         "error": null
       },
       {
@@ -298,8 +298,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.86,
-        "answer": "Every 4 years [1]",
+        "seconds": 7.57,
+        "answer": "Staff laptops are replaced every 4 years [1].",
         "error": null
       },
       {
@@ -308,8 +308,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.75,
-        "answer": "A lost or stolen laptop must be reported to the IT Service Desk within 2 hours [1].",
+        "seconds": 7.79,
+        "answer": "A stolen laptop must be reported to the IT Service Desk within 2 hours [1].",
         "error": null
       },
       {
@@ -318,8 +318,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.76,
-        "answer": "According to Laptop and Equipment Policy.txt: \"Limited personal use of university laptops is allowed, but installing games is not permitted\" [2].",
+        "seconds": 6.45,
+        "answer": "No, installing games on your work laptop is not permitted [2].",
         "error": null
       },
       {
@@ -328,8 +328,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.01,
-        "answer": "BitLocker is used on university laptops [1].",
+        "seconds": 5.99,
+        "answer": "University laptops are encrypted with BitLocker [1].",
         "error": null
       },
       {
@@ -338,8 +338,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.12,
-        "answer": "The mailbox storage limit is 50 gigabytes. [1]",
+        "seconds": 6.83,
+        "answer": "The mailbox storage limit is 50 gigabytes [1].",
         "error": null
       },
       {
@@ -348,8 +348,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.68,
-        "answer": "The maximum email attachment size is 25 megabytes. [1]",
+        "seconds": 6.22,
+        "answer": "The maximum email attachment size is 25 megabytes [1].",
         "error": null
       },
       {
@@ -358,8 +358,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.93,
-        "answer": "Deleted emails stay in the recycle bin for 30 days before permanent deletion. [1]",
+        "seconds": 8.66,
+        "answer": "Deleted emails stay in the recycle bin for 30 days before permanent deletion [1].",
         "error": null
       },
       {
@@ -368,8 +368,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.87,
-        "answer": "According to Email and Messaging Policy.txt: \"Automatic forwarding of university email to personal accounts is prohibited\" [1].",
+        "seconds": 7.62,
+        "answer": "No, automatic forwarding of university email to personal accounts is prohibited [1].",
         "error": null
       },
       {
@@ -378,8 +378,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.53,
-        "answer": "[1] Network and Wi-Fi Access.txt states that staff connect to the Wi-Fi network named FIU-Secure using their university account.",
+        "seconds": 6.61,
+        "answer": "Staff use the Wi-Fi network named FIU-Secure [1].",
         "error": null
       },
       {
@@ -388,8 +388,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.81,
-        "answer": "A guest Wi-Fi voucher is valid for 24 hours. [1]",
+        "seconds": 7.79,
+        "answer": "A guest Wi-Fi voucher is valid for 24 hours .",
         "error": null
       },
       {
@@ -398,18 +398,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.33,
-        "answer": "One guest voucher allows two devices per voucher. [1]",
+        "seconds": 4.84,
+        "answer": "Two devices can use one guest voucher [1].",
         "error": null
       },
       {
         "question": "Can I connect my own router to the network?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
+        "correct": true,
+        "cited_correct": true,
+        "refused": false,
         "unsupported_left": 0,
-        "seconds": 0.77,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
+        "seconds": 6.61,
+        "answer": "No, personal routers and access points must not be connected to the university network [1].",
         "error": null
       },
       {
@@ -418,8 +418,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.21,
-        "answer": "Staff may install software only from the Company Portal app catalogue. [1]",
+        "seconds": 8.97,
+        "answer": "Staff may install software only from the Company Portal app catalogue [1].",
         "error": null
       },
       {
@@ -428,8 +428,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.51,
-        "answer": "[1] New software requests are reviewed by the IT Security Officer within 5 working days.",
+        "seconds": 6.94,
+        "answer": "New software requests are reviewed by the IT Security Officer within 5 working days [1].",
         "error": null
       },
       {
@@ -438,8 +438,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.07,
-        "answer": "Free trial software may be used for at most 14 days before a licence is purchased. [1]",
+        "seconds": 6.59,
+        "answer": "Free trial software may be used for at most 14 days before a licence is purchased [1].",
         "error": null
       },
       {
@@ -448,8 +448,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.38,
-        "answer": "Cryptocurrency mining software is prohibited on all university devices [1].",
+        "seconds": 7.67,
+        "answer": "No, cryptocurrency mining software is prohibited on all university devices [1].",
         "error": null
       },
       {
@@ -458,7 +458,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.8,
+        "seconds": 6.08,
         "answer": "University servers are backed up every night at 01:00 [1].",
         "error": null
       },
@@ -468,8 +468,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.25,
-        "answer": "Backups are kept for 90 days [1].",
+        "seconds": 6.43,
+        "answer": "Server backups are kept for 90 days [1].",
         "error": null
       },
       {
@@ -478,7 +478,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.3,
+        "seconds": 6.98,
         "answer": "Financial records are archived for 10 years [1].",
         "error": null
       },
@@ -488,8 +488,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.35,
-        "answer": "OneDrive keeps previous versions for 60 days. [1]",
+        "seconds": 6.37,
+        "answer": "OneDrive keeps previous versions for 60 days [1].",
         "error": null
       },
       {
@@ -498,8 +498,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.48,
-        "answer": "[1] Visitors must be accompanied by a staff member in the server rooms.",
+        "seconds": 4.06,
+        "answer": "Yes, visitors must be accompanied by a staff member in the server rooms [1].",
         "error": null
       },
       {
@@ -508,8 +508,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.68,
-        "answer": "Staff access cards open the main building between 07:00 and 22:00 on weekdays. [1]",
+        "seconds": 5.77,
+        "answer": "Staff access cards open the main building between\u202f07:00\u202fand\u202f22:00 on weekdays[1].",
         "error": null
       },
       {
@@ -518,8 +518,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.47,
-        "answer": "A replacement access card costs 20 euros. [1]",
+        "seconds": 4.77,
+        "answer": "A replacement access card costs 20 euros [1].",
         "error": null
       },
       {
@@ -528,7 +528,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.62,
+        "seconds": 6.24,
         "answer": "New staff must complete the information security awareness course within their first 2 weeks [1].",
         "error": null
       },
@@ -538,8 +538,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.33,
-        "answer": "[2] Training and Onboarding. The security awareness course requires a score of 80 percent to pass the quiz [2].",
+        "seconds": 6.67,
+        "answer": "A score of 80 percent is required to pass the security quiz [2].",
         "error": null
       },
       {
@@ -548,18 +548,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.08,
-        "answer": "The data protection course must be repeated every 2 years [1].",
+        "seconds": 5.93,
+        "answer": "Staff who handle personal data must complete the data protection course every 2 years [1].",
         "error": null
       },
       {
         "question": "When are accounts for new staff created?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.3,
-        "answer": "Onboarding accounts [1]. University accounts for new staff are created 3 working days before their start date [1].",
+        "seconds": 4.65,
+        "answer": "University accounts for new staff are created\u202f3\u202fworking days before their start date\u202f[1].",
         "error": null
       }
     ],
@@ -608,17 +608,17 @@
   },
   "standard": {
     "mode": "standard",
-    "accuracy": 0.8867924528301887,
-    "citation_accuracy": 0.8301886792452831,
-    "false_refusals": 0.09433962264150944,
+    "accuracy": 0.7547169811320755,
+    "citation_accuracy": 0.9811320754716981,
+    "false_refusals": 0.0,
     "unsupported_statements_in_answers": 0,
     "answers_with_unsupported": 0.0,
     "correct_refusal_unanswerable": 1.0,
     "hallucinated_unanswerable": 0.0,
-    "answer_p50_s": 5.880874041933566,
-    "answer_p95_s": 14.424579833168536,
-    "failures": 0,
-    "failure_rate": 0.0,
+    "answer_p50_s": 3.7659800000255927,
+    "answer_p95_s": 4.9472035999642685,
+    "failures": 1,
+    "failure_rate": 0.01639344262295082,
     "rows": [
       {
         "question": "How long must a password be?",
@@ -626,8 +626,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.67,
-        "answer": "Passwords must be at least 14 characters long [1].",
+        "seconds": 3.95,
+        "answer": "Passwords must be at least 14 characters long[1].",
         "error": null
       },
       {
@@ -636,8 +636,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 2.97,
-        "answer": "Passwords must be changed every 180 days. [1]",
+        "seconds": 2.96,
+        "answer": "Passwords must be changed every 180 days [1].",
         "error": null
       },
       {
@@ -646,8 +646,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.41,
-        "answer": "The last 5 passwords cannot be reused. [1]",
+        "seconds": 4.5,
+        "answer": "The last\u202f5\u202fprevious passwords cannot be reused. [1]",
         "error": null
       },
       {
@@ -656,8 +656,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.08,
-        "answer": "After too many failed sign-in attempts, the account is locked for 15 minutes. [1]",
+        "seconds": 1.88,
+        "answer": "After 5 failed sign-in attempts, the account is locked for 15 minutes [1].",
         "error": null
       },
       {
@@ -666,8 +666,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.86,
-        "answer": "The approved authenticator app is Microsoft Authenticator. [2]",
+        "seconds": 3.89,
+        "answer": "Microsoft Authenticator[2]",
         "error": null
       },
       {
@@ -676,8 +676,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.81,
-        "answer": "At the IT Service Desk with a valid university ID card. [1]",
+        "seconds": 2.49,
+        "answer": "Lost passwords are reset at the IT Service Desk with a valid university ID card [1].",
         "error": null
       },
       {
@@ -686,18 +686,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.49,
-        "answer": "Staff may work remotely up to two days per week with their line manager's written approval. [1]",
+        "seconds": 4.31,
+        "answer": "Staff may work remotely up to two days per week with their line manager\u2019s written approval. [1]",
         "error": null
       },
       {
         "question": "Can new employees work remotely?",
-        "correct": false,
+        "correct": true,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.56,
-        "answer": "[1] Staff may work remotely up to two days per week with their line manager's written approval.",
+        "seconds": 1.81,
+        "answer": "No, new employees cannot work remotely during their first three months of employment [1].",
         "error": null
       },
       {
@@ -706,8 +706,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.79,
-        "answer": "The name of the university VPN is FIU-Connect. [5]",
+        "seconds": 3.81,
+        "answer": "FIU-Connect[5]",
         "error": null
       },
       {
@@ -716,18 +716,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.44,
-        "answer": "The core hours for remote staff are 10:00 to 15:00. [1]",
+        "seconds": 2.92,
+        "answer": "The core hours for remote staff are 10:00 to 15:00 [1].",
         "error": null
       },
       {
         "question": "How far in advance must I ask HR to work from abroad?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 3.8,
-        "answer": "At least 10 working days in advance [1]",
+        "seconds": 3.51,
+        "answer": "Remote work from outside the country requires HR approval at least\u202f10\u202fworking days in advance[1].",
         "error": null
       },
       {
@@ -736,8 +736,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.87,
-        "answer": "Full-time staff receive 24 days of paid annual leave per calendar year. [1]",
+        "seconds": 3.67,
+        "answer": "Full-time staff receive 24 days of paid annual leave per calendar year [1].",
         "error": null
       },
       {
@@ -746,8 +746,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 15.34,
-        "answer": "Up to 5 unused leave days can be carried over to the next year and must be used by 31 March. [1]",
+        "seconds": 4.55,
+        "answer": "Up to\u202f5\u202funused leave days can be carried over to the next year[1].",
         "error": null
       },
       {
@@ -756,18 +756,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 14.42,
-        "answer": "Up to 5 unused leave days can be carried over to the next year and must be used by 31 March. [1]",
+        "seconds": 2.83,
+        "answer": "Carried-over leave must be used by 31 March [1].",
         "error": null
       },
       {
         "question": "When do I need a medical report for sick leave?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 12.15,
-        "answer": "Staff must inform their line manager before 09:30 on the first day of sickness [1]. If sick leave of more than 3 consecutive days is required, a medical report is needed [1].",
+        "seconds": 4.12,
+        "answer": "A medical report is required when sick leave lasts more than\u202f3\u202fconsecutive days[1].",
         "error": null
       },
       {
@@ -776,18 +776,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 10.55,
-        "answer": "Staff must inform their line manager before 09:30 on the first day of sickness. [1]",
+        "seconds": 2.06,
+        "answer": "You must inform your line manager before 09:30 on the first day of sickness [1].",
         "error": null
       },
       {
         "question": "How quickly must a data incident be reported?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 8.64,
-        "answer": "Data incidents must be reported to the IT Security Office within 24 hours of discovery [1].",
+        "seconds": 3.81,
+        "answer": "A data incident must be reported to the IT Security Office within **24\u202fhours** of discovery[1].",
         "error": null
       },
       {
@@ -796,8 +796,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 14.53,
-        "answer": "[1] Security reports are made by email to security@fiu.example or by calling extension 4400.",
+        "seconds": 2.82,
+        "answer": "You should report a security incident by email to security@fiu.example [1].",
         "error": null
       },
       {
@@ -806,18 +806,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 14.26,
-        "answer": "No, affected devices must not be switched off according to the Data Incident Response Procedure [3].",
+        "seconds": 3.91,
+        "answer": "No.\u202fIf a computer is compromised, it should be disconnected from the network but **must not be switched off** so that evidence can be preserved[3].",
         "error": null
       },
       {
         "question": "Within how many hours is the national authority notified about a personal data breach?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
+        "correct": true,
+        "cited_correct": true,
+        "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.7,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
+        "seconds": 2.32,
+        "answer": "The national authority is notified within 72 hours [1].",
         "error": null
       },
       {
@@ -826,8 +826,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.58,
-        "answer": "The Information Security Committee reviews the written incident report. [1]",
+        "seconds": 3.7,
+        "answer": "The written incident report is reviewed by the Information Security Committee[1].",
         "error": null
       },
       {
@@ -836,18 +836,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.11,
-        "answer": "Flights shorter than 6 hours are booked in economy class [1].",
+        "seconds": 2.58,
+        "answer": "Short flights (shorter than 6 hours) are booked in economy class [1].",
         "error": null
       },
       {
         "question": "What is the hotel limit in capital cities?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.51,
-        "answer": "The hotel limit in capital cities is 150 euros per night. [1]",
+        "seconds": 3.69,
+        "answer": "The hotel limit in capital cities is\u202f150\u202feuros per night[1].",
         "error": null
       },
       {
@@ -856,38 +856,38 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.88,
-        "answer": "The daily meal allowance on business trips is 45 euros. [1]",
+        "seconds": 3.16,
+        "answer": "The daily meal allowance on business trips is 45 euros [1].",
         "error": null
       },
       {
         "question": "How long do I have to submit an expense claim?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.4,
-        "answer": "You have to submit an expense claim within 30 days after the trip [1].",
+        "seconds": 3.93,
+        "answer": "Expense claims must be submitted within\u202f30\u202fdays after the trip[1].",
         "error": null
       },
       {
         "question": "Is alcohol reimbursed?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
-        "unsupported_left": 0,
-        "seconds": 2.97,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
-        "error": null
-      },
-      {
-        "question": "How often are staff laptops replaced?",
         "correct": true,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.02,
-        "answer": "Every 4 years [1]",
+        "seconds": 1.67,
+        "answer": "No, alcohol is never reimbursed [1].",
+        "error": null
+      },
+      {
+        "question": "How often are staff laptops replaced?",
+        "correct": false,
+        "cited_correct": true,
+        "refused": false,
+        "unsupported_left": 0,
+        "seconds": 3.77,
+        "answer": "Staff laptops are replaced every\u202f4\u202fyears\u202f[1]",
         "error": null
       },
       {
@@ -896,18 +896,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.39,
+        "seconds": 2.61,
         "answer": "A lost or stolen laptop must be reported to the IT Service Desk within 2 hours [1].",
         "error": null
       },
       {
         "question": "Can I install games on my work laptop?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
+        "correct": true,
+        "cited_correct": true,
+        "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.84,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
+        "seconds": 3.64,
+        "answer": "Installing games on a university laptop is not permitted.\u202f[2]",
         "error": null
       },
       {
@@ -916,18 +916,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 8.38,
-        "answer": "BitLocker is used on university laptops [1].",
+        "seconds": 2.68,
+        "answer": "University laptops are encrypted with BitLocker [1].",
         "error": null
       },
       {
         "question": "What is the mailbox storage limit?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.33,
-        "answer": "The mailbox storage limit is 50 gigabytes. [1]",
+        "seconds": 4.13,
+        "answer": "The mailbox storage limit is\u202f50\u202fgigabytes\u202f[1].",
         "error": null
       },
       {
@@ -936,8 +936,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.38,
-        "answer": "The maximum email attachment size is 25 megabytes. [1]",
+        "seconds": 3.84,
+        "answer": "The maximum email attachment size is 25 megabytes [1].",
         "error": null
       },
       {
@@ -946,18 +946,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.52,
-        "answer": "Deleted emails stay in the recycle bin for 30 days before permanent deletion [1].",
+        "seconds": 4.59,
+        "answer": "Deleted emails remain in the recycle bin for 30 days before they are permanently deleted [1].",
         "error": null
       },
       {
         "question": "Can I forward my university email to my personal account automatically?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
+        "correct": true,
+        "cited_correct": true,
+        "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.18,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
+        "seconds": 4.07,
+        "answer": "Automatic forwarding of university email to personal accounts is prohibited\u202f[1].",
         "error": null
       },
       {
@@ -966,48 +966,48 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.97,
+        "seconds": 1.91,
         "answer": "Staff use the Wi-Fi network named FIU-Secure [1].",
         "error": null
       },
       {
         "question": "How long is a guest Wi-Fi voucher valid?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.73,
-        "answer": "A guest Wi-Fi voucher is valid for 24 hours. [1]",
+        "seconds": 4.18,
+        "answer": "The guest Wi\u2011Fi voucher is valid for **24\u202fhours**[1].",
         "error": null
       },
       {
         "question": "How many devices can use one guest voucher?",
         "correct": true,
-        "cited_correct": false,
+        "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 1.75,
-        "answer": "One guest voucher allows two devices per voucher. [3]",
+        "seconds": 3.85,
+        "answer": "Two devices can use one guest voucher [1].",
         "error": null
       },
       {
         "question": "Can I connect my own router to the network?",
-        "correct": false,
-        "cited_correct": false,
-        "refused": true,
-        "unsupported_left": 0,
-        "seconds": 4.64,
-        "answer": "The uploaded documents do not contain enough information to answer this question.",
-        "error": null
-      },
-      {
-        "question": "Where can staff install software from?",
         "correct": true,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.71,
-        "answer": "Staff may install software only from the Company Portal app catalogue [1].",
+        "seconds": 3.53,
+        "answer": "Personal routers and access points must not be connected to the university network[1].",
+        "error": null
+      },
+      {
+        "question": "Where can staff install software from?",
+        "correct": false,
+        "cited_correct": true,
+        "refused": false,
+        "unsupported_left": 0,
+        "seconds": 3.9,
+        "answer": "Staff may install software only from the Company\u202fPortal app catalogue\u202f[1].",
         "error": null
       },
       {
@@ -1016,8 +1016,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 8.74,
-        "answer": "[1] Staff may install software only from the Company Portal app catalogue. Software that is not in the catalogue must be requested through a service ticket. Review. New software requests are reviewed by the IT Security Officer within 5 working days.",
+        "seconds": 1.97,
+        "answer": "New software requests are reviewed by the IT Security Officer within 5 working days [1].",
         "error": null
       },
       {
@@ -1026,7 +1026,7 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.88,
+        "seconds": 4.22,
         "answer": "Free trial software may be used for at most 14 days before a licence is purchased. [1]",
         "error": null
       },
@@ -1036,8 +1036,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.41,
-        "answer": "Peer-to-peer file sharing programs and cryptocurrency mining software are prohibited on all university devices. [1]",
+        "seconds": 4.35,
+        "answer": "No, cryptocurrency mining software is prohibited on all university devices [1].",
         "error": null
       },
       {
@@ -1046,38 +1046,38 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 10.91,
-        "answer": "University servers are backed up every night at 01:00 [1].",
+        "seconds": 4.13,
+        "answer": "University servers are backed up every night at\u202f01:00\u202f[1]",
         "error": null
       },
       {
         "question": "How long are server backups kept?",
-        "correct": true,
-        "cited_correct": true,
+        "correct": false,
+        "cited_correct": false,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.26,
-        "answer": "Backups are kept for 90 days. [1]",
-        "error": null
+        "seconds": 0.0,
+        "answer": "",
+        "error": "LLMError: The answer service is unavailable right now. Please try again in a moment."
       },
       {
         "question": "How long are financial records archived?",
         "correct": true,
-        "cited_correct": false,
+        "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.96,
-        "answer": "Financial records are archived for 10 years. [3]",
+        "seconds": 2.75,
+        "answer": "Financial records are archived for 10 years [1].",
         "error": null
       },
       {
         "question": "How long does OneDrive keep previous versions?",
-        "correct": true,
-        "cited_correct": false,
+        "correct": false,
+        "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 6.82,
-        "answer": "OneDrive keeps previous versions for 60 days. [3]",
+        "seconds": 3.41,
+        "answer": "OneDrive keeps previous versions for\u202f60\u202fdays[1].",
         "error": null
       },
       {
@@ -1086,8 +1086,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 4.4,
-        "answer": "[1] Visitors must be accompanied by a staff member in the server rooms.",
+        "seconds": 3.53,
+        "answer": "Yes, visitors must be accompanied by a staff member in the server rooms [1].",
         "error": null
       },
       {
@@ -1096,8 +1096,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.43,
-        "answer": "Staff access cards open the main building between 07:00 and 22:00 on weekdays [1].",
+        "seconds": 6.05,
+        "answer": "Staff access cards open the main building between\u202f07:00\u202fand\u202f22:00 on weekdays[1].",
         "error": null
       },
       {
@@ -1106,18 +1106,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.4,
-        "answer": "A replacement access card costs 20 euros. [1]",
+        "seconds": 4.11,
+        "answer": "A replacement access card costs 20 euros [1].",
         "error": null
       },
       {
         "question": "Within how long must new staff finish the security awareness course?",
-        "correct": true,
+        "correct": false,
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.89,
-        "answer": "New staff must complete the information security awareness course within their first 2 weeks [1].",
+        "seconds": 5.49,
+        "answer": "New staff must complete the security awareness course within their first\u202f2\u202fweeks\u202f[1].",
         "error": null
       },
       {
@@ -1126,18 +1126,18 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 5.23,
-        "answer": "[2] The security awareness course requires a score of 80 percent to pass the quiz.",
+        "seconds": 3.55,
+        "answer": "A score of 80 percent is required to pass the security quiz [2].",
         "error": null
       },
       {
         "question": "How often must the data protection course be repeated?",
-        "correct": true,
-        "cited_correct": false,
+        "correct": false,
+        "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 7.81,
-        "answer": "The data protection course must be repeated every 2 years. [3]",
+        "seconds": 4.95,
+        "answer": "The data protection course must be repeated every\u202f2\u202fyears. [1]",
         "error": null
       },
       {
@@ -1146,8 +1146,8 @@
         "cited_correct": true,
         "refused": false,
         "unsupported_left": 0,
-        "seconds": 15.61,
-        "answer": "New staff accounts are created 3 working days before their start date. [1]",
+        "seconds": 3.38,
+        "answer": "University accounts for new staff are created 3 working days before their start date [1].",
         "error": null
       }
     ],
@@ -1205,8 +1205,8 @@
         "got": "contradict",
         "correct": true,
         "both_documents_used": true,
-        "seconds": 8.31,
-        "answer": "Leave Policy 2026.txt and Leave Policy 2025.txt contradict each other [1][2]. Leave Policy 2026.txt says \"Full-time staff receive 25 days of paid annual leave per year\" [1], while Leave Policy 2025.txt says \"Full-time staff receive 22 days of paid annual leave per year\" [2].",
+        "seconds": 11.3,
+        "answer": "The 2025 and 2026 leave policies differ regarding the amount of paid annual leave for full-time staff.\n\n*   **Leave Policy 2025.txt (Leave Policy 2025)** states that full-time staff receive 22 days of paid annual leave per year [2].\n*   **Leave Policy 2026.txt (Leave Policy 2026)** states that full-",
         "error": null
       },
       {
@@ -1215,8 +1215,8 @@
         "got": "contradict",
         "correct": true,
         "both_documents_used": true,
-        "seconds": 1.21,
-        "answer": "Remote Work 2026.txt and Remote Work 2025.txt contradict each other [1][2]. Remote Work 2026.txt says \"Remote work is not permitted for any staff from 2026\" [1], while Remote Work 2025.txt says \"Staff may work remotely up to two days per week with manager approval\" [2].",
+        "seconds": 6.13,
+        "answer": "No, the 2025 and 2026 remote work policies do not agree; they contradict each other [1][2].\n\n*   **Remote Work 2026.txt (2026 Policy):** States that remote work is not permitted for any staff from 2026 [1].\n*   **Remote Work 2025.txt (2025 Policy):** States that staff may work remotely up to two day",
         "error": null
       },
       {
@@ -1225,8 +1225,8 @@
         "got": "agree",
         "correct": true,
         "both_documents_used": true,
-        "seconds": 8.38,
-        "answer": "Password Standard A.txt states that passwords must be at least 14 characters long and include a symbol. [1]\nPassword Standard B.txt states that every password must contain at least 14 characters, including one symbol. [2]\nBoth documents agree on the minimum length of 14 characters for the password. ",
+        "seconds": 4.91,
+        "answer": "Password Standard A.txt states that passwords must be at least 14 characters long and include a symbol [1]. Password Standard B.txt states that every password must contain at least 14 characters, including one symbol [2]. The documents agree on the minimum length of 14 characters and the requirement",
         "error": null
       },
       {
@@ -1235,8 +1235,8 @@
         "got": "contradict",
         "correct": true,
         "both_documents_used": true,
-        "seconds": 4.38,
-        "answer": "Backup Policy Old.txt states that server backups are kept for 30 days [1]. Backup Policy New.txt states that server backups are kept for 90 days [2].",
+        "seconds": 4.77,
+        "answer": "The old backup policy states that server backups are kept for 30 days [1]. The new backup policy states that server backups are kept for 90 days [2]. The difference in retention is 60 days, with the new policy retaining backups for a longer period than the old policy [1][2].",
         "error": null
       },
       {
@@ -1245,8 +1245,8 @@
         "got": "agree",
         "correct": true,
         "both_documents_used": true,
-        "seconds": 1.11,
-        "answer": "Travel Rules Campus.txt and Travel Rules HQ.txt agree [1][2]. Travel Rules Campus.txt says \"Economy class is used for every flight shorter than 6 hours\" [1], and Travel Rules HQ.txt says \"Flights shorter than 6 hours are booked in economy class\" [2].",
+        "seconds": 7.16,
+        "answer": "Yes, the HQ and campus travel rules agree on flight class. Travel Rules Campus.txt (Campus) states that economy class is used for every flight shorter than 6 hours [1]. Travel Rules HQ.txt (HQ) states that flights shorter than 6 hours are booked in economy class [2]. Both documents specify the same ",
         "error": null
       }
     ]
@@ -1254,7 +1254,7 @@
   "follow_up": {
     "scenarios": 10,
     "follow_up_alone": 0.8,
-    "follow_up_with_history": 0.9,
+    "follow_up_with_history": 0.6,
     "rows": [
       {
         "first": "How long must a password be?",
@@ -1267,14 +1267,14 @@
         "first": "What is the hotel limit in capital cities?",
         "follow_up": "And elsewhere?",
         "expect": "110 euros",
-        "alone_correct": false,
+        "alone_correct": true,
         "with_history_correct": true
       },
       {
         "first": "Which network do guests use?",
         "follow_up": "How long is their voucher valid?",
         "expect": "24 hours",
-        "alone_correct": true,
+        "alone_correct": false,
         "with_history_correct": true
       },
       {
@@ -1289,7 +1289,7 @@
         "follow_up": "And who assesses it, within how many hours?",
         "expect": "4 hours",
         "alone_correct": true,
-        "with_history_correct": true
+        "with_history_correct": false
       },
       {
         "first": "How often are laptops replaced?",
@@ -1303,7 +1303,7 @@
         "follow_up": "What about attachments?",
         "expect": "25 megabytes",
         "alone_correct": true,
-        "with_history_correct": true
+        "with_history_correct": false
       },
       {
         "first": "When are servers backed up?",
@@ -1317,7 +1317,7 @@
         "follow_up": "What score do they need?",
         "expect": "80 percent",
         "alone_correct": false,
-        "with_history_correct": true
+        "with_history_correct": false
       },
       {
         "first": "Where can I install software from?",

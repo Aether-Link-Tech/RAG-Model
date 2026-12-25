@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Lens } from './al-edrisy/lens';
 
 interface TxtViewerProps {
   data: ArrayBuffer;
@@ -12,6 +13,7 @@ const SCALE_STEP = 0.15;
 
 export default function TxtViewer({ data, filename }: TxtViewerProps) {
   const [scale, setScale] = useState(1);
+  const [lensEnabled, setLensEnabled] = useState(false);
   const [query, setQuery] = useState('');
   const [activeMatch, setActiveMatch] = useState(0);
   const contentRef = useRef<HTMLPreElement>(null);
@@ -109,6 +111,21 @@ export default function TxtViewer({ data, filename }: TxtViewerProps) {
           >
             <RotateCcw size={14} />
           </button>
+          <button
+            type="button"
+            aria-label="Toggle magnifier lens"
+            aria-pressed={lensEnabled}
+            title={lensEnabled ? 'Disable magnifier lens' : 'Enable magnifier lens'}
+            onClick={() => setLensEnabled((v) => !v)}
+            className={`ml-2 inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              lensEnabled
+                ? 'border-brand bg-brand text-brand-foreground'
+                : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
+            }`}
+          >
+            <Search size={13} aria-hidden="true" />
+            <span>Lens</span>
+          </button>
         </div>
 
         <div className="doc-viewer__search">
@@ -163,13 +180,29 @@ export default function TxtViewer({ data, filename }: TxtViewerProps) {
       </div>
 
       <div className="doc-viewer__canvas-scroll">
-        <pre
-          ref={contentRef}
-          className="doc-viewer__txt"
-          style={{ fontSize: `${(14 * scale).toFixed(1)}px` }}
+        <Lens
+          enabled={lensEnabled}
+          zoomFactor={2}
+          lensSize={190}
+          ariaLabel={`Magnifier lens for ${filename}`}
+          overlayContent={
+            <pre
+              aria-hidden="true"
+              className="doc-viewer__txt"
+              style={{ fontSize: `${(14 * scale).toFixed(1)}px` }}
+            >
+              {renderedText}
+            </pre>
+          }
         >
-          {renderedText}
-        </pre>
+          <pre
+            ref={contentRef}
+            className="doc-viewer__txt"
+            style={{ fontSize: `${(14 * scale).toFixed(1)}px` }}
+          >
+            {renderedText}
+          </pre>
+        </Lens>
       </div>
     </div>
   );

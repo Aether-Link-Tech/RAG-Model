@@ -21,6 +21,7 @@ import {
   Snowflake,
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
+import ChatWelcome from '../components/ChatWelcome';
 import ThemeToggle from '../components/ThemeToggle';
 import { useChatOrganizer } from '../hooks/useChatOrganizer';
 import EvidenceInspector from '../components/EvidenceInspector';
@@ -430,29 +431,12 @@ export default function ChatPage() {
               <div className="ws-empty__sub">Loading conversation...</div>
             </div>
           ) : turns.length === 0 ? (
-            <div className="ws-empty">
-              <h1 className="ws-empty__title">Ask your knowledge base</h1>
-              <p className="ws-empty__sub">
-                {indexedDocs.length > 0
-                  ? `${indexedDocs.length} indexed document${indexedDocs.length === 1 ? '' : 's'} ready for grounded Q&A with inline citations.`
-                  : 'Upload a PDF, DOCX, TXT, or image to start asking grounded questions.'}
-              </p>
-              {indexedDocs.length > 0 && (
-                <div className="ws-pills" style={{ justifyContent: 'center', marginTop: 8 }}>
-                  {indexedDocs.slice(0, 3).map((doc) => (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      className="ws-pill-btn"
-                      onClick={() => void sendQuestion(`Summarize the key points in ${doc.filename}`)}
-                    >
-                      <span>Summarize {doc.filename}</span>
-                      <ArrowRight size={13} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <ChatWelcome
+              key={newParam ?? 'new'}
+              user={user}
+              documents={indexedDocs.map((d) => d.filename)}
+              onAsk={(question) => void sendQuestion(question)}
+            />
           ) : (
             turns.map((turn, idx) => {
               const ans = turn.answer;

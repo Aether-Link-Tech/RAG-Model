@@ -351,72 +351,6 @@
   font-weight: 500;
 }
 
-/* Bottom Storage Quota Card */
-.ws-quota-card {
-  border-radius: 12px;
-  background: var(--ws-surface);
-  border: 1px solid var(--ws-border);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ws-quota-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ws-quota-card__title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ws-text);
-}
-
-.ws-quota-card__title--warn {
-  color: var(--ws-amber);
-}
-
-.ws-quota-card__title--danger {
-  color: var(--ws-red);
-}
-
-.ws-quota-card__pct {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ws-muted);
-}
-
-.ws-quota-card__desc {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ws-text-secondary);
-}
-
-.ws-quota-bar {
-  height: 5px;
-  border-radius: 999px;
-  background: var(--ws-surface-2);
-  overflow: hidden;
-}
-
-.ws-quota-bar__fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
-  transition: width 0.25s cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.ws-quota-bar__fill--warn {
-  background: var(--ws-amber);
-}
-
-.ws-quota-bar__fill--danger {
-  background: var(--ws-red);
-}
-
 /* User Footer */
 .ws-user-footer {
   display: flex;
@@ -558,13 +492,6 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-}
-
-.ws-empty__title {
-  font-size: 22px;
-  font-weight: 600;
-  color: var(--ws-text);
-  letter-spacing: -0.02em;
 }
 
 .ws-empty__sub {

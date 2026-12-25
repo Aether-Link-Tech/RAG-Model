@@ -5,6 +5,7 @@ import { splitSections, useChatOrganizer } from '../hooks/useChatOrganizer';
 import AetherMark from './AetherMark';
 import ChatRow from './ChatRow';
 import SectionHeading from './SectionHeading';
+import StorageCard from './StorageCard';
 import {
   Activity,
   Bell,
@@ -25,7 +26,6 @@ import {
 import LiveSearchResults from './LiveSearchResults';
 import { LIVE_SEARCH_MIN_CHARS, useLiveSearch } from '../hooks/useLiveSearch';
 import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
-import { formatBytes } from '../utils/format';
 
 const LIVE_RESULTS_ID = 'live-search-results';
 
@@ -189,17 +189,6 @@ export default function WorkspaceSidebar({
         {initials}
       </span>
     );
-  const rawStoragePct =
-    quota && quota.storage_limit > 0
-      ? Math.min(100, Math.max(0, (quota.storage_used / quota.storage_limit) * 100))
-      : 0;
-  const storagePct = Math.round(rawStoragePct);
-  const storageBarWidth =
-    quota && quota.storage_used > 0 ? Math.max(2, rawStoragePct) : 0;
-  const storagePctLabel =
-    quota && quota.storage_used > 0 && rawStoragePct < 1 ? '<1%' : `${storagePct}%`;
-  const storageTone =
-    storagePct >= 90 ? 'danger' : storagePct >= 75 ? 'warn' : 'normal';
 
   return (
     <>
@@ -445,53 +434,7 @@ export default function WorkspaceSidebar({
         </div>
 
         {/* Real Storage & Upload Quota Card (from POST /api/v1/documents/upload-check) */}
-        {quota && (
-          <div className="ws-quota-card">
-            <div className="ws-quota-card__head">
-              <span
-                className={`ws-quota-card__title${
-                  storageTone === 'danger'
-                    ? ' ws-quota-card__title--danger'
-                    : storageTone === 'warn'
-                      ? ' ws-quota-card__title--warn'
-                      : ''
-                }`}
-              >
-                Storage
-              </span>
-              {quota.storage_limit > 0 && (
-                <span className="ws-quota-card__pct tabular-nums">{storagePctLabel}</span>
-              )}
-            </div>
-            <div className="ws-quota-card__desc tabular-nums">
-              {quota.storage_limit > 0
-                ? `${formatBytes(quota.storage_used)} of ${formatBytes(quota.storage_limit)} used`
-                : `${formatBytes(quota.storage_used)} used`}
-              {quota.uploads_left !== null ? ` · ${quota.uploads_left} uploads left` : ''}
-            </div>
-            {quota.storage_limit > 0 && (
-              <div
-                className="ws-quota-bar"
-                role="progressbar"
-                aria-label="Storage used"
-                aria-valuenow={storagePct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className={`ws-quota-bar__fill${
-                    storageTone === 'danger'
-                      ? ' ws-quota-bar__fill--danger'
-                      : storageTone === 'warn'
-                        ? ' ws-quota-bar__fill--warn'
-                        : ''
-                  }`}
-                  style={{ width: `${storageBarWidth}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
+        {quota && <StorageCard quota={quota} />}
 
         {/* User Footer */}
         <div className="ws-user-footer" style={{ position: 'relative' }} ref={footerRef}>

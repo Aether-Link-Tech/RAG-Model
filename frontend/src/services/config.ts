@@ -4,7 +4,8 @@ export const API_URL: string = import.meta.env.VITE_API_URL || '/api/v1';
 export const USE_MOCK: boolean = (import.meta.env.VITE_USE_MOCK ?? 'false') === 'true';
 
 // Must match backend upload limits (MAX_UPLOAD_BYTES, ALLOWED_MIME_TYPES)
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+// FR-085 / AL-352: 1 GB per file for the testing phase.
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 // Must match backend STT limits (STT_MAX_UPLOAD_BYTES)
 export const MAX_AUDIO_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_RECORDING_SECONDS = 120;

@@ -77,7 +77,7 @@ def test_build_docker_run_command_hardening_flags():
     assert "--user" in cmd
     assert cmd[cmd.index("--user") + 1] == "10001:10001"
     assert "--tmpfs" in cmd
-    assert cmd[cmd.index("--tmpfs") + 1] == "/tmp:rw,noexec,nosuid,size=64m"
+    assert cmd[cmd.index("--tmpfs") + 1] == f"/tmp:rw,noexec,nosuid,size={settings.PARSER_TMPFS_SIZE}"
 
     # Volume mount strictly read-only
     assert "-v" in cmd
@@ -1078,7 +1078,13 @@ class TestDockerSandboxIntegration:
             assert "ALL" in cap_drop
 
             # 5. Verify Memory & CPU limits
-            assert host_config.get("Memory") == 512 * 1024 * 1024
+            # PARSER_MEMORY_LIMIT uses docker syntax ("2g" since FR-085); Docker reports bytes.
+            limit = settings.PARSER_MEMORY_LIMIT.strip().lower()
+            units = {"k": 1024, "m": 1024**2, "g": 1024**3}
+            expected_memory = (
+                int(float(limit[:-1]) * units[limit[-1]]) if limit[-1] in units else int(limit)
+            )
+            assert host_config.get("Memory") == expected_memory
             assert host_config.get("NanoCpus") == 1000000000  # 1.0 CPU
 
             # 6. Verify Mounts: only the input file is mounted from host and Mode is ro

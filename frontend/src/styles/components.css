@@ -492,3 +492,12 @@ td.is-actions {
   padding-left: 1.1rem;
   font-size: 0.875rem;
 }
+
+/* AL-351: "Use the default limit" checkbox in the storage limit dialog */
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 0.9rem;
+}

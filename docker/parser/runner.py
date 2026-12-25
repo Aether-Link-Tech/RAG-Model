@@ -610,21 +610,36 @@ def build_preview(path: Path, mime_type: str = "") -> dict:
     raise ValueError(f"Unsupported document type: suffix={suffix}, mime={mime_type}")
 
 
-MAX_STDIN_BYTES = 30 * 1024 * 1024  # above the 25 MB upload limit
+# FR-085 / AL-352: above the 1 GB upload limit. The backend can lower it per run with
+# -e PARSER_MAX_INPUT_BYTES; the tmpfs size set by the backend is the hard cap either way.
+MAX_STDIN_BYTES = int(os.environ.get("PARSER_MAX_INPUT_BYTES", str(1100 * 1024 * 1024)))
+STDIN_CHUNK_BYTES = 1024 * 1024
 STDIN_SUFFIXES = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg"}
 
 
 def _read_stdin_to_tmp(suffix: str) -> Path | None:
-    """Stdin mode: copy the streamed document into the tmpfs scratch area."""
+    """Stdin mode: copy the streamed document into the tmpfs scratch area.
+
+    Copies 1 MB at a time, so a large file is never held in memory twice (once in Python
+    and once in tmpfs), and stops as soon as the input is larger than MAX_STDIN_BYTES.
+    """
     if suffix not in STDIN_SUFFIXES:
         sys.stderr.write(f"Unsupported document type: suffix={suffix}\n")
         return None
-    data = sys.stdin.buffer.read(MAX_STDIN_BYTES + 1)
-    if len(data) > MAX_STDIN_BYTES:
-        sys.stderr.write("Input exceeds maximum size\n")
-        return None
     target = Path("/tmp") / f"input{suffix}"
-    target.write_bytes(data)
+    written = 0
+    with target.open("wb") as out:
+        while True:
+            chunk = sys.stdin.buffer.read(STDIN_CHUNK_BYTES)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > MAX_STDIN_BYTES:
+                out.close()
+                target.unlink(missing_ok=True)
+                sys.stderr.write("Input exceeds maximum size\n")
+                return None
+            out.write(chunk)
     return target
 
 

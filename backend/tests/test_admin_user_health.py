@@ -18,7 +18,8 @@ from backend.tests.conftest import _CleanupSessionLocal, bearer, purge_test_user
 URL = "/api/v1/admin/users/health"
 FIELDS = {
     "id", "email", "full_name", "role", "status", "quarantined",
-    "document_count", "storage_bytes", "last_activity",
+    "document_count", "storage_bytes", "storage_limit_bytes", "storage_limit_is_default",
+    "last_activity",
 }
 LONG_AGO = datetime(2026, 1, 1, tzinfo=timezone.utc)
 

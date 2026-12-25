@@ -77,6 +77,10 @@ class UserHealthItem(BaseModel):
     quarantined: bool
     document_count: int
     storage_bytes: int
+    # FR-085 / AL-351: the storage limit that applies to this user (0 = no limit), and whether
+    # it is the default or one an admin set for them.
+    storage_limit_bytes: int
+    storage_limit_is_default: bool
     # Latest document or chat activity; null when the user has done neither yet.
     last_activity: datetime | None = None
 
@@ -88,3 +92,25 @@ class UserHealthPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# Admins may set 1 MB .. 1 TB per user; null puts the user back on the default limit.
+STORAGE_LIMIT_MIN_BYTES = 1024 * 1024
+STORAGE_LIMIT_MAX_BYTES = 1024 * 1024 * 1024 * 1024
+
+
+class UserStorageLimitUpdate(BaseModel):
+    """Body of PUT /admin/users/{id}/storage-limit (FR-085 / AL-351)."""
+
+    storage_limit_bytes: int | None = Field(
+        default=None, ge=STORAGE_LIMIT_MIN_BYTES, le=STORAGE_LIMIT_MAX_BYTES
+    )
+
+
+class UserStorageLimitResponse(BaseModel):
+    """A user's storage limit after an admin changed it (FR-085 / AL-351)."""
+
+    user_id: uuid.UUID
+    storage_limit_bytes: int
+    storage_limit_is_default: bool
+    storage_used_bytes: int

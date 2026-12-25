@@ -71,6 +71,8 @@ export function toUserHealth(raw: RawHealth): UserHealth {
     quarantined: typeof quarantined === 'boolean' ? quarantined : status === 'quarantined',
     document_count: num(raw.document_count ?? raw.documents),
     storage_bytes: num(raw.storage_bytes ?? raw.storage_used_bytes ?? raw.storage_used),
+    storage_limit_bytes: num(raw.storage_limit_bytes),
+    storage_limit_is_default: typeof raw.storage_limit_is_default === 'boolean' ? raw.storage_limit_is_default : null,
     last_activity: str(raw.last_activity ?? raw.last_activity_at),
   };
 }
@@ -86,6 +88,8 @@ function fromAccount(user: User): UserHealth {
     quarantined: false,
     document_count: null,
     storage_bytes: null,
+    storage_limit_bytes: null,
+    storage_limit_is_default: null,
     last_activity: null,
   };
 }
@@ -142,6 +146,23 @@ export async function wipeUser(userId: string): Promise<WipeSummary> {
 /** Lifts a quarantine after an admin has reviewed the account. */
 export async function unquarantineUser(userId: string): Promise<void> {
   await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
+}
+
+// ---------- FR-085 / AL-351: per-user storage limit ----------
+
+export interface StorageLimitResult {
+  storage_limit_bytes: number;
+  storage_limit_is_default: boolean;
+  storage_used_bytes: number;
+}
+
+/** Sets one user's storage limit in bytes, or `null` to put them back on the default. */
+export async function setStorageLimit(userId: string, limitBytes: number | null): Promise<StorageLimitResult> {
+  const { data } = await api.put<StorageLimitResult>(
+    `/admin/users/${encodeURIComponent(userId)}/storage-limit`,
+    { storage_limit_bytes: limitBytes },
+  );
+  return data;
 }
 
 // ---------- Admin ChromaDB dashboard (/api/v1/admin/chromadb) ----------

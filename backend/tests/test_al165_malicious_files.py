@@ -316,9 +316,20 @@ def test_code_execution_inside_sandbox_is_contained(tmp_path):
     assert not (tmp_path / "pwned.txt").exists()
 
 
-def test_memory_bomb_is_killed_by_the_512mb_limit(tmp_path):
+def _memory_limit_bytes(limit: str) -> int:
+    """'512m' / '2g' (docker --memory syntax) -> bytes."""
+    units = {"k": 1024, "m": 1024**2, "g": 1024**3}
+    limit = limit.strip().lower()
+    if limit[-1] in units:
+        return int(float(limit[:-1]) * units[limit[-1]])
+    return int(limit)
+
+
+def test_memory_bomb_is_killed_by_the_memory_limit(tmp_path):
     victim = tmp_path / "victim.txt"
     victim.write_text("x", encoding="utf-8")
-    proc = _run_payload_in_sandbox(victim, "b = bytearray(900 * 1024 * 1024); print('ALLOCATED')")
+    # Ask for 512 MB more than PARSER_MEMORY_LIMIT allows (FR-085 raised it for 1 GB uploads).
+    bomb = _memory_limit_bytes(settings.PARSER_MEMORY_LIMIT) + 512 * 1024 * 1024
+    proc = _run_payload_in_sandbox(victim, f"b = bytearray({bomb}); print('ALLOCATED')")
     assert "ALLOCATED" not in proc.stdout
     assert proc.returncode == 137, f"expected OOM kill (137), got {proc.returncode}"

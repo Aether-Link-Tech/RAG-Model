@@ -1,6 +1,7 @@
 # Frontend structure guide
 
-React 19 + TypeScript + Vite 8 + Tailwind v4 + React Router 7 + Axios + lucide-react icons.
+React 19 + TypeScript + Vite 8 + Tailwind v4 + React Router 7 + Axios + Radix UI + lucide-react icons.
+Firebase Web SDK for Google sign-in. Tests: Vitest + Testing Library.
 
 ## Run it
 
@@ -8,10 +9,9 @@ React 19 + TypeScript + Vite 8 + Tailwind v4 + React Router 7 + Axios + lucide-r
 
 ```bash
 # from the repository root
-cp .env.example .env                                      # once
+cp .env.example .env                                      # once; fill in Firebase and GROQ_API_KEY
 docker build -t rag-parser-sandbox:latest docker/parser   # once / after parser changes
-docker compose up -d --build
-ollama pull nomic-embed-text && ollama pull qwen2.5:3b     # Ollama runs on the host
+docker compose up -d --build                              # the ollama container pulls nomic-embed-text itself
 ```
 
 | Open | What |
@@ -19,8 +19,10 @@ ollama pull nomic-embed-text && ollama pull qwen2.5:3b     # Ollama runs on the 
 | https://localhost | The app (Caddy → nginx in the `frontend` container → `/api` to the backend). Trust Caddy's local certificate once: `docker compose exec caddy caddy trust`, or accept the browser warning. |
 | http://localhost:8000/docs | API docs (loopback only). |
 
-Sign in via **Continue with Google** on `/login` (Firebase Web SDK popup → `POST /api/v1/auth/firebase` → internal JWT session).
-Ensure `.env` has the public `VITE_FIREBASE_*` values (baked into the Docker frontend build) and the server-side `FIREBASE_*` Admin credentials (loaded by the backend), and confirm `localhost` (plus any tunnel/production domain) is listed under **Firebase Console → Authentication → Settings → Authorized domains**.
+Sign in with **Continue with Google** on `/login` (Firebase popup → `POST /api/v1/auth/firebase` → internal JWT session).
+`.env` needs the public `VITE_FIREBASE_*` values (baked into the frontend build) and the server-side `FIREBASE_*`
+Admin credentials (read by the backend). `localhost`, plus any production domain, must be listed under
+**Firebase Console → Authentication → Settings → Authorized domains**.
 
 After changing frontend code: `docker compose up -d --build frontend`.
 
@@ -32,94 +34,85 @@ npm install
 npm run dev          # http://localhost:3000, forwards /api/... to http://localhost:8000
 ```
 
-The UI talks to the real backend by default. For demo data without a backend, create `frontend/.env`
-with `VITE_USE_MOCK=true` (see `.env.example`) and restart `npm run dev`.
+The UI talks to the real backend by default. For demo data without a backend, set `VITE_USE_MOCK=true` in
+`frontend/.env` and restart `npm run dev`.
 
-`npm test` runs the Vitest suite, `npm run build` type-checks and builds.
+`npm test` runs the Vitest suite; `npm run build` type-checks and builds.
+
+## Routes
+
+Defined in `src/App.tsx`; guards in `src/routes/guards.tsx`.
+
+| Path | Page | Access |
+| --- | --- | --- |
+| `/` | `pages/landing.tsx`: about the project, guest questions over showcase documents | Everyone |
+| `/login` | `pages/login.tsx`: Google sign-in | Signed-out users only (`GuestOnly`) |
+| `/chat` | `pages/chat.tsx`: ask your documents, conversations, @mention a document, upload from the chat (`UploadPanel`), voice input | Signed in (`RequireAuth`) |
+| `/documents` | `pages/documents.tsx`: upload, live search, collections, retry, publish, delete | Signed in |
+| `/documents/:documentId/view` | `pages/document-viewer.tsx`: safe preview (PDF, image, text) | Signed in |
+| `/admin/users` | `pages/user-health.tsx`: per-user health, storage limit, wipe, un-quarantine, OCR outcomes | Admins (`RequireAdmin`) |
+| `/admin/audit` | `pages/audit-log.tsx`: audit log | Admins |
+| `/admin/chromadb` | `pages/chromadb-admin.tsx`: vector store status, collections, integrity | Admins |
+
+`/signup` and `/verify-email` redirect to `/login`; any other path redirects to `/chat`. When the session expires,
+`SessionWatcher` in `App.tsx` shows a toast and returns to `/login`.
 
 ## Backend connection map
 
-Every call goes through `src/services/` (never call axios/fetch from a page). Requests carry the
-Bearer token from `services/session.ts`; a 401 triggers one silent refresh, then a redirect to `/login`.
+Every call goes through `src/services/` (pages never call axios or fetch directly). Requests carry the Bearer
+token from `services/session.ts`; a 401 triggers one silent refresh (`POST /auth/refresh`), then a redirect to
+`/login`. All paths below are under `/api/v1`.
 
-| Screen | Service | Endpoint |
+| Service | Used by | Endpoints |
 | --- | --- | --- |
-| Sign in `/login` | `authService.loginWithGoogle` (Firebase popup) | `POST /auth/firebase` (verifies Firebase ID token, issues internal JWTs) |
-| Session | `api.refreshSession`, `authService.logout` | `POST /auth/refresh`, `POST /auth/logout` |
-| Documents `/documents` | `documentService` | `GET/POST /documents`, `GET/PUT/DELETE /documents/{id}`, `GET /documents/{id}/download`, `POST /documents/{id}/publish` |
-| Collections (documents page) | `collectionService` | `GET/POST /collections`, `PUT/DELETE /collections/{id}`, `PUT /documents/{id}` (`collection_id`) |
-| Ask `/chat` | `chatService.ask` (fetch, streamed) | `POST /chat/ask` with `Accept: text/event-stream` |
-| Audit log `/admin/audit` (admins) | `adminService` | `GET /admin/audit-log` |
-| User health `/admin/users` (admins) | `adminService` | `GET /admin/users/health`, `POST /admin/users/{id}/wipe`, `POST /admin/users/{id}/unquarantine` |
+| `authService` | Login, account menu | `POST /auth/firebase`, `POST /auth/logout`, `GET /users/me`, `DELETE /users/me`, `DELETE /users/me/private-collection` |
+| `chatService` | Chat | `POST /chat/ask` (streamed, `Accept: text/event-stream`), `GET /chat/conversations`, `GET` / `DELETE /chat/conversations/{id}` |
+| `chatAttachment` | (helper) | Accepted file types and preparation for files attached in chat |
+| `documentService` | Documents, viewer, chat | `GET/POST /documents`, `POST /documents/upload-check`, `GET/PUT/DELETE /documents/{id}`, `POST /documents/{id}/retry`, `POST /documents/{id}/publish`, `GET /documents/{id}/content`, `GET /documents/{id}/download` |
+| `collectionService` | Documents | `GET/POST /collections`, `PUT/DELETE /collections/{id}`, `PUT /documents/{id}` (`collection_id`) |
+| `searchService` | Documents (live search) | `POST /retrieval/live` |
+| `speechService` | Chat composer (microphone) | `POST /speech/transcribe` |
+| `publicService` | Landing page | `GET /public/documents`, `GET /public/limits`, `POST /public/ask` |
+| `adminService` | Admin pages | `GET /admin/audit-log`, `GET /admin/users`, `GET /admin/users/health`, `POST /admin/users/{id}/wipe`, `POST /admin/users/{id}/unquarantine`, `PUT /admin/users/{id}/storage-limit`, `PATCH /admin/documents/{id}/showcase`, `/admin/chromadb/*` (status, reconnect, collections, integrity, documents, bulk delete and download) |
 
-Not used by the UI yet (backend ready): `GET /users/me`, `DELETE /users/me`, `DELETE /users/me/private-collection`,
-`GET /admin/users`, `PATCH /admin/users/{id}/role`, `GET /admin/roles`, `POST /retrieval/query`.
+The full endpoint list is in [docs/API_REFERENCE.md](../docs/API_REFERENCE.md); the chat stream format is in
+[docs/API_CHAT.md](../docs/API_CHAT.md).
 
 ## Folder responsibilities
 
-- `src/pages/`: full route-level screens (one file = one screen).
-- `src/components/`: reusable UI pieces (buttons, modals, sidebar, alerts...).
-- `src/layouts/`: shared page frames (`AuthLayout` = dark background + header for auth pages).
-- `src/services/`: everything that talks to the backend (`api.ts`, `authService.ts`...).
-- `src/hooks/`: reusable React hooks.
-- `src/types/`: shared TypeScript types (mirror `backend/app/schemas/`).
-- `src/styles/`: CSS split by area (`animations.css`, `components.css`, `auth.css`).
-- `src/assets/images/`: images imported by components/pages (logo, background).
-- `public/images/`: static files referenced by URL (`/images/favicon.png`).
-
-## Done tasks
-
-### AL-119 — Build register form UI (`/signup`)
-
-| File | What it does |
+| Folder | Contents |
 | --- | --- |
-| `src/pages/signup.tsx` | The register form: name, email, password, confirm, captcha. `validate()` checks the rules, then calls the service. Shows "Check your email" on success and a clear message for a duplicate email (409). |
-| `src/layouts/AuthLayout.tsx` | Background, header, welcome text and the glass card around the form. |
-| `src/components/InputField.tsx` | Input with label, icon and show/hide password eye. |
-| `src/components/RobotCheck.tsx` | "I'm not a robot" box: click -> loading -> verified (visual only for now). |
-| `src/components/Button.tsx` | Button with a loading spinner. |
-| `src/components/Alert.tsx` | Red error message box. |
-| `src/components/Logo.tsx` | Aether Link logo + name. |
-| `src/assets/images/network-background.svg` | Animated background (lines pulse, dots twinkle, spheres float). The animation is inside the SVG file. |
-| `src/services/authService.ts` | `signup(email, password)` -> `POST /api/v1/users`. |
-| `src/services/api.ts` | Shared axios instance + `getErrorMessage()` + `hasStatus()`. |
-| `src/services/config.ts` | API URL, demo switch, and the signup limits (same as backend `UserCreate`). |
-| `src/services/mockData.ts` | Demo data. `taken@example.com` acts as an existing email. |
-| `src/types/index.ts` | `User` type (same as backend `UserResponse`). |
-| `src/App.tsx` | Routes: `/signup`; every other URL redirects to `/signup` for now. |
+| `src/pages/` | Route-level screens (one file = one screen), each with a `*.test.tsx` |
+| `src/layouts/` | `AppLayout` (sidebar + sticky header for signed-in pages), `AuthLayout` (sign-in page frame) |
+| `src/routes/` | `guards.tsx`: `RequireAuth`, `RequireAdmin`, `GuestOnly` |
+| `src/components/` | App components: chat (`Message`, `PromptComposer`, `AICitation`, `SourcesPanel`, `EvidenceInspector`, `Markdown`), documents (`UploadManager`, `UploadPanel`, `UploadTray`, `DocumentDrawer`, `CollectionsBar`, `LiveSearchResults`, `RejectionDialog`), viewers (`DocumentViewer`, `PdfViewer`, `ImageViewer`, `TxtViewer`), shell (`WorkspaceSidebar`, `PillNav`, `ThemeSwitch`, `AccountModal`, `Toast`, `Modal`, `ConfirmActionDialog`) |
+| `src/components/admin/` | `OcrOutcomesPanel`; `chromadb/` tabs, inspector drawer and dialogs for the ChromaDB admin page |
+| `src/components/ui/` | Radix-based primitives (dialog, drawer, switch, progress, toast, file drop…) |
+| `src/components/glass/` | Glass-style toolbar, search input, filter pills, empty and error states |
+| `src/components/al-edrisy/` | Third-party UI blocks (tables, skeletons, charts, menus, theme selector) |
+| `src/hooks/` | `useSession`, `useUploadQueue` (uploads that survive page changes), `useLiveSearch`, `useVoiceRecorder`, `useTheme`, `useMediaQuery`, `useFocusTrap`, `use-toast` |
+| `src/services/` | Everything that talks to the backend or Firebase (table above), plus `session`, `theme`, `config`, `mockData` |
+| `src/types/` | Shared TypeScript types mirroring `backend/app/schemas/` (`chat`, `document`, `search`, `ocr`, `index`) |
+| `src/utils/` | Formatting, upload stage labels and upload error messages |
+| `src/styles/` | CSS by area: `app`, `workspace`, `components`, `sources`, `landing`, `auth`, `admin-pages`, `animations` |
+| `src/assets/`, `public/images/` | Images imported by components / static files referenced by URL |
 
-Validation rules (from `backend/app/schemas/user.py`): email 3–255 characters and valid format,
-password 8–128 characters, passwords must match, name required (max 100, frontend only), captcha ticked.
+## Key flows
 
-Backend notes: the backend does not store the full name, has no CAPTCHA check and does not send
-confirmation emails yet. The UI shows "Check your email" as the task requires.
+- **Upload:** `useUploadQueue` calls `uploadCheck` for the whole batch, then `uploadDocument` per file, and polls
+  each document's status (`pending` / `queued → scanning → processing → indexed`, or `failed` / `rejected`). The upload tray
+  stays visible on every page.
+- **Ask:** `chatService.ask` streams `status`, `token`, `done` and `error` events. The chat shows the status line
+  while the backend routes and searches, then the answer with `[n]` citation chips, a sources panel and the
+  evidence inspector. Follow-ups reuse `conversation_id`.
+- **Voice input:** `useVoiceRecorder` records in the browser and `speechService.transcribeAudio` sends the clip to
+  `POST /speech/transcribe`; the text lands in the composer.
+- **Preview:** `document-viewer.tsx` loads `GET /documents/{id}/content` (the safe preview copy) and picks the PDF,
+  image or text viewer; the PDF and text viewers have a Lens magnifier toggle.
 
-### Backend connection (front-end branch)
+## Upgrade slots
 
-| File | What it does |
+| Slot | Where it plugs in |
 | --- | --- |
-| `src/pages/chat.tsx` | Ask your documents: streamed answer, `[n]` citation chips that highlight the source, source cards (page, section, OCR, relevance), notices for insufficient / uncertain / removed statements / prompt injection, comparison view, scope toggles (private / shared), follow-ups keep `conversation_id`, stop and retry. |
-| `src/services/chatService.ts` | `ask()` → `POST /chat/ask` as Server-Sent Events (`token`, `done`, `error`); same token refresh rules as `api.ts`; accepts a plain JSON answer too. |
-| `src/types/chat.ts` | Mirrors `backend/app/schemas/chat.py`. |
-| `src/styles/chat.css` | Chat page styles. |
-| `src/components/DocumentDrawer.tsx` | "Publish to everyone" for your indexed private documents, with confirmation. The backend replaces the private document with a new public one (new id). |
-| `src/services/documentService.ts` | `publishDocument()` → `POST /documents/{id}/publish`. |
-| `docker-compose.yml`, `frontend/Dockerfile` | Public `VITE_FIREBASE_*` build args baked into the frontend image; `Cross-Origin-Opener-Policy: same-origin-allow-popups` in Nginx and Caddy for Firebase popup sign-in. |
-
-### AL-274 — Wipe and quarantine actions (`/admin/users`)
-
-Admin buttons on the User health page for FR-073 (wipe one user's data) and FR-074 (lift a quarantine).
-Built against the endpoints described in AL-262 and AL-268; they work end to end once those are deployed.
-
-| File | What it does |
-| --- | --- |
-| `src/pages/user-health.tsx` | Actions column: **Un-quarantine** (quarantined users only) and **Wipe data** (every user except the signed-in admin). Each opens a confirmation dialog; after success a summary appears above the table and the list reloads. Server errors stay inside the dialog. |
-| `src/components/ConfirmActionDialog.tsx` | Reusable confirmation dialog on top of `Modal`. With `confirmText`, the confirm button stays disabled until that text is typed (case-insensitive). Busy state blocks closing. |
-| `src/services/adminService.ts` | `wipeUser(id)` → `POST /admin/users/{id}/wipe` with `{ confirm: true }`, returns a `WipeSummary`. `unquarantineUser(id)` → `POST /admin/users/{id}/unquarantine`. |
-| `src/types/index.ts` | `AdminUserAction`, `WipeSummary` (mirrors the backend `UserWipeResponse`: deleted documents, collections, conversations, public files and vectors, private storage/index flags, `already_clean`, `is_retry`). |
-
-**Tests:** `src/services/adminService.test.ts` and `src/pages/user-health.test.tsx` (`npm test`).
-
-**Backend contract (please keep in sync with AL-262 / AL-268):**
-- `POST /api/v1/admin/users/{id}/wipe` — admin only, body `{ "confirm": true }`, returns `UserWipeResponse`. The email check happens in the dialog only.
-- `POST /api/v1/admin/users/{id}/unquarantine` — admin only, no body.
+| Live voice conversation | Composer and chat page (`PromptComposer`, `pages/chat.tsx`), a new hook next to `useVoiceRecorder`, and new endpoints in `speechService` |
+| New page | Add the route in `App.tsx` with the right guard, a service in `src/services/`, types in `src/types/`, and a `*.test.tsx` |

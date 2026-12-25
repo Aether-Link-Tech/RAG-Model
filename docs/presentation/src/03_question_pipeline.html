@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style>
+.flow { grid-template-columns: 1fr 44px 1fr 44px 1fr 44px 1fr; row-gap: 26px; }
+.card { min-height: 200px; }
+.card h3 { padding-right: 40px; }
+.routes { grid-template-columns: repeat(3, 1fr); margin-top: 26px; }
+.routes .card { min-height: 0; padding: 16px 22px; }
+.routes h3 { font-size: 22px; }
+</style></head><body>
+<div class="eyebrow">From question to cited answer</div><div class="brand">AETHER LINK</div>
+<h1>Question pipeline</h1>
+<p class="sub">Every question is routed first. Document questions only ever see passages the asking user is allowed to read,
+and the answer cites each one with a clickable <b class="hl">[n]</b>. Answers stream word by word.</p>
+
+<div class="grid flow">
+  <div class="card"><div class="num">1</div><h3>Question</h3><p>typed or spoken · follow-ups keep the conversation · <b>@file</b> targets one document</p><span class="pill">30 per minute</span></div>
+  <div class="arrow">→</div>
+  <div class="card purple"><div class="num">2</div><h3>Intent router</h3><p>one LLM call: <b>chat, general, document or refuse</b> · rewrites follow-ups to stand alone</p></div>
+  <div class="arrow">→</div>
+  <div class="card blue"><div class="num">3</div><h3>Hybrid search</h3><p><b>meaning</b> (ChromaDB) + <b>keywords</b> (BM25) merged by rank fusion · 6 passages</p></div>
+  <div class="arrow">→</div>
+  <div class="card amber"><div class="num">4</div><h3>Permission check</h3><p>every passage re-checked against <b>PostgreSQL row-level security</b></p></div>
+
+  <div class="card"><div class="num">8</div><h3>Check &amp; cite</h3><p>invalid <b>[n]</b> removed · supporting sentence highlighted · <b>uncertain</b> badge when support is weak</p></div>
+  <div class="arrow">←</div>
+  <div class="card purple"><div class="num">7</div><h3>Generate</h3><p><b>Groq</b> qwen3.8-27b, fallback gpt-oss-120b, then <b>Alibaba</b> qwen-plus · temperature 0.1</p></div>
+  <div class="arrow">←</div>
+  <div class="card"><div class="num">6</div><h3>Clean &amp; prompt</h3><p>injected instructions removed · passages as data in a <b>&lt;context&gt;</b> block · 6,000 tokens</p></div>
+  <div class="arrow">←</div>
+  <div class="card"><div class="num">5</div><h3>Enough evidence?</h3><p>relevance cut · <b>2 passages, or 1 strong</b> · otherwise "not enough information"</p></div>
+</div>
+<div class="grid routes">
+  <div class="card green"><h3>Saved answer</h3><p>answer + sources + citations stored per user; comparisons show agree / differ / contradict</p></div>
+  <div class="card"><h3>Chat &amp; general questions</h3><p>answered directly, no documents, no citations; documents still win when they match strongly</p></div>
+  <div class="card"><h3>Out of scope</h3><p>prompt-injection or live-action requests get a polite, controlled refusal</p></div>
+</div>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

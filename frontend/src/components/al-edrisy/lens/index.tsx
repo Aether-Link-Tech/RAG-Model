@@ -10,6 +10,10 @@ export interface LensPosition {
 
 export interface LensProps {
   children: React.ReactNode
+  /** When false, renders children normally with no magnifier or crosshair cursor without unmounting them. */
+  enabled?: boolean
+  /** Optional custom content rendered inside the zoomed overlay (e.g. a canvas snapshot for PDFs). */
+  overlayContent?: React.ReactNode
   zoomFactor?: number
   lensSize?: number
   position?: LensPosition
@@ -23,6 +27,8 @@ export interface LensProps {
 
 export function Lens({
   children,
+  enabled = true,
+  overlayContent,
   zoomFactor = 2,
   lensSize = 180,
   isStatic = false,
@@ -42,7 +48,7 @@ export function Lens({
       ? defaultPosition
       : mousePosition
 
-  const visible = isStatic || Boolean(defaultPosition) || isHovering
+  const visible = enabled && (isStatic || Boolean(defaultPosition) || isHovering)
   const radius = lensSize / 2
   const maskImage = `radial-gradient(circle ${radius}px at ${currentPosition.x}px ${currentPosition.y}px, ${lensColor} 99%, transparent 100%)`
 
@@ -61,19 +67,24 @@ export function Lens({
   return (
     <div
       className={cn(
-        "relative z-10 cursor-crosshair overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "relative z-10 overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        enabled && "cursor-crosshair",
         className,
       )}
-      onMouseEnter={(e) => {
-        updatePointer(e)
-        setIsHovering(true)
-      }}
-      onMouseLeave={() => setIsHovering(false)}
-      onMouseMove={updatePointer}
-      onKeyDown={handleKeyDown}
-      role="region"
-      aria-label={ariaLabel}
-      tabIndex={0}
+      onMouseEnter={
+        enabled
+          ? (e) => {
+              updatePointer(e)
+              setIsHovering(true)
+            }
+          : undefined
+      }
+      onMouseLeave={enabled ? () => setIsHovering(false) : undefined}
+      onMouseMove={enabled ? updatePointer : undefined}
+      onKeyDown={enabled ? handleKeyDown : undefined}
+      role={enabled ? "region" : undefined}
+      aria-label={enabled ? ariaLabel : undefined}
+      tabIndex={enabled ? 0 : undefined}
     >
       {children}
       {visible && (
@@ -93,7 +104,7 @@ export function Lens({
               transformOrigin: `${currentPosition.x}px ${currentPosition.y}px`,
             }}
           >
-            {children}
+            {overlayContent ?? children}
           </div>
         </div>
       )}

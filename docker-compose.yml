@@ -62,7 +62,12 @@ services:
     volumes:
       - clamav_data:/var/lib/clamav
     environment:
-      - CLAMD_CONF_StreamMaxLength=30M
+      # FR-085 / AL-352: scan uploads up to 1 GB. StreamMaxLength is the most clamd accepts
+      # over INSTREAM; MaxFileSize/MaxScanSize let it scan that much (and unpacked DOCX/PDF
+      # content) instead of skipping the rest.
+      - CLAMD_CONF_StreamMaxLength=1100M
+      - CLAMD_CONF_MaxFileSize=1100M
+      - CLAMD_CONF_MaxScanSize=2000M
 
   whisper:
     build:

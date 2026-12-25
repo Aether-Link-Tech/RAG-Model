@@ -2,7 +2,7 @@ flowchart TB
     subgraph ING["Ingestion: once per uploaded document (Celery worker)"]
         I1["Upload checks<br/>type, size, python-magic, SHA-256"] --> I2["Stage + queue"]
         I2 --> I3["ClamAV malware scan"]
-        I3 --> I4["Sandbox parsing<br/>no network, 512 MB, 60 s"]
+        I3 --> I4["Sandbox parsing<br/>no network, 2 GB, 600 s"]
         I4 --> I5["OCR of images<br/>whisper: Tesseract + RapidOCR"]
         I5 --> I6["Near-duplicate check<br/>MinHash, 50% or more"]
         I6 --> I7["Clean + chunk<br/>400 tokens / 80 overlap"]

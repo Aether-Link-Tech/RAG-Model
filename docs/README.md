@@ -28,7 +28,6 @@ Everything here describes the code on `develop`. Start with the [project README]
 | [RELEVANCE_THRESHOLD.md](RELEVANCE_THRESHOLD.md) | Distance threshold and the no-results signal |
 | [RERANKING.md](RERANKING.md) | Optional cross-encoder re-ranking |
 | [USER_HEALTH.md](USER_HEALTH.md) | Admin user health dashboard |
-| [DEPLOY_TUNNEL.md](DEPLOY_TUNNEL.md) | Public link through Cloudflare Tunnel |
 
 ## Evaluation and test reports
 
@@ -45,7 +44,7 @@ Everything here describes the code on `develop`. Start with the [project README]
 | [erd/](erd/) | `01_ERD_database` (.mmd source, .png) |
 | [dfd/](dfd/) | `02`–`05` data flow diagrams (.mmd source, .png) |
 | [ai_pipeline.mmd](ai_pipeline.mmd) · [ai_pipeline.png](ai_pipeline.png) | AI pipeline overview |
-| [presentation/](presentation/) | Slides 01–07 as PNG; HTML sources in `presentation/src/` |
+| [presentation/](presentation/) | Slides 01–06 as PNG; HTML sources in `presentation/src/` |
 | [tools/render_docs.py](tools/render_docs.py) | Renders the slides and diagrams to PNG |
 
 ### Re-rendering images

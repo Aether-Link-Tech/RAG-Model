@@ -111,7 +111,9 @@ def _verify_sync(id_token: str) -> FirebaseIdentity:
     expected_issuer = f"https://securetoken.google.com/{expected_project_id}"
 
     try:
-        decoded = firebase_auth.verify_id_token(token, app=app, check_revoked=True)
+        decoded = firebase_auth.verify_id_token(
+            token, app=app, check_revoked=True, clock_skew_seconds=60
+        )
     except (
         firebase_auth.InvalidIdTokenError,
         firebase_auth.ExpiredIdTokenError,
@@ -119,7 +121,7 @@ def _verify_sync(id_token: str) -> FirebaseIdentity:
         firebase_auth.UserDisabledError,
         ValueError,
     ) as exc:
-        logger.warning("Rejected Firebase ID token: %s", type(exc).__name__)
+        logger.warning("Rejected Firebase ID token: %s (%s)", type(exc).__name__, exc)
         raise FirebaseTokenError("Invalid or expired authentication token.") from exc
     except (firebase_auth.CertificateFetchError, firebase_exceptions.FirebaseError) as exc:
         logger.error("Firebase verification service error: %s", type(exc).__name__)

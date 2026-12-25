@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "FIU LMS Course Assistant",
+  "version": "0.1.0",
+  "description": "Collects enrolled Moodle courses and PDF materials from your active LMS session.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://lms3.final.edu.tr/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:3000/*", "http://127.0.0.1:3000/*"],
+      "js": ["content_rag.js"]
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "FIU LMS Assistant"
+  }
+}

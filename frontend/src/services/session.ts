@@ -73,6 +73,9 @@ export const session = {
     current = { token, user, refreshToken, expiresAt: Date.now() + expiresInSeconds * 1000 };
     persist();
     notify();
+    if (typeof window !== "undefined") {
+      window.postMessage({ type: "RAG_AUTH_TOKEN", token }, window.location.origin);
+    }
   },
 
   clear() {

@@ -1,7 +1,7 @@
 # Data Flow Diagrams (DFD)
 
 How data moves through Aether Link, from the outside world down to the internal processes and data
-stores. Based on the code in `backend/app/` on `develop` (`6036313`, updated 25 Dec 2026).
+stores. Based on the code in `backend/app/` on `develop` (`7609ed2`, updated 25 Dec 2026).
 
 Answers come from **hosted LLM APIs** (Groq, then Alibaba), drawn as an external entity. Embeddings
 (Ollama), OCR and speech-to-text (whisper) run in our own containers and are drawn inside the system.

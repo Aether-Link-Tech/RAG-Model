@@ -76,7 +76,7 @@ docker compose ps
 | http://localhost:8000/api/health | Health check of the services |
 
 The `ollama` container pulls `nomic-embed-text` on its first start. In the Firebase console, add every
-domain users sign in from (`localhost`, tunnel or production domain) under **Authentication → Settings →
+domain users sign in from (`localhost` or a production domain) under **Authentication → Settings →
 Authorized domains**.
 
 ### First admin
@@ -90,10 +90,6 @@ WHERE email = 'admin@example.com' AND firebase_uid IS NOT NULL AND is_deleted = 
 ```
 
 The `trg_users_sync_user_roles` trigger updates `user_roles`; sign out and in again to get an admin token.
-
-### Public demo link
-
-See [docs/DEPLOY_TUNNEL.md](docs/DEPLOY_TUNNEL.md) (Cloudflare Tunnel).
 
 ---
 

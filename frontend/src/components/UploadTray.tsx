@@ -37,7 +37,7 @@ export default function UploadTray() {
 
   return (
     <aside
-      className="fixed right-4 bottom-4 z-70 flex max-h-[min(420px,calc(100vh-32px))] w-[min(350px,calc(100%-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-card/95 text-card-foreground shadow-[var(--shadow-float)] backdrop-blur-md"
+      className="upload-tray-float fixed right-4 bottom-4 z-70 flex max-h-[min(420px,calc(100vh-32px))] w-[min(350px,calc(100%-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-card/95 text-card-foreground shadow-[var(--shadow-float)] backdrop-blur-md"
       aria-label="Uploads"
     >
       <div className="flex items-center gap-2.5 px-3.5 py-2.5">

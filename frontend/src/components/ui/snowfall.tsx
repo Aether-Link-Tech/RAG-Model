@@ -197,26 +197,30 @@ export function softnessAt(zones: Zone[], x: number, y: number): number {
   return soft;
 }
 
-/** Colors for the current theme: white snow on dark, white snow with an outline on light. */
+/** Colors for the current theme: white snow on dark, icy blue snow on light so it can be seen. */
 function paletteFor(dark: boolean) {
   return dark
     ? {
         flake: '255, 255, 255',
+        strength: 1,
         snow: '#ebebeb',
         snowEdge: '#cfcfcf',
         grain: 'rgba(0, 0, 0, 0.09)',
         outline: null as string | null,
         shadow: 'rgba(0, 0, 0, 0.35)',
         dent: 'rgba(0, 0, 0, 0.13)',
+        dentEdge: 'rgba(0, 0, 0, 0)',
       }
     : {
-        flake: '120, 136, 160',
-        snow: '#ffffff',
-        snowEdge: '#e2e8f0',
-        grain: 'rgba(100, 116, 139, 0.10)',
-        outline: 'rgba(100, 116, 139, 0.45)',
-        shadow: 'rgba(15, 23, 42, 0.16)',
-        dent: 'rgba(71, 85, 105, 0.18)',
+        flake: '92, 138, 208',
+        strength: 1.5,
+        snow: '#eef5ff',
+        snowEdge: '#b3cef2',
+        grain: 'rgba(92, 138, 208, 0.16)',
+        outline: 'rgba(92, 138, 208, 0.6)',
+        shadow: 'rgba(40, 80, 150, 0.24)',
+        dent: 'rgba(92, 138, 208, 0.3)',
+        dentEdge: 'rgba(92, 138, 208, 0)',
       };
 }
 
@@ -281,8 +285,8 @@ function makeGrain(color: string): HTMLCanvasElement | null {
 }
 
 export function Snowfall({
-  density = 2.2,
-  maxFlakes = 280,
+  density = 1.6,
+  maxFlakes = 190,
   speed = 1,
   pileSelector = '.ws-composer',
   snowballs = true,
@@ -600,7 +604,7 @@ export function Snowfall({
         const size = dent.size * r;
         const hollow = ctx.createRadialGradient(x, y, 0, x, y, size);
         hollow.addColorStop(0, colors.dent);
-        hollow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        hollow.addColorStop(1, colors.dentEdge);
         ctx.fillStyle = hollow;
         ctx.fillRect(x - size, y - size, size * 2, size * 2);
       }
@@ -758,7 +762,7 @@ export function Snowfall({
         // Near text the same flake is bigger and fainter, which reads as blur.
         const soft = softnessAt(zones, x, f.y);
         const size = f.r * (1 + soft * 0.8);
-        backCtx.globalAlpha = f.alpha * (1 - soft * 0.8);
+        backCtx.globalAlpha = Math.min(1, f.alpha * colors.strength) * (1 - soft * 0.8);
         backCtx.drawImage(sprite, x - size, f.y - size, size * 2, size * 2);
       }
 

@@ -4,19 +4,20 @@ import { useNavigate } from 'react-router-dom';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const NEW_CHAT_SHORTCUT_LABEL = isMac ? '⌘ ⇧ O' : 'Ctrl Shift O';
 
-/** Quick way back to a new chat from any other page (top right). */
+/** Round button in the bottom right corner that starts a new chat from any other page. */
 export default function NewChatButton() {
   const navigate = useNavigate();
   return (
     <button
       type="button"
-      className="ws-newchat-btn"
+      className="ws-newchat-fab"
       onClick={() => navigate(`/chat?new=${Date.now()}`)}
       title={`New chat (${NEW_CHAT_SHORTCUT_LABEL})`}
+      aria-label="New chat"
       aria-keyshortcuts={isMac ? 'Meta+Shift+O' : 'Control+Shift+O'}
     >
-      <span>New chat</span>
-      <MessageSquarePlus size={15} aria-hidden="true" />
+      <MessageSquarePlus size={22} aria-hidden="true" />
+      <span aria-hidden="true">New chat</span>
     </button>
   );
 }

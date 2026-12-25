@@ -8,12 +8,13 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Outlet, useNavigate, useSearchParams } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import AccountModal from '../components/AccountModal';
 import { useToast } from '../components/Toast';
 import { UploadManagerProvider } from '../components/UploadManager';
 import UploadTray from '../components/UploadTray';
+import NewChatButton from '../components/NewChatButton';
 import DeleteChatDialog from '../components/DeleteChatDialog';
 import { usePinnedChats } from '../hooks/usePinnedChats';
 import { useChatOrganizer } from '../hooks/useChatOrganizer';
@@ -78,6 +79,9 @@ function readSnowSetting(): boolean {
 export default function AppLayout() {
   const { user } = useSession();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // The chat page has its own ways to start a chat, and an open file needs the space.
+  const showNewChat = pathname !== '/chat' && !pathname.endsWith('/view');
   const [searchParams] = useSearchParams();
   const toast = useToast();
 
@@ -351,6 +355,7 @@ export default function AppLayout() {
         <main className="ws-main">
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
             <Outlet context={outletContext} />
+            {showNewChat && <NewChatButton />}
           </div>
           {/* Flakes fall behind the page; only the snow cap and snowballs are in front.
               Neither takes clicks. Around text the flakes are blurry and faint. */}

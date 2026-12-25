@@ -6,7 +6,6 @@ import { MessageSquare, PanelLeft, Pin, Search, X } from 'lucide-react';
 import { GlassToolbar } from '../components/glass';
 import ThemeToggle from '../components/ThemeToggle';
 import ChatMenu from '../components/ChatMenu';
-import NewChatButton from '../components/NewChatButton';
 import { Button } from '@/components/ui/button';
 import { useSession } from '../hooks/useSession';
 import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
@@ -93,7 +92,6 @@ export default function AllChatsPage() {
         }
         right={
           <>
-            <NewChatButton />
             <ThemeToggle />
           </>
         }

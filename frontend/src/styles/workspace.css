@@ -2381,52 +2381,132 @@ a:hover > .aether-mark .aether-mark__branch,
 }
 
 /* ---- New chat shortcut (top right of other pages) ------------------------------- */
-.ws-newchat-btn {
-  display: inline-flex;
+.ws-newchat-fab {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 11px 0 13px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: var(--ws-violet);
+  height: 56px;
+  min-width: 56px;
+  padding: 0 17px;
+  border: 0;
+  border-radius: 28px;
+  background: linear-gradient(135deg, var(--ws-violet), var(--accent));
   color: #ffffff;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 15%), inset 0 1px 0 rgb(255 255 255 / 18%);
-  transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
+  box-shadow: 0 8px 24px rgb(99 60 220 / 38%), inset 0 1px 0 rgb(255 255 255 / 25%);
+  animation: newchat-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both, newchat-float 4s ease-in-out 0.4s infinite;
+  transition: box-shadow 0.2s ease;
 }
 
-.ws-newchat-btn:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 4px 14px rgb(147 51 234 / 35%), inset 0 1px 0 rgb(255 255 255 / 18%);
+/* A soft ring that spreads out now and then. */
+.ws-newchat-fab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: 2px solid var(--ws-violet);
+  pointer-events: none;
+  animation: newchat-ring 4s ease-out 1.5s infinite backwards;
 }
 
-.ws-newchat-btn:active {
-  transform: scale(0.97);
+.ws-newchat-fab svg {
+  flex-shrink: 0;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.ws-newchat-btn:focus-visible {
-  outline: 2px solid var(--ws-violet);
-  outline-offset: 2px;
+/* The name slides out on hover or keyboard focus. */
+.ws-newchat-fab span {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-width 0.3s ease, margin 0.3s ease, opacity 0.2s ease;
 }
 
-.ws-newchat-btn svg {
-  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+.ws-newchat-fab:hover,
+.ws-newchat-fab:focus-visible {
+  animation-play-state: running, paused;
+  box-shadow: 0 10px 30px rgb(99 60 220 / 52%), inset 0 1px 0 rgb(255 255 255 / 25%);
 }
 
-.ws-newchat-btn:hover svg {
-  transform: rotate(-8deg) scale(1.12);
+.ws-newchat-fab:hover svg,
+.ws-newchat-fab:focus-visible svg {
+  transform: rotate(-10deg) scale(1.1);
+}
+
+.ws-newchat-fab:hover span,
+.ws-newchat-fab:focus-visible span {
+  max-width: 90px;
+  margin-left: 10px;
+  opacity: 1;
+}
+
+.ws-newchat-fab:active svg {
+  transform: scale(0.88);
+}
+
+.ws-newchat-fab:focus-visible {
+  outline: 2px solid var(--ws-text);
+  outline-offset: 3px;
+}
+
+/* Leave room so the button never covers the last row or the upload list. */
+.ws-main:has(.ws-newchat-fab) :is([data-snow-soft], .ws-allchats) {
+  padding-bottom: 100px;
+}
+
+.ws-shell:has(.ws-newchat-fab) .upload-tray-float {
+  bottom: 96px;
+  max-height: min(420px, calc(100vh - 112px));
 }
 
 @media (max-width: 640px) {
-  .ws-newchat-btn span {
-    display: none;
+  .ws-newchat-fab {
+    right: 16px;
+    bottom: 16px;
   }
-  .ws-newchat-btn {
-    padding: 0 8px;
+}
+
+@keyframes newchat-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes newchat-float {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes newchat-ring {
+  0% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+
+  45%,
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-newchat-fab,
+  .ws-newchat-fab::before {
+    animation: none;
+  }
+
+  .ws-newchat-fab::before {
+    opacity: 0;
   }
 }
 

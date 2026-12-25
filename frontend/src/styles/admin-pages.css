@@ -50,9 +50,14 @@
 
 .sort-button svg { opacity: .45; transition: opacity .15s var(--ease); }
 
-.sort-button:hover, .sort-button.is-active { color: var(--blue); }
+.sort-button.is-active { color: var(--blue); }
 
-.sort-button:hover svg, .sort-button.is-active svg { opacity: 1; }
+.sort-button.is-active svg { opacity: 1; }
+
+@media (hover: hover) and (pointer: fine) {
+  .sort-button:hover { color: var(--blue); }
+  .sort-button:hover svg { opacity: 1; }
+}
 
 .sort-button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 6px; }
 
@@ -67,7 +72,9 @@
 
 .health-table tbody tr.is-quarantined { background: rgb(220 38 38 / 5%); box-shadow: inset 3px 0 0 var(--red); }
 
-.health-table tbody tr.is-quarantined:hover { background: rgb(220 38 38 / 8%); }
+@media (hover: hover) and (pointer: fine) {
+  .health-table tbody tr.is-quarantined:hover { background: rgb(220 38 38 / 8%); }
+}
 
 .health-table tr.is-quarantined .health-user__avatar { background: #fdeaec; color: var(--red); }
 

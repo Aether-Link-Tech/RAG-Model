@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { ArrowUp, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
+import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 
 export type PromptComposerStatus = 'ready' | 'submitted' | 'streaming' | 'error';
 export type PromptComposerSubmitOn = 'enter' | 'mod+enter';
@@ -45,7 +46,27 @@ export interface PromptComposerProps {
   header?: React.ReactNode;
   actions?: React.ReactNode;
   errorMessage?: React.ReactNode;
+  voiceEnabled?: boolean;
+  voiceLanguage?: string | null;
   className?: string;
+}
+
+export function mergeTranscriptionText(
+  existing: string,
+  transcript: string,
+  maxLength?: number,
+): string {
+  const clean = transcript.trim();
+  if (!clean) return existing;
+  const merged = !existing
+    ? clean
+    : /\s$/.test(existing)
+      ? `${existing}${clean}`
+      : `${existing} ${clean}`;
+  if (typeof maxLength === 'number' && maxLength > 0 && merged.length > maxLength) {
+    return merged.slice(0, maxLength);
+  }
+  return merged;
 }
 
 function cn(...classes: Array<string | false | null | undefined>): string {
@@ -99,10 +120,14 @@ export function PromptComposer({
   header,
   actions,
   errorMessage = 'Something went wrong. Send it again.',
+  voiceEnabled = false,
+  voiceLanguage = 'en',
   className,
 }: PromptComposerProps) {
   const [uncontrolled, setUncontrolled] = React.useState('');
   const text = controlledValue ?? uncontrolled;
+  const textRef = React.useRef(text);
+  textRef.current = text;
   const setText = React.useCallback(
     (next: string) => {
       if (controlledValue === undefined) setUncontrolled(next);
@@ -123,6 +148,33 @@ export function PromptComposer({
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const optionRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = React.useId();
+
+  const voice = useVoiceRecorder({
+    language: voiceLanguage,
+    onTranscribed: (transcript) => {
+      const next = mergeTranscriptionText(textRef.current, transcript, maxLength);
+      setText(next);
+      setMenuState(null);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      });
+    },
+  });
+
+  React.useEffect(() => {
+    if (!voiceEnabled || voice.status !== 'recording') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        voice.cancelRecording();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [voiceEnabled, voice.status, voice.cancelRecording]);
 
   React.useEffect(() => {
     if (defaultModel !== undefined) {
@@ -153,6 +205,7 @@ export function PromptComposer({
   }, [activeIndex, menuState, activeItems.length]);
 
   const handleTextChange = (next: string) => {
+    if (voice.error) voice.clearError();
     setText(next);
     const trigger = matchTrigger(next);
     if (trigger) {
@@ -303,7 +356,15 @@ export function PromptComposer({
       />
 
       {status === 'error' ? (
-        <p className="px-2 pb-1 text-xs text-red-400">{errorMessage}</p>
+        <p className="px-2 pb-1 text-xs text-red-400" role="alert">
+          {errorMessage}
+        </p>
+      ) : null}
+
+      {voiceEnabled && voice.error ? (
+        <p className="px-2 pb-1 text-xs text-red-400" role="alert">
+          {voice.error}
+        </p>
       ) : null}
 
       <div className="ws-composer__bar">
@@ -363,6 +424,56 @@ export function PromptComposer({
             <span dir="ltr" className="text-[11px] tabular-nums text-zinc-400">
               {countLabel}
             </span>
+          ) : null}
+
+          {voiceEnabled ? (
+            voice.status === 'recording' ? (
+              <button
+                type="button"
+                className="ws-voice-btn ws-voice-btn--recording"
+                aria-label="Stop voice recording"
+                title="Stop recording · Esc to cancel"
+                onClick={voice.stopRecording}
+              >
+                <span className="ws-voice-bars" aria-hidden="true">
+                  <span
+                    className="ws-voice-bar"
+                    style={{ height: `${(3.5 + voice.audioLevels[0] * 7.5).toFixed(1)}px` }}
+                  />
+                  <span
+                    className="ws-voice-bar ws-voice-bar--center"
+                    style={{ height: `${(4.5 + voice.audioLevels[1] * 9.5).toFixed(1)}px` }}
+                  />
+                  <span
+                    className="ws-voice-bar"
+                    style={{ height: `${(3.5 + voice.audioLevels[2] * 7.5).toFixed(1)}px` }}
+                  />
+                </span>
+              </button>
+            ) : voice.status === 'transcribing' ? (
+              <button
+                type="button"
+                className="ws-voice-btn ws-voice-btn--transcribing"
+                aria-label="Transcribing audio"
+                title="Transcribing…"
+                disabled
+              >
+                <Loader2 size={14} className="ws-voice-btn__spin" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ws-icon-btn"
+                aria-label="Record voice message"
+                title="Record voice message"
+                disabled={disabled || status === 'submitted' || status === 'streaming'}
+                onClick={() => {
+                  void voice.startRecording();
+                }}
+              >
+                <Mic size={15} />
+              </button>
+            )
           ) : null}
 
           {status === 'streaming' ? (

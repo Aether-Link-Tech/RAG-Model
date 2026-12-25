@@ -1,6 +1,7 @@
 import io
 import os
 import tempfile
+import threading
 from typing import Optional
 
 import whisper
@@ -19,6 +20,12 @@ app = FastAPI(
 )
 
 model = None
+_transcribe_lock = threading.Lock()
+
+
+def _run_transcribe(audio_path: str, options: dict) -> dict:
+    with _transcribe_lock:
+        return model.transcribe(audio_path, **options)
 
 
 @app.on_event("startup")
@@ -55,7 +62,7 @@ async def transcribe(
         options = {"task": task}
         if language:
             options["language"] = language
-        result = model.transcribe(tmp_path, **options)
+        result = await run_in_threadpool(_run_transcribe, tmp_path, options)
         return {
             "text": result.get("text", "").strip(),
             "language": result.get("language"),

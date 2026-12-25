@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { ArrowLeft, CircleAlert, Download, FileText } from 'lucide-react';
 import PdfViewer from './PdfViewer';
 import TxtViewer from './TxtViewer';
+import ImageViewer from './ImageViewer';
 import Button from './Button';
 import { useToast } from './Toast';
 import { downloadDocument } from '../services/documentService';
 import { getErrorMessage, hasStatus } from '../services/api';
+import { extensionOf } from '../utils/format';
 import type { Document } from '../types';
 
 export interface DocumentViewerProps {
@@ -37,8 +39,30 @@ export default function DocumentViewer({
   const [downloading, setDownloading] = useState(false);
 
   const resolvedMime = (mimeType || doc?.mime_type || '').toLowerCase();
-  const isPdf = resolvedMime === 'application/pdf';
-  const isTxt = resolvedMime === 'text/plain';
+  const ext = doc ? extensionOf(doc.filename) : '';
+  const isPdf = resolvedMime === 'application/pdf' || ext === '.pdf';
+  const isTxt = resolvedMime === 'text/plain' || ext === '.txt';
+  const isImage =
+    resolvedMime === 'image/png' ||
+    resolvedMime === 'image/jpeg' ||
+    ext === '.png' ||
+    ext === '.jpg' ||
+    ext === '.jpeg';
+  const isDocx =
+    resolvedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    ext === '.docx';
+
+  const badgeLabel = isPdf
+    ? 'PDF'
+    : isTxt
+      ? 'TXT'
+      : isImage
+        ? ext === '.png' || resolvedMime === 'image/png'
+          ? 'PNG'
+          : 'JPG'
+        : isDocx
+          ? 'DOCX'
+          : null;
 
   async function handleDownload() {
     if (!doc) return;
@@ -72,9 +96,7 @@ export default function DocumentViewer({
           <span className="ws-topbar__title" title={doc?.filename ?? 'Document Viewer'}>
             {doc?.filename ?? 'Document Viewer'}
           </span>
-          {(isPdf || isTxt) && (
-            <span className="doc-viewer__badge">{isPdf ? 'PDF' : 'TXT'}</span>
-          )}
+          {badgeLabel && <span className="doc-viewer__badge">{badgeLabel}</span>}
         </div>
 
         <div className="ws-topbar__actions">
@@ -119,10 +141,38 @@ export default function DocumentViewer({
         />
       ) : data && isTxt ? (
         <TxtViewer data={data} filename={doc?.filename ?? 'document.txt'} />
+      ) : data && isImage ? (
+        <ImageViewer
+          data={data}
+          mimeType={resolvedMime || (ext === '.png' ? 'image/png' : 'image/jpeg')}
+          filename={doc?.filename ?? 'image'}
+        />
+      ) : isDocx && doc ? (
+        <div className="doc-viewer__state" data-testid="docx-preview">
+          <FileText size={28} aria-hidden="true" />
+          <p>
+            Rich inline rendering for Word (<strong>.docx</strong>) files is not yet enabled. Download the file to view its full formatting, or ask questions about it in Chat.
+          </p>
+          <div className="doc-viewer__state-actions">
+            {doc.is_owner && (
+              <Button
+                variant="primary"
+                onClick={() => void handleDownload()}
+                loading={downloading}
+                loadingText="Downloading"
+              >
+                <Download size={15} /> Download DOCX
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onBack}>
+              Go back
+            </Button>
+          </div>
+        </div>
       ) : (
         <div className="doc-viewer__state doc-viewer__state--error" role="alert">
           <CircleAlert size={22} aria-hidden="true" />
-          <p>Inline viewing is currently supported only for PDF and TXT files.</p>
+          <p>Inline viewing is supported for PDF, TXT, PNG, JPG, and DOCX files.</p>
           <Button variant="ghost" onClick={onBack}>
             Go back
           </Button>

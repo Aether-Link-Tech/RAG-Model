@@ -95,7 +95,9 @@ beforeEach(() => {
 describe('redesigned chat workspace', () => {
   it('renders sidebar with storage quota and hides unsupported Team section', async () => {
     renderAt('/chat');
-    expect(await screen.findByText('Storage Limit')).toBeInTheDocument();
+    expect(await screen.findByText('Storage')).toBeInTheDocument();
+    expect(screen.getByText('<1%')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: /storage used/i })).toBeInTheDocument();
     expect(screen.getByText(/20 uploads left/)).toBeInTheDocument();
     expect(screen.queryByText(/invite/i)).not.toBeInTheDocument();
   });

@@ -79,6 +79,9 @@ class Settings(BaseConfig):
         "CHROMA_PRIVATE_COLLECTION_TEMPLATE", "user_{user_id}_private"
     )
     CHROMA_EMBEDDING_DIM: int = int(os.getenv("CHROMA_EMBEDDING_DIM", "768"))
+    INTEGRITY_REPORT_PATH: str = os.getenv(
+        "INTEGRITY_REPORT_PATH", "/data/reports/integrity-latest.json"
+    )
 
     # Answer model providers (FR-089 / AL-368), tried in this order: the first one that answers
     # wins. Hosted APIs replace the local LLM, which made laptops lag. A provider without an
@@ -339,6 +342,17 @@ class Settings(BaseConfig):
     # FR-084 / AL-344: an uploaded image needs at least this many letters/digits of OCR text
     # to be indexed; below it the upload fails with "not enough readable text".
     IMAGE_MIN_TEXT_CHARS: int = int(os.getenv("IMAGE_MIN_TEXT_CHARS", "20"))
+
+    # Speech-to-Text (Whisper ASR), delegated to the internal rag_whisper container.
+    STT_ENABLED: bool = os.getenv("STT_ENABLED", "True").lower() in ("true", "1")
+    WHISPER_STT_URL: str = ""
+    STT_TIMEOUT_SECONDS: float = float(os.getenv("STT_TIMEOUT_SECONDS", "60"))
+    STT_MAX_UPLOAD_BYTES: int = int(os.getenv("STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
+
+    @property
+    def whisper_stt_url(self) -> str:
+        """Resolved Whisper STT base URL, falling back to WHISPER_OCR_URL."""
+        return (self.WHISPER_STT_URL.strip() or self.WHISPER_OCR_URL).rstrip("/")
 
     @property
     def migration_database_url(self) -> str:

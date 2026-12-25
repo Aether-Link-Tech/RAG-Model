@@ -2,7 +2,7 @@ import type { LogoItem } from './LogoLoop';
 
 /* Authentic SVG marks for core Aether Link technologies + clean typographic badges for local AI models. */
 
-function FastApiIcon() {
+export function FastApiIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
       <path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm-.6 15.5v-4.4H8.5l4.9-6.6v4.4h2.9l-4.9 6.6z" />
@@ -10,7 +10,7 @@ function FastApiIcon() {
   );
 }
 
-function PythonIcon() {
+export function PythonIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
       <path d="M11.914 2C7.834 2 8.089 3.768 8.089 3.768l.004 1.832h3.896v.55H6.548S3 5.747 3 10.941c0 5.195 3.1 5.012 3.1 5.012h1.85v-2.412s-.1-3.1 3.05-3.1h5.25s2.95.048 2.95-2.852V4.718S19.654 2 11.914 2zm-1.69 1.652a.72.72 0 1 1 0 1.44.72.72 0 0 1 0-1.44z" />
@@ -19,7 +19,7 @@ function PythonIcon() {
   );
 }
 
-function ReactIcon() {
+export function ReactIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
       <circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none" />
@@ -30,7 +30,7 @@ function ReactIcon() {
   );
 }
 
-function PostgresIcon() {
+export function PostgresIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <ellipse cx="12" cy="6.2" rx="7" ry="3.2" />
@@ -40,7 +40,7 @@ function PostgresIcon() {
   );
 }
 
-function ChromaIcon() {
+export function ChromaIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
       <circle cx="9.2" cy="12" r="5.2" fillOpacity="0.45" />
@@ -49,7 +49,7 @@ function ChromaIcon() {
   );
 }
 
-function RedisIcon() {
+export function RedisIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 3.5 3.5 7.5 12 11.5 20.5 7.5 12 3.5Z" />
@@ -59,7 +59,7 @@ function RedisIcon() {
   );
 }
 
-function OllamaIcon() {
+export function OllamaIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M8.5 7V4.5a1.5 1.5 0 0 1 2.7-.9l1.1 1.4 1.1-1.4a1.5 1.5 0 0 1 2.7.9V7" />

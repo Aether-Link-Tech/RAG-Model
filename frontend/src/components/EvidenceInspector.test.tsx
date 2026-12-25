@@ -37,15 +37,15 @@ describe('EvidenceInspector', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('opens from a citation with document name, page, section and the passage', async () => {
+  it('opens from a citation with document name and passage without metadata box', async () => {
     render(<Harness />);
     await userEvent.click(screen.getByRole('button', { name: /show source 2/i }));
 
     const dialog = screen.getByRole('dialog', { name: /handbook\.pdf/i });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(within(dialog).getByText('4')).toBeInTheDocument();
-    expect(within(dialog).getByText('Annual leave')).toBeInTheDocument();
-    expect(within(dialog).getByText('88%')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Page')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Section')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Relevance')).not.toBeInTheDocument();
     expect(within(dialog).getByText(/Leave rules apply to all staff\./)).toBeInTheDocument();
   });
 
@@ -65,11 +65,10 @@ describe('EvidenceInspector', () => {
     expect(screen.getByText(/Unused days expire\./)).toBeInTheDocument();
   });
 
-  it('shows placeholders for a missing page or section and flags OCR text', async () => {
+  it('flags OCR text in the inspector', async () => {
     render(<Harness initial={source({ page: null, section: null, source_type: 'ocr' })} />);
     await userEvent.click(screen.getByRole('button', { name: /show source 2/i }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getAllByText('—')).toHaveLength(2);
     expect(within(dialog).getByText(/extracted from an image via ocr/i)).toBeInTheDocument();
   });
 

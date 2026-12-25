@@ -192,7 +192,26 @@ async function uploadPdfItem(item, collectionId) {
   }
 
   const blob = await pdfRes.blob();
-  const filename = `${item.title.replace(/[\\/:*?"<>|]/g, "_")}.pdf`;
+  const baseName = item.title.replace(/[\\/:*?"<>|]/g, "_");
+  const urlPath = new URL(pdfRes.url || item.url).pathname;
+  const urlExt = urlPath.match(/\.([a-zA-Z0-9]{2,5})$/)?.[1]?.toLowerCase();
+  const mimeExtMap = {
+    "application/pdf": "pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-excel": "xls",
+    "text/csv": "csv",
+    "text/markdown": "md",
+    "application/xml": "xml",
+    "text/xml": "xml",
+    "text/plain": "txt",
+  };
+  const finalMime = (pdfRes.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const ext = urlExt || mimeExtMap[finalMime] || "pdf";
+  const filename = baseName.toLowerCase().endsWith(`.${ext}`) ? baseName : `${baseName}.${ext}`;
 
   const form = new FormData();
   form.append("file", blob, filename);

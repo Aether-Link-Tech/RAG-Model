@@ -22,6 +22,8 @@ git log develop --merges --first-parent --format='%cs %s%n%b'
 
 | Date | PR | Change |
 |---|---|---|
+| 2026-12-25 | #130 | 1 GB uploads and admin-set per-user storage limits (FR-085 / AL-350 – AL-352) |
+| 2026-12-25 | #129 | Lens magnifier in the PDF and TXT viewers |
 | 2026-12-24 | #128 | ChromaDB explorer API and admin page, User Health redesign, unified sticky header with sidebar toggle |
 | 2026-12-24 | #126 | Retry no longer crashes on an image that still has no readable text (AL-433) |
 | 2026-12-24 | #125 | UI redesign across workspace, documents, auth and admin pages |

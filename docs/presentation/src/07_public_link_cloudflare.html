@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style>
+.flow { grid-template-columns: 1fr 44px 1fr 44px 1fr 44px 1fr 44px 1fr; }
+.card { min-height: 210px; }
+.g3 { grid-template-columns: repeat(3, 1fr); margin-top: 30px; }
+.g3 .card { min-height: 250px; }
+</style></head><body>
+<div class="eyebrow">Sharing the demo</div><div class="brand">AETHER LINK</div>
+<h1>Public link with Cloudflare Tunnel</h1>
+<p class="sub">The whole stack stays on one machine. An outgoing tunnel gives it a public HTTPS address, with no open ports on the router.</p>
+<div class="grid flow">
+  <div class="card"><h3>Visitor</h3><p>any phone or laptop, anywhere</p><span class="pill">https://…trycloudflare.com</span></div>
+  <div class="arrow">→</div>
+  <div class="card amber"><h3>Cloudflare</h3><p>public HTTPS edge, passes the <b>real visitor IP</b></p></div>
+  <div class="arrow">⇠</div>
+  <div class="card"><h3>cloudflared</h3><p>runs on our machine, keeps an <b>outgoing</b> tunnel open</p></div>
+  <div class="arrow">→</div>
+  <div class="card"><h3>Caddy :443</h3><p>trusts the visitor-IP header <b>only from local peers</b></p></div>
+  <div class="arrow">→</div>
+  <div class="card blue"><h3>nginx → FastAPI</h3><p>the same app as https://localhost</p></div>
+</div>
+<div class="grid g3">
+  <div class="card green"><h3>What makes it safe</h3><ul><li>every port bound to <b>127.0.0.1</b></li><li>database, Redis, Chroma never exposed</li><li>new <b>SECRET_KEY</b> before going public</li><li>tunnel domain added to Firebase authorised domains</li></ul></div>
+  <div class="card"><h3>Guests on the landing page</h3><ul><li>ask about <b>showcase documents</b> only</li><li><b>5 free questions</b> a day per browser</li><li>higher ceiling per IP (150 a day)</li><li>excerpts only, never files</li></ul></div>
+  <div class="card amber"><h3>Things to know</h3><ul><li>the machine must stay <b>on and online</b></li><li>a quick tunnel's address changes on restart</li><li>a named tunnel keeps one address</li><li>Cloudflare sees page traffic (HTTPS ends there)</li></ul></div>
+</div>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

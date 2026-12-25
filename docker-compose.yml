@@ -82,6 +82,35 @@ services:
     volumes:
       - whisper_cache:/root/.cache/whisper
 
+  # Live voice + dictation (faster-whisper STT, Kokoro TTS). Kept apart from `whisper` (OCR) so a
+  # heavy OCR job can never slow down a voice conversation. Models are baked into the image.
+  whisper-voice:
+    build:
+      context: docker/whisper-voice
+      dockerfile: Dockerfile
+      args:
+        WHISPER_MODEL: ${VOICE_WHISPER_MODEL:-base}
+    image: rag-whisper-voice:latest
+    container_name: rag_whisper_voice
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WHISPER_VOICE_PORT:-9001}:9000"
+    environment:
+      STT_THREADS: ${VOICE_STT_THREADS:-6}
+      TTS_THREADS: ${VOICE_TTS_THREADS:-6}
+      WHISPER_BEAM_SIZE: ${VOICE_BEAM_SIZE:-1}
+      TTS_VOICE: ${VOICE_TTS_VOICE:-af_heart}
+    read_only: true
+    tmpfs:
+      # exec: Kokoro's phonemizer copies libespeak-ng.so to /tmp and loads it from there
+      - /tmp:size=64m,exec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    cpus: ${VOICE_CPUS:-6}
+    mem_limit: ${VOICE_MEM_LIMIT:-2g}
+    pids_limit: 128
+
   ollama:
     build:
       context: docker/ollama
@@ -140,6 +169,8 @@ services:
         condition: service_started
       whisper:
         condition: service_started
+      whisper-voice:
+        condition: service_started
     environment:
       ENV: development
       DEBUG: "false"
@@ -165,6 +196,8 @@ services:
       # OCR of images in PDF / DOCX / standalone uploads runs in the whisper service (FR-058 – FR-063).
       OCR_ENABLED: ${OCR_ENABLED:-true}
       WHISPER_OCR_URL: http://whisper:9000
+      # Voice (dictation + live voice) goes to whisper-voice; OCR stays on whisper.
+      WHISPER_STT_URL: ${WHISPER_STT_URL_DOCKER:-http://whisper-voice:9000}
     volumes:
       - uploads_data:/data/uploads
       - quarantine_data:/data/quarantine

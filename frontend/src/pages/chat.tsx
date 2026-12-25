@@ -32,6 +32,8 @@ import Modal from '../components/Modal';
 import PromptComposer, { type PromptComposerItem } from '../components/PromptComposer';
 import SourcesPanel from '../components/SourcesPanel';
 import UploadPanel from '../components/UploadPanel';
+import LiveVoiceOverlay from '../components/voice/LiveVoiceOverlay';
+import type { LiveAskFn, LiveAskResult } from '../hooks/useLiveVoice';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { ask, ChatError, getConversation } from '../services/chatService';
 import { getDocument, isViewableDocument, listDocuments } from '../services/documentService';
@@ -39,6 +41,14 @@ import { session } from '../services/session';
 import type { ChatAnswer, ChatSource, ConversationMessage, Document } from '../types';
 
 const QUESTION_MAX = 4000;
+const SCOPE_WARNING = 'Select Private Docs, Public Knowledge, or @mention a document to ask.';
+
+/** Extra hooks used when a question comes from the live voice screen. */
+interface LiveHooks {
+  onToken?: (chunk: string) => void;
+  signal?: AbortSignal;
+  onSettled?: (result: LiveAskResult) => void;
+}
 
 interface Turn {
   id: string;
@@ -140,6 +150,7 @@ export default function ChatPage() {
   } | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [scopeWarning, setScopeWarning] = useState<string | null>(null);
+  const [liveOpen, setLiveOpen] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const isStreamingRef = useRef(false);
@@ -268,7 +279,7 @@ export default function ChatPage() {
   const latestSources = latestSourcesTurn?.sources ?? [];
 
   const sendQuestion = useCallback(
-    async (rawQuestion: string): Promise<boolean> => {
+    async (rawQuestion: string, live?: LiveHooks): Promise<boolean> => {
       const question = rawQuestion.trim();
       if (!question) return false;
       const lowerQuestion = question.toLowerCase();
@@ -276,7 +287,7 @@ export default function ChatPage() {
         lowerQuestion.includes(`@${d.filename.toLowerCase()}`),
       );
       if (!includePrivate && !includePublic && !hasDocMention) {
-        setScopeWarning('Select Private Docs, Public Knowledge, or @mention a document to ask.');
+        setScopeWarning(SCOPE_WARNING);
         return false;
       }
       if (isStreamingRef.current) return false;
@@ -301,6 +312,10 @@ export default function ChatPage() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      if (live?.signal) {
+        if (live.signal.aborted) controller.abort();
+        else live.signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
 
       try {
         const answer = await ask(
@@ -321,6 +336,7 @@ export default function ChatPage() {
               setTurns((prev) =>
                 prev.map((t) => (t.id === turnId ? { ...t, text: t.text + chunk } : t)),
               );
+              live?.onToken?.(chunk);
             },
           },
         );
@@ -338,6 +354,7 @@ export default function ChatPage() {
           navigate(`/chat?c=${answer.conversation_id}`, { replace: true });
         }
         void outlet?.refreshSidebar();
+        live?.onSettled?.({ answer: answer.answer, error: null });
       } catch (err) {
         const message =
           err instanceof ChatError
@@ -348,6 +365,11 @@ export default function ChatPage() {
         setTurns((prev) =>
           prev.map((t) => (t.id === turnId ? { ...t, error: message, pending: false } : t)),
         );
+        live?.onSettled?.({
+          answer: null,
+          error: message,
+          status: err instanceof ChatError ? err.status : undefined,
+        });
       } finally {
         isStreamingRef.current = false;
         abortRef.current = null;
@@ -356,6 +378,28 @@ export default function ChatPage() {
     },
     [conversationId, includePrivate, includePublic, indexedDocs, navigate, outlet],
   );
+
+  // Live voice asks through the same pipeline, so its turns land in this conversation.
+  const sendQuestionRef = useRef(sendQuestion);
+  sendQuestionRef.current = sendQuestion;
+  const askLive = useCallback<LiveAskFn>(async (question, { onToken, signal }) => {
+    let result: LiveAskResult = { answer: null, error: 'Could not get an answer right now.' };
+    const accepted = await sendQuestionRef.current(question, {
+      onToken,
+      signal,
+      onSettled: (r) => {
+        result = r;
+      },
+    });
+    if (!accepted) {
+      return {
+        answer: null,
+        error: isStreamingRef.current ? 'Another answer is still being written.' : SCOPE_WARNING,
+        status: 409,
+      };
+    }
+    return result;
+  }, []);
 
   function handleCopy(id: string, text: string) {
     void navigator.clipboard?.writeText(text);
@@ -595,6 +639,9 @@ export default function ChatPage() {
           maxLength={QUESTION_MAX}
           counter="characters"
           voiceEnabled
+          liveEnabled
+          liveActive={liveOpen}
+          onLiveStart={() => setLiveOpen(true)}
           placeholder="Ask anything about your documents"
           header={
             <div className="ws-composer__chips">
@@ -681,6 +728,8 @@ export default function ChatPage() {
           }}
         />
       )}
+
+      <LiveVoiceOverlay open={liveOpen} onClose={() => setLiveOpen(false)} ask={askLive} />
 
       {/* Quick Upload Modal from Chat Composer */}
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document">

@@ -2,7 +2,7 @@
 
 Ask a question about your documents and get an answer grounded in them, with numbered citations.
 Schemas: `backend/app/schemas/chat.py`. Code: `backend/app/api/v1/chat.py`, `backend/app/services/qa.py`.
-Updated 25 Dec 2026 (`develop` `6036313`). How the answer is built: [AI_PIPELINE.md](AI_PIPELINE.md).
+Updated 25 Dec 2026 (`develop` `7609ed2`). How the answer is built: [AI_PIPELINE.md](AI_PIPELINE.md).
 
 ## `POST /api/v1/chat/ask`
 

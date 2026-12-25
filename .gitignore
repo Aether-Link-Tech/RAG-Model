@@ -21,6 +21,7 @@ npm-debug.log*
 uploads/
 quarantine/
 chroma_data/
+storage/
 
 # Model caches
 .cache/
@@ -29,7 +30,13 @@ chroma_data/
 .vscode/
 .idea/
 .claude/
+.gemini/
+.skillsrc.json
+.postman/
 *.swp
 *.swo
 .DS_Store
 Thumbs.db
+
+postman/
+.postman/

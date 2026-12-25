@@ -1,6 +1,6 @@
 # API Reference
 
-Every endpoint of the backend on `develop` (`6036313`, 25 Dec 2026). Base path: `/api/v1`. Interactive
+Every endpoint of the backend on `develop` (`7609ed2`, 25 Dec 2026). Base path: `/api/v1`. Interactive
 documentation with full schemas: `http://localhost:8000/docs` (Swagger) or `/redoc`.
 
 **Auth column:** *public* = no token · *user* = `Authorization: Bearer <access token>` · *admin* = user
@@ -52,7 +52,7 @@ with role `admin`. Rules that apply everywhere:
 | GET | `/documents/{id}/download` | user (owner) | Original file; other users get 404 and an audit entry `download_blocked` |
 | DELETE | `/documents/{id}` | user (owner; admin for public) | Delete the document, its chunks, vectors, images and files; 204 |
 
-Supported types: `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`; at most 25 MB per file and 10 files
+Supported types: `.pdf`, `.docx`, `.txt`, `.png`, `.jpg`, `.jpeg`; at most 1 GB per file and 10 files
 per batch. Statuses: `queued`, `scanning`, `processing`, `indexed`, `failed`, `rejected` (and the older
 `pending`). See [ARCHITECTURE.md](ARCHITECTURE.md) §4.
 
@@ -111,10 +111,11 @@ All require role `admin` (403 otherwise).
 | Method | Path | Description |
 |---|---|---|
 | GET | `/admin/users` | List users |
-| GET | `/admin/users/health` | Status, document count, storage, last activity per user (`limit` ≤ 200, `offset`). See [USER_HEALTH.md](USER_HEALTH.md) |
+| GET | `/admin/users/health` | Status, document count, storage used and storage limit, last activity per user (`limit` ≤ 200, `offset`). See [USER_HEALTH.md](USER_HEALTH.md) |
 | PATCH | `/admin/users/{user_id}/role` | Change a role |
 | POST | `/admin/users/{user_id}/wipe` | `{"confirm": true}` → delete all of a user's data; returns a summary. A security quarantine stays in place |
 | POST | `/admin/users/{user_id}/unquarantine` | Lift a quarantine |
+| PUT | `/admin/users/{user_id}/storage-limit` | `{"storage_limit_bytes": n}` (1 MB – 1 TB) sets one user's storage limit; `null` returns to the default (`MAX_USER_STORAGE_BYTES`). Nothing is deleted when the limit is below current use; uploads stop until the user is under it. Audit-logged |
 | GET | `/admin/roles` | Available roles |
 | GET | `/admin/audit-log` | Security audit log, paged |
 | PATCH | `/admin/documents/{document_id}/showcase` | `{"showcase": true/false}` on a public, indexed document |

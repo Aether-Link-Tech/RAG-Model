@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
 <style>
-.row1 { grid-template-columns: 1fr 50px 1fr 50px 1fr 50px 1fr 50px 1fr; }
+.row1 { grid-template-columns: 1fr 50px 1fr 50px 1fr 50px 1fr; }
 .row2 { grid-template-columns: 1fr 50px 1fr 50px 1fr 50px 1fr 50px 1fr; margin-top: 18px; }
 .row3 { grid-template-columns: repeat(5, 1fr); margin-top: 22px; }
 .row4 { grid-template-columns: 1fr; margin-top: 22px; }
@@ -16,9 +16,7 @@
 Documents, files and vectors never leave the box; only the question and its authorised passages go to the answer model.</p>
 
 <div class="grid row1">
-  <div class="card"><h3>Browser / phone</h3><p>landing page, documents, viewer, chat, voice, admin</p><span class="pill">React 19 + TypeScript</span></div>
-  <div class="arrow">→</div>
-  <div class="card"><h3>Cloudflare Tunnel</h3><p>public <b>https</b> link, real visitor IP passed on</p><span class="pill">optional, for demos</span></div>
+  <div class="card"><h3>Browser</h3><p>landing page, documents, viewer, chat, voice, admin</p><span class="pill">React 19 + TypeScript</span></div>
   <div class="arrow">→</div>
   <div class="card"><h3>Caddy</h3><p>HTTPS, TLS 1.3, the only front door</p><span class="pill">port 443</span></div>
   <div class="arrow">→</div>

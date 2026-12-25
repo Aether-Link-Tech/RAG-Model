@@ -174,6 +174,7 @@ def query_for_user(
     include_public: bool = True,
     include_private: bool = True,
     document_ids: Optional[Collection[str]] = None,
+    source_type: Optional[str] = None,
 ) -> list[RetrievedChunk]:
     """Return the top chunks the owner is allowed to see.
 
@@ -193,9 +194,12 @@ def query_for_user(
 
     def narrowed(where: dict[str, Any]) -> dict[str, Any]:
         # FR-025: ANDed with the access filter, so it can only remove results.
-        if document_ids is None:
-            return where
-        return {"$and": [where, {"document_id": {"$in": sorted(document_ids)}}]}
+        extra: list[dict[str, Any]] = []
+        if document_ids is not None:
+            extra.append({"document_id": {"$in": sorted(document_ids)}})
+        if source_type is not None:
+            extra.append({"source_type": {"$eq": source_type}})  # "ocr": text read from images
+        return {"$and": [where, *extra]} if extra else where
 
     if include_public:
         hits.extend(
@@ -397,6 +401,7 @@ async def query_authorized_chunks(
     include_public: bool = True,
     include_private: bool = True,
     document_ids: Optional[Collection[str]] = None,
+    source_type: Optional[str] = None,
 ) -> list[RetrievedChunk]:
     """Retrieve and authorize top-k chunks for an authenticated user (AL-128).
 
@@ -413,6 +418,7 @@ async def query_authorized_chunks(
         include_public=include_public,
         include_private=include_private,
         document_ids=document_ids,
+        source_type=source_type,
     )
 
     authorized = await authorize_retrieved_chunks(

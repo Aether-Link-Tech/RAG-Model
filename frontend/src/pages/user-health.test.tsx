@@ -13,9 +13,11 @@ vi.mock('../services/adminService', () => ({
   setShowcase: vi.fn(),
   wipeUser: vi.fn(),
   unquarantineUser: vi.fn(),
+  setStorageLimit: vi.fn(),
 }));
 vi.mock('../services/documentService', () => ({
   listDocuments: vi.fn(async () => []),
+  uploadCheck: vi.fn(async () => null),
 }));
 
 import * as admin from '../services/adminService';
@@ -26,12 +28,13 @@ const member: User = { id: 'm', email: 'member@example.com', role: 'user', creat
 
 const row = (over: Partial<UserHealth>): UserHealth => ({
   id: 'x', email: 'x@example.com', full_name: null, role: 'user', status: 'active', quarantined: false,
-  document_count: 0, storage_bytes: 0, last_activity: null, ...over,
+  document_count: 0, storage_bytes: 0, storage_limit_bytes: 1024 * MB, storage_limit_is_default: true,
+  last_activity: null, ...over,
 });
 
 const USERS = [
   row({ id: '1', email: 'alice@example.com', full_name: 'Alice', document_count: 5, storage_bytes: 12.5 * MB, last_activity: new Date().toISOString() }),
-  row({ id: '2', email: 'bob@example.com', status: 'quarantined', quarantined: true, document_count: 2, storage_bytes: 3 * MB }),
+  row({ id: '2', email: 'bob@example.com', status: 'quarantined', quarantined: true, document_count: 2, storage_bytes: 3 * MB, storage_limit_bytes: 500 * MB, storage_limit_is_default: false }),
   row({ id: '3', email: 'carol@example.com', role: 'admin', document_count: 9, storage_bytes: 40 * MB }),
 ];
 
@@ -56,7 +59,7 @@ describe('access', () => {
   it('redirects non-admins and hides the nav link', async () => {
     session.start('tok', member, 3600);
     renderAt('/admin/users');
-    expect(await screen.findByRole('heading', { name: /documents/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /ask your knowledge base/i })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /user health/i })).not.toBeInTheDocument();
     expect(admin.fetchUserHealth).not.toHaveBeenCalled();
   });
@@ -109,7 +112,7 @@ describe('user health page', () => {
     renderAt('/admin/users');
     await screen.findAllByTestId('health-row');
 
-    const storage = screen.getByRole('button', { name: /storage/i });
+    const storage = screen.getByRole('button', { name: /^storage$/i });
     await userEvent.click(storage);
     expect(emails()).toEqual(['carol@example.com', 'alice@example.com', 'bob@example.com']);
     expect(storage.closest('th')).toHaveAttribute('aria-sort', 'descending');
@@ -248,5 +251,73 @@ describe('admin actions (AL-274)', () => {
 
     expect(within(await rowFor('admin@example.com')).queryByRole('button', { name: /wipe data/i })).not.toBeInTheDocument();
     expect(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i })).toBeInTheDocument();
+  });
+});
+
+describe('storage limit (AL-351)', () => {
+  const rowFor = async (email: string) =>
+    (await screen.findAllByTestId('health-row')).find((r) => within(r).queryByText(email))!;
+
+  beforeEach(() => vi.mocked(admin.setStorageLimit).mockReset());
+
+  it('shows each user\'s limit and marks custom ones', async () => {
+    renderAt('/admin/users');
+
+    expect(within(await rowFor('alice@example.com')).getByTestId('storage-limit')).toHaveTextContent('of 1.0 GB');
+    expect(within(await rowFor('bob@example.com')).getByTestId('storage-limit')).toHaveTextContent('of 500 MB · custom');
+  });
+
+  it('sets a custom limit in MB', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.setStorageLimit).mockResolvedValue({
+      storage_limit_bytes: 200 * MB, storage_limit_is_default: false, storage_used_bytes: 12.5 * MB,
+    });
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /storage limit/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
+    const input = within(dialog).getByLabelText(/limit in mb/i);
+    await user.clear(input);
+    await user.type(input, '200');
+    await user.click(within(dialog).getByRole('button', { name: /save limit/i }));
+
+    expect(admin.setStorageLimit).toHaveBeenCalledWith('1', 200 * MB);
+    expect(await screen.findByTestId('action-result')).toHaveTextContent(
+      'Storage limit for alice@example.com is now 200 MB.',
+    );
+  });
+
+  it('puts a user back on the default', async () => {
+    const user = userEvent.setup();
+    vi.mocked(admin.setStorageLimit).mockResolvedValue({
+      storage_limit_bytes: 1024 * MB, storage_limit_is_default: true, storage_used_bytes: 3 * MB,
+    });
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('bob@example.com')).getByRole('button', { name: /storage limit/i }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText(/limit in mb/i)).toHaveValue(500);
+    await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
+    await user.click(within(dialog).getByRole('button', { name: /save limit/i }));
+
+    expect(admin.setStorageLimit).toHaveBeenCalledWith('2', null);
+    expect(await screen.findByTestId('action-result')).toHaveTextContent('is now 1.0 GB (the default).');
+  });
+
+  it('refuses a limit that is not a whole number of MB in range', async () => {
+    const user = userEvent.setup();
+    renderAt('/admin/users');
+
+    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /storage limit/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
+    const input = within(dialog).getByLabelText(/limit in mb/i);
+    await user.clear(input);
+    await user.type(input, '0');
+    await user.click(within(dialog).getByRole('button', { name: /save limit/i }));
+
+    expect(admin.setStorageLimit).not.toHaveBeenCalled();
+    expect(within(screen.getByRole('dialog')).getByText(/whole number of mb/i)).toBeInTheDocument();
   });
 });

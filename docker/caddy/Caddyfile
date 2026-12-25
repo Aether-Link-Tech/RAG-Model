@@ -22,6 +22,7 @@
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
+		Cross-Origin-Opener-Policy "same-origin-allow-popups"
 		-Server
 	}
 

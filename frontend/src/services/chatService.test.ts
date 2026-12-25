@@ -7,7 +7,7 @@ import type { ChatAnswer, ConversationDetail, ConversationSummary } from '../typ
 const final: ChatAnswer = {
   conversation_id: 'c1', message_id: 'm1', answer: 'Final answer [1].',
   sources: [{ marker: 1, document_id: 'd', document_name: 'a.pdf', page: 1, section: null, source_type: 'text', text: 't', score: 0.9 }],
-  insufficient: false, uncertain: false, uncertain_reason: null, claims: [], removed_claims: 0,
+  insufficient: false, uncertain: false, uncertain_reason: null,
   injection_detected: false, comparison: null,
 };
 
@@ -49,6 +49,30 @@ describe('chatService.ask', () => {
     expect(init.headers.Authorization).toBe('Bearer tok');
     expect(init.headers.Accept).toBe('text/event-stream');
     expect(JSON.parse(init.body)).toEqual({ question: 'hi' });
+  });
+
+  it('emits SSE status stages via onStatus before streaming tokens', async () => {
+    const done = `event: done\ndata: ${JSON.stringify({ ...final, intent: 'document_query', answer_source: 'documents', timings_ms: { total: 420 } })}\n\n`;
+    fetchMock.mockResolvedValue(
+      sse([
+        'event: status\ndata: {"stage":"routing"}\n\n',
+        'event: status\ndata: {"stage":"searching"}\n\nevent: status\ndata: {"stage":"generating"}\n\n',
+        'event: token\ndata: {"text":"Hi"}\n\n',
+        done,
+      ]),
+    );
+    const statuses: string[] = [];
+    const tokens: string[] = [];
+    const answer = await ask(
+      { question: 'hi' },
+      { onStatus: (s) => statuses.push(s), onToken: (t) => tokens.push(t) },
+    );
+
+    expect(statuses).toEqual(['routing', 'searching', 'generating']);
+    expect(tokens).toEqual(['Hi']);
+    expect(answer.answer_source).toBe('documents');
+    expect(answer.intent).toBe('document_query');
+    expect(answer.timings_ms).toEqual({ total: 420 });
   });
 
   it('turns an SSE error event into a ChatError with the server message', async () => {
@@ -137,8 +161,6 @@ describe('chatService conversation history APIs', () => {
           insufficient: false,
           uncertain: false,
           uncertain_reason: null,
-          claims: [],
-          removed_claims: 0,
           injection_detected: false,
           comparison: null,
           created_at: '2026-11-26T08:00:00Z',
@@ -152,8 +174,6 @@ describe('chatService conversation history APIs', () => {
           insufficient: false,
           uncertain: false,
           uncertain_reason: null,
-          claims: [],
-          removed_claims: 0,
           injection_detected: false,
           comparison: null,
           created_at: '2026-11-26T08:00:01Z',

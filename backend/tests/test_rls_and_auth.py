@@ -13,6 +13,7 @@ from sqlalchemy import select, text, update, delete
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from backend.app.api.v1 import auth as auth_api
 from backend.app.api.v1 import users as users_api
 from backend.app.core.config import (
     DEFAULT_DEV_APP_DB_PASSWORD,
@@ -22,10 +23,9 @@ from backend.app.core.config import (
 )
 from backend.app.core.security import (
     create_access_token,
-    create_email_verification_token,
     decode_access_token,
-    hash_password,
 )
+from backend.app.services.firebase_auth import FirebaseIdentity, FirebaseTokenError
 from backend.app.db.rls import (
     clear_rls_context,
     configure_rls_context,
@@ -45,15 +45,16 @@ def _bearer_headers(user: User) -> dict[str, str]:
 
 @pytest.mark.asyncio
 async def test_auth_login_issues_valid_jwt_and_rejects_invalid_credentials(
-    async_client, db_session: AsyncSession
+    async_client, db_session: AsyncSession, monkeypatch
 ):
-    """Verify `POST /api/v1/auth/login` verifies password and issues a usable Bearer JWT."""
-    password = "CorrectHorseBatteryStaple!99"
+    """Verify `POST /api/v1/auth/firebase` verifies Firebase token and issues a usable Bearer JWT."""
     email = f"login-{uuid.uuid4().hex[:8]}@example.com"
+    fb_uid = f"fb-login-{uuid.uuid4().hex}"
     user = User(
         id=uuid.uuid4(),
         email=email,
-        hashed_password=hash_password(password),
+        firebase_uid=fb_uid,
+        hashed_password=None,
         role="user",
         is_deleted=False,
         is_verified=True,
@@ -61,18 +62,25 @@ async def test_auth_login_issues_valid_jwt_and_rejects_invalid_credentials(
     db_session.add(user)
     await db_session.commit()
 
+    async def _fake_verify(token: str) -> FirebaseIdentity:
+        if token != "good-firebase-token":
+            raise FirebaseTokenError("Invalid or expired authentication token.")
+        return FirebaseIdentity(uid=fb_uid, email=email, full_name=None, email_verified=True)
+
+    monkeypatch.setattr(auth_api, "verify_firebase_id_token", _fake_verify)
+
     try:
-        # Wrong password -> 401
+        # Invalid Firebase token -> 401
         bad_res = await async_client.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": "WrongPassword123!"},
+            "/api/v1/auth/firebase",
+            json={"id_token": "bad-firebase-token"},
         )
         assert bad_res.status_code == 401
 
-        # Correct password -> 200 with Bearer token
+        # Valid Firebase token -> 200 with Bearer token
         ok_res = await async_client.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": password},
+            "/api/v1/auth/firebase",
+            json={"id_token": "good-firebase-token"},
         )
         assert ok_res.status_code == 200
         body = ok_res.json()
@@ -560,53 +568,44 @@ async def test_pooled_database_connection_reuse_does_not_leak_rls_context(
 
 @pytest.mark.asyncio
 async def test_admin_self_registration_attempt_forced_to_user_role(
-    async_client, test_user: User, db_session: AsyncSession
+    async_client, test_user: User, db_session: AsyncSession, monkeypatch
 ):
     """Priority 1 / Priority 6 (#1, #2):
-    Verify an unauthenticated caller attempting to register with `role='admin'` via
-    `POST /api/v1/users` always receives `role='user'` and cannot perform admin actions.
+    Verify legacy `POST /api/v1/users` is removed and a newly provisioned Firebase user
+    always receives `role='user'` and cannot perform admin actions.
     """
     email = f"attacker-{uuid.uuid4().hex[:8]}@example.com"
-    password = "AttackerPassword123!"
+    fb_uid = f"fb-attacker-{uuid.uuid4().hex}"
 
-    # Unauthenticated account creation through /users is closed (admin-only now).
+    # Legacy password-based POST /api/v1/users is removed (405 Method Not Allowed).
     legacy_res = await async_client.post(
         "/api/v1/users",
-        json={"email": email, "password": password, "role": "admin"},
+        json={"email": email, "password": "AttackerPassword123!", "role": "admin"},
     )
-    assert legacy_res.status_code == 401
+    assert legacy_res.status_code == 405
 
-    # Self-registration ignores any client-supplied role.
-    reg_res = await async_client.post(
-        "/api/v1/auth/register",
-        json={"full_name": "Attacker", "email": email, "password": password, "role": "admin"},
+    async def _fake_verify(_token: str) -> FirebaseIdentity:
+        return FirebaseIdentity(uid=fb_uid, email=email, full_name="Attacker", email_verified=True)
+
+    monkeypatch.setattr(auth_api, "verify_firebase_id_token", _fake_verify)
+
+    # First-time Google sign-in always assigns non-privileged role='user'.
+    login_res = await async_client.post(
+        "/api/v1/auth/firebase",
+        json={"id_token": "valid-firebase-token"},
     )
-    assert reg_res.status_code == 201
-    created_uid = uuid.UUID(reg_res.json()["user_id"])
+    assert login_res.status_code == 200
+    created_uid = uuid.UUID(login_res.json()["user"]["id"])
 
     try:
-        # Verify database record has role == 'user'
         db_user = await db_session.get(User, created_uid)
         assert db_user is not None
         assert db_user.role == "user"
 
-        verify_res = await async_client.get(
-            "/api/v1/auth/verify-email",
-            params={"token": create_email_verification_token(created_uid, email)},
-        )
-        assert verify_res.status_code == 200
-
-        # Log in as the newly registered user and verify JWT claim has role == 'user'
-        login_res = await async_client.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": password},
-        )
-        assert login_res.status_code == 200
         token = login_res.json()["access_token"]
         decoded = decode_access_token(token)
         assert decoded["role"] == "user"
 
-        # Upload a public document as `test_user` and verify the self-registered caller CANNOT delete it
         pub_res = await async_client.post(
             "/api/v1/documents",
             headers=_bearer_headers(test_user),
@@ -865,46 +864,40 @@ def test_security_configuration_rejects_insecure_production_settings():
             APP_DATABASE_URL=f"postgresql+asyncpg://rag_app:{DEFAULT_DEV_APP_DB_PASSWORD}@localhost:5432/rag_db",
         )
 
-    # 6. Production with captcha enabled but no reCAPTCHA secret -> rejected (FR-001)
-    with pytest.raises(ValueError, match="RECAPTCHA_SECRET_KEY"):
+    dummy_pem = "-----BEGIN PRIVATE KEY-----\\nFAKE_PROD_TEST_KEY\\n-----END PRIVATE KEY-----\\n"
+
+    # 6. Production without Firebase Admin credentials -> rejected
+    with pytest.raises(ValueError, match="FIREBASE_PROJECT_ID"):
         Settings(
             ENV="production",
             SECRET_KEY=strong_secret,
             APP_DATABASE_URL=secure_app_db_url,
-            RECAPTCHA_ENABLED=True,
-            RECAPTCHA_SECRET_KEY="",
-            SMTP_HOST="smtp.example.com",
+            FIREBASE_PROJECT_ID="",
+            FIREBASE_CLIENT_EMAIL="",
+            FIREBASE_PRIVATE_KEY="",
         )
 
-    # 7. Production without SMTP -> rejected (verification emails could not be sent)
-    with pytest.raises(ValueError, match="SMTP_HOST"):
-        Settings(
-            ENV="production",
-            SECRET_KEY=strong_secret,
-            APP_DATABASE_URL=secure_app_db_url,
-            RECAPTCHA_SECRET_KEY="prod-recaptcha-secret",
-            SMTP_HOST="",
-        )
-
-    # 8. Missing PII encryption keys in production -> rejected (FR-007)
+    # 7. Missing PII encryption keys in production -> rejected (FR-007)
     with pytest.raises(ValueError, match="PII_ENCRYPTION_KEY"):
         Settings(
             ENV="production",
             SECRET_KEY=strong_secret,
             APP_DATABASE_URL=secure_app_db_url,
-            RECAPTCHA_SECRET_KEY="prod-recaptcha-secret",
-            SMTP_HOST="smtp.example.com",
+            FIREBASE_PROJECT_ID="prod-firebase-project",
+            FIREBASE_CLIENT_EMAIL="firebase@prod-firebase-project.iam.gserviceaccount.com",
+            FIREBASE_PRIVATE_KEY=dummy_pem,
             PII_ENCRYPTION_KEY="",
             PII_INDEX_KEY="",
         )
 
-    # 9. Valid production configuration -> accepted
+    # 8. Valid production configuration -> accepted
     prod_settings = Settings(
         ENV="production",
         SECRET_KEY=strong_secret,
         APP_DATABASE_URL=secure_app_db_url,
-        RECAPTCHA_SECRET_KEY="prod-recaptcha-secret",
-        SMTP_HOST="smtp.example.com",
+        FIREBASE_PROJECT_ID="prod-firebase-project",
+        FIREBASE_CLIENT_EMAIL="firebase@prod-firebase-project.iam.gserviceaccount.com",
+        FIREBASE_PRIVATE_KEY=dummy_pem,
         PII_ENCRYPTION_KEY=base64.b64encode(b"k" * 32).decode(),
         PII_INDEX_KEY=base64.b64encode(b"i" * 32).decode(),
     )
@@ -984,26 +977,29 @@ async def test_authorized_user_management_and_public_document_preservation(
     admin_id = uuid.uuid4()
     user_a_id = uuid.uuid4()
     user_b_id = uuid.uuid4()
-    pw_hash = hash_password("TestAccountPass123!")
+    user_a_fb_uid = f"fb-selfdel-{user_a_id.hex}"
 
     admin = User(
         id=admin_id,
         email=f"admin-mgmt-{admin_id.hex[:8]}@example.com",
-        hashed_password=pw_hash,
+        firebase_uid=f"fb-admin-{admin_id.hex}",
+        hashed_password=None,
         role="admin",
         is_deleted=False,
     )
     user_a = User(
         id=user_a_id,
         email=f"user-selfdel-{user_a_id.hex[:8]}@example.com",
-        hashed_password=pw_hash,
+        firebase_uid=user_a_fb_uid,
+        hashed_password=None,
         role="user",
         is_deleted=False,
     )
     user_b = User(
         id=user_b_id,
         email=f"user-admindel-{user_b_id.hex[:8]}@example.com",
-        hashed_password=pw_hash,
+        firebase_uid=f"fb-admindel-{user_b_id.hex}",
+        hashed_password=None,
         role="user",
         is_deleted=False,
     )
@@ -1072,12 +1068,22 @@ async def test_authorized_user_management_and_public_document_preservation(
         assert self_del_res.json()["is_deleted"] is True
         assert user_a_id in cleaned_private_collections
 
-        # User A's JWT is immediately rejected (`401`) and re-login is rejected (`401`)
+        # User A's JWT is immediately rejected (`401`) and Firebase re-login is rejected (`401`)
         after_self_del = await async_client.get("/api/v1/users/me", headers=user_a_headers)
         assert after_self_del.status_code == 401
+
+        async def _verify_deleted_a(_token: str) -> FirebaseIdentity:
+            return FirebaseIdentity(
+                uid=user_a_fb_uid,
+                email=user_a.email,
+                full_name=None,
+                email_verified=True,
+            )
+
+        monkeypatch.setattr(auth_api, "verify_firebase_id_token", _verify_deleted_a)
         relogin_a = await async_client.post(
-            "/api/v1/auth/login",
-            json={"email": user_a.email, "password": "TestAccountPass123!"},
+            "/api/v1/auth/firebase",
+            json={"id_token": "valid-firebase-token"},
         )
         assert relogin_a.status_code == 401
 

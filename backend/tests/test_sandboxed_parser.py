@@ -29,6 +29,7 @@ from backend.app.services.document_parser import (
     DocumentParserError,
     ParserCancelledError,
     ParserOutputLimitExceededError,
+    ParserResourceLimitError,
     ParserSandboxError,
     ParserTimeoutError,
     UnsupportedDocumentError,
@@ -76,7 +77,7 @@ def test_build_docker_run_command_hardening_flags():
     assert "--user" in cmd
     assert cmd[cmd.index("--user") + 1] == "10001:10001"
     assert "--tmpfs" in cmd
-    assert cmd[cmd.index("--tmpfs") + 1] == "/tmp:rw,noexec,nosuid,size=64m"
+    assert cmd[cmd.index("--tmpfs") + 1] == f"/tmp:rw,noexec,nosuid,size={settings.PARSER_TMPFS_SIZE}"
 
     # Volume mount strictly read-only
     assert "-v" in cmd
@@ -110,6 +111,84 @@ def test_build_docker_run_command_supports_structure_mode():
     )
 
     assert ["-e", "PARSER_MODE=structure"] == cmd[cmd.index("-e"):cmd.index("-e") + 2]
+
+
+def test_build_docker_run_command_does_not_forward_ocr_env_in_layout_mode(monkeypatch):
+    """OCR runs in rag_whisper, so the parser sandbox must not receive OCR env vars."""
+    monkeypatch.setattr(settings, "OCR_ENABLED", True)
+    monkeypatch.setenv("OCR_PIPELINE", "adaptive")
+    monkeypatch.setenv("OCR_ADAPTIVE_LANG", "eng+ara")
+    cmd = build_docker_run_command(
+        container_name="test-parser-ocr",
+        host_file_path="/host/data/scan.png",
+        container_input_path="/input/scan.png",
+        mime_type="image/png",
+        parser_mode="layout",
+    )
+
+    envs = [cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"]
+    assert "PARSER_MODE=layout" in envs
+    assert "OCR_ENABLED=true" not in envs
+    assert "OCR_PIPELINE=adaptive" not in envs
+    assert not any(e.startswith("OCR_") for e in envs)
+    # Security hardening remains intact
+    assert cmd[cmd.index("--network") + 1] == "none"
+    assert "--read-only" in cmd
+    assert cmd[cmd.index("--cap-drop") + 1] == "ALL"
+    assert cmd[cmd.index("--user") + 1] == "10001:10001"
+    assert cmd[cmd.index("--pids-limit") + 1] == "64"
+
+
+@pytest.mark.asyncio
+async def test_process_document_images_delegates_extracted_images_to_ocr_client(tmp_path, monkeypatch):
+    import base64
+    from unittest.mock import AsyncMock, MagicMock
+    from backend.app.services import document_images
+    from backend.app.services.ocr import OCRText
+
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+
+    fake_client = MagicMock()
+    fake_client.recognize = AsyncMock(
+        return_value=[OCRText(text="Whisper extracted text", confidence=0.9412, engine="tesseract")]
+    )
+    monkeypatch.setattr(document_images, "get_ocr_client", lambda: fake_client)
+
+    doc = MagicMock()
+    doc.id = uuid.uuid4()
+    doc.user_id = uuid.uuid4()
+    doc.visibility = "private"
+    doc.filename = "note.png"
+
+    db = MagicMock()
+    db.add_all = MagicMock()
+    monkeypatch.setattr(document_images, "_audit_skip", AsyncMock())
+
+    png_bytes = b"\x89PNG\r\n\x1a\nfake"
+    layout = {
+        "version": 1,
+        "pages": [{"page": 1, "blocks": [{"type": "image", "bbox": None, "image": 0}]}],
+        "images": [
+            {
+                "index": 0,
+                "page": 1,
+                "bbox": None,
+                "ext": "png",
+                "width": 100,
+                "height": 40,
+                "data": base64.b64encode(png_bytes).decode("ascii"),
+            }
+        ],
+        "skipped_images": 0,
+    }
+
+    results = await document_images.process_document_images(db, doc, layout)
+    assert results[0].status == "done"
+    assert results[0].text == "Whisper extracted text"
+    assert results[0].confidence == 0.9412
+    assert results[0].engine == "tesseract"
+    fake_client.recognize.assert_awaited_once()
+    db.add_all.assert_called_once()
 
 
 def test_build_docker_run_command_stdin_default_has_no_mount():
@@ -261,6 +340,34 @@ def test_kill_and_remove_container_handles_already_removed():
         assert _kill_and_remove_container("stale-123") is True
 
 
+def test_kill_and_remove_container_waits_when_removal_already_in_progress():
+    """Docker's --rm can already be removing the container: wait for it instead of failing."""
+    in_progress = MagicMock(returncode=1, stderr="Error response from daemon: removal of container c1 is already in progress")
+    still_listed = MagicMock(returncode=0, stdout="c1\n", stderr="")
+    gone = MagicMock(returncode=0, stdout="", stderr="")
+
+    with patch("subprocess.run", side_effect=[in_progress, still_listed, gone]) as mock_run, \
+         patch("backend.app.services.document_parser.time.sleep"):
+        assert _kill_and_remove_container("c1", raise_on_failure=True) is True
+
+    assert mock_run.call_args_list[0].args[0] == ["docker", "rm", "-f", "c1"]
+    assert mock_run.call_args_list[1].args[0][:4] == ["docker", "ps", "-a", "--filter"]
+    assert mock_run.call_args_list[1].args[0][4] == "name=^/c1$"
+
+
+def test_kill_and_remove_container_reports_removal_that_never_finishes():
+    """If the container is still there after waiting, it is a real cleanup failure."""
+    in_progress = MagicMock(returncode=1, stderr="Error response from daemon: removal of container c2 is already in progress")
+    still_listed = MagicMock(returncode=0, stdout="c2\n", stderr="")
+
+    with patch("subprocess.run", side_effect=[in_progress, still_listed, in_progress, still_listed]), \
+         patch("backend.app.services.document_parser._REMOVAL_WAIT_SECONDS", 0), \
+         patch("backend.app.services.document_parser.time.sleep"):
+        assert _kill_and_remove_container("c2") is False
+        with pytest.raises(ContainerCleanupError, match="still present after waiting"):
+            _kill_and_remove_container("c2", raise_on_failure=True)
+
+
 # ---------------------------------------------------------------------------
 # Sandboxed Extraction (Mocked Subprocess & Logic)
 # ---------------------------------------------------------------------------
@@ -358,7 +465,7 @@ def test_extract_text_sandboxed_oom_killed_exit_code_137(tmp_path):
          patch("backend.app.services.document_parser._communicate_with_limits", return_value=("", "Killed\n")), \
          patch("backend.app.services.document_parser._kill_and_remove_container") as mock_cleanup:
 
-        with pytest.raises(ParserSandboxError, match="resource limit \\(OOM\\)"):
+        with pytest.raises(ParserResourceLimitError, match="resource limit \\(OOM\\)"):
             extract_text_sandboxed(sample_file, "application/pdf", "bomb.pdf")
 
         mock_cleanup.assert_called_once()
@@ -377,7 +484,7 @@ def test_extract_text_sandboxed_unsupported_exit_code_2(tmp_path):
                return_value=("", "Unsupported document type: suffix=.zip\n")), \
          patch("backend.app.services.document_parser._kill_and_remove_container") as mock_cleanup:
 
-        with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, and TXT files"):
+        with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, TXT, PNG and JPG files"):
             extract_text_sandboxed(sample_file, "application/zip", "archive.zip")
 
         mock_cleanup.assert_called_once()
@@ -453,7 +560,7 @@ def test_unsupported_extension_rejected_immediately(tmp_path):
     sample_file = tmp_path / "payload.exe"
     sample_file.write_text("binary", encoding="utf-8")
 
-    with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, and TXT files"):
+    with pytest.raises(UnsupportedDocumentError, match="Only PDF, DOCX, TXT, PNG and JPG files"):
         extract_text(str(sample_file), "application/x-msdownload", "payload.exe")
 
 
@@ -971,7 +1078,13 @@ class TestDockerSandboxIntegration:
             assert "ALL" in cap_drop
 
             # 5. Verify Memory & CPU limits
-            assert host_config.get("Memory") == 512 * 1024 * 1024
+            # PARSER_MEMORY_LIMIT uses docker syntax ("2g" since FR-085); Docker reports bytes.
+            limit = settings.PARSER_MEMORY_LIMIT.strip().lower()
+            units = {"k": 1024, "m": 1024**2, "g": 1024**3}
+            expected_memory = (
+                int(float(limit[:-1]) * units[limit[-1]]) if limit[-1] in units else int(limit)
+            )
+            assert host_config.get("Memory") == expected_memory
             assert host_config.get("NanoCpus") == 1000000000  # 1.0 CPU
 
             # 6. Verify Mounts: only the input file is mounted from host and Mode is ro
@@ -1077,3 +1190,26 @@ class TestDockerSandboxIntegration:
         finally:
             if proof_file.exists():
                 proof_file.unlink()
+
+
+@pytest.mark.parametrize("setting, expected", [(None, "auto"), ("tesseract", "tesseract"), ("florence-2", "auto")])
+def test_runner_reads_the_ocr_engine_setting(monkeypatch, setting, expected):
+    """OCR_ADAPTIVE_ENGINE=tesseract keeps RapidOCR out entirely; unknown values fall back to auto."""
+    import base64
+    import sys
+    import types
+
+    seen: list[str] = []
+    fake = types.ModuleType("ocr_pipeline")
+    fake.run = lambda raw, lang, engine: (seen.append(engine), types.SimpleNamespace(quality=0.9, primary_engine="tesseract"))[1]
+    fake.render = lambda result, fmt: "text"
+    monkeypatch.setitem(sys.modules, "ocr_pipeline", fake)
+    if setting is None:
+        monkeypatch.delenv("OCR_ADAPTIVE_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("OCR_ADAPTIVE_ENGINE", setting)
+
+    layout = runner._run_sandbox_ocr({"images": [{"data": base64.b64encode(b"png").decode()}]})
+
+    assert seen == [expected]
+    assert layout["images"][0]["ocr"]["error"] is None

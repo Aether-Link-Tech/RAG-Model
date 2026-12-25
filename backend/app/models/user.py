@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
-from sqlalchemy import String, Boolean, DateTime, CheckConstraint, Integer, func
+from sqlalchemy import BigInteger, String, Boolean, DateTime, CheckConstraint, Integer, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
-from backend.app.core.crypto import EncryptedText, email_index, normalize_email
+from backend.app.core.crypto import normalize_email
 from backend.app.core.roles import UserRole
 from backend.app.db.base import Base
 
@@ -19,16 +19,19 @@ class User(Base):
         primary_key=True,
         default=uuid.uuid4
     )
-    # Email and full name are personal data: encrypted at rest with AES-256-GCM (FR-007).
-    # `email_hash` is a keyed HMAC blind index used for lookup and uniqueness.
-    email: Mapped[str] = mapped_column(EncryptedText, nullable=False)
-    email_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    firebase_uid: Mapped[str | None] = mapped_column(
         String(255),
-        nullable=False
+        unique=True,
+        index=True,
+        nullable=True,
+    )
+    hashed_password: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
     )
     full_name: Mapped[str | None] = mapped_column(
-        EncryptedText,
+        String(255),
         nullable=True
     )
     # FR-001: self-registered accounts stay pending until the email is verified.
@@ -55,6 +58,16 @@ class User(Base):
         server_default="0",
         nullable=False,
     )
+    # FR-073 / AL-263: True only while a wipe holds the quarantine it set itself, so the
+    # wipe gives 'active' back afterwards but never lifts a security quarantine.
+    wipe_in_progress: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    # FR-085 / AL-351: storage limit an admin set for this user; None = MAX_USER_STORAGE_BYTES.
+    storage_limit_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -80,9 +93,7 @@ class User(Base):
 
     @validates("email")
     def _normalise_email(self, _key: str, value: str) -> str:
-        normalised = normalize_email(value)
-        self.email_hash = email_index(normalised)
-        return normalised
+        return normalize_email(value)
 
     @property
     def account_status(self) -> str:

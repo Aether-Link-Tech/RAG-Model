@@ -57,7 +57,7 @@ RAG-Model/
 │       │   ├── document.py
 │       │   └── chat.py
 │       ├── services/              # Core business logic
-│       │   ├── auth_service.py    # Login, signup, password hashing
+│       │   ├── firebase_auth.py   # Firebase Admin ID token verification (Google-only)
 │       │   ├── hash_service.py    # Streaming SHA-256 file_hash computation
 │       │   ├── document_parser.py # PDF/DOCX extract, OCR (Florence-2)
 │       │   ├── chunking.py        # Text splitting & tokenization
@@ -96,6 +96,7 @@ RAG-Model/
 | **Broker & Cache**   | Redis                       | `7-alpine`         | Docker Compose (Port `6379`) | Task queue broker for Celery and caching |
 | **Vector Database**  | ChromaDB                    | `1.5.3` / `v1.0.0` | Docker Compose (Port `8001`) | Vector search & embeddings storage       |
 | **Frontend UI**      | React 19 + TypeScript       | `19.2+`            | Local Host (Port `3000`)     | User interface & Admin dashboard         |
+| **Authentication**   | Firebase Auth (Google-only) | Admin SDK + Web SDK | External IdP → Internal JWT  | Google Sign-In exchanged for HS256 JWTs  |
 | **Styling & Build**  | Tailwind CSS 4 + Vite 8     | `4.x` / `8.x`      | Local Host                   | High-performance bundling & styling      |
 | **Local LLM**        | Ollama (`qwen3:4b` / `8b`)  | `0.40.7+`          | Local Host (Port `11434`)    | Offline generation (CPU / Metal GPU)     |
 | **Local Embeddings** | Ollama (`nomic-embed-text`) | `768-dim`          | Local Host                   | Dense vector document embeddings         |
@@ -161,7 +162,7 @@ erDiagram
     USERS {
         uuid id PK
         string email UK
-        string hashed_password
+        string firebase_uid UK
         string role "admin | user, CHECK constraint"
         timestamp created_at
     }
@@ -519,3 +520,31 @@ If port 5432 conflicts with a local PostgreSQL installation, adjust `POSTGRES_PO
 | `OLLAMA_BASE_URL` | `http://localhost:11434`                                       | Ollama local endpoint            |
 | `LLM_MODEL`       | `qwen3:4b`                                                     | Active LLM for inference         |
 | `EMBEDDING_MODEL` | `nomic-embed-text`                                             | Active embedding model           |
+| `FIREBASE_PROJECT_ID` | *(required outside dev)*                                   | Server-side Firebase Admin project ID |
+| `FIREBASE_CLIENT_EMAIL` | *(required outside dev)*                                 | Server-side Firebase Admin service account email |
+| `FIREBASE_PRIVATE_KEY` | *(required outside dev)*                                  | Server-side Firebase Admin PEM key (`\n` escaped in `.env`) |
+| `VITE_FIREBASE_*` | *(public frontend build args)*                                 | Public Firebase Web SDK config (`API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`, `MEASUREMENT_ID`) |
+
+---
+
+## 🔐 Authentication (Firebase Google-Only)
+
+Aether Link uses **Firebase Authentication with Google Sign-In** as its sole authentication method. Native email/password registration, Mailpit/SMTP email verification, and reCAPTCHA have been retired.
+
+1. **Flow:** The React frontend authenticates the user via Firebase `signInWithPopup` (`GoogleAuthProvider`), obtains a Firebase ID Token, and exchanges it at `POST /api/v1/auth/firebase`. FastAPI verifies the token via Firebase Admin SDK (`check_revoked=True`, `sign_in_provider == "google.com"`, `email_verified == true`), resolves or provisions the user (`role = "user"`), and issues internal Aether-Link HS256 access & refresh JWTs (backed by Redis token revocation and PostgreSQL RLS).
+2. **Environment separation:**
+   - **Frontend (public):** Set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, and `VITE_FIREBASE_MEASUREMENT_ID` in `.env` (for Docker builds) and `frontend/.env` (for `npm run dev`). Never place Firebase Admin credentials in `VITE_*` variables.
+   - **Backend (private):** Set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` (with literal `\n` escapes) in `.env`. Never commit `.env` or service-account JSON files.
+3. **Firebase Authorized Domains:** Add every origin where users sign in (`localhost`, plus any Cloudflare Tunnel or production domain) under **Firebase Console → Authentication → Settings → Authorized domains**.
+4. **Manual Initial Admin Provisioning:** New Google accounts always receive `role = 'user'` (no automatic admin bootstrap). After signing in once with Google, promote the initial administrator manually via `psql` as the database owner:
+
+```sql
+UPDATE users
+SET role = 'admin'
+WHERE email = 'admin@example.com'
+  AND firebase_uid IS NOT NULL
+  AND is_deleted = FALSE
+  AND status = 'active';
+```
+
+The PostgreSQL `trg_users_sync_user_roles` trigger updates `user_roles` automatically; sign out and back in (or refresh the session) to receive an `admin` JWT.

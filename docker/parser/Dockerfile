@@ -6,7 +6,7 @@ RUN groupadd -g 10001 sandboxgroup && \
 
 WORKDIR /app
 
-# Install isolated parsing dependencies
+# Isolated document parsing dependencies only (OCR runs in rag_whisper)
 RUN pip install --no-cache-dir \
     PyPDF2==3.0.1 \
     python-docx==1.1.2 \
@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir \
 COPY runner.py /app/runner.py
 
 RUN chown -R root:root /app && \
+    chmod -R a+rX /app && \
     chmod 755 /app && \
     chmod 644 /app/runner.py
 

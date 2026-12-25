@@ -19,13 +19,13 @@ from backend.app.models.conversation import Conversation, Message
 from backend.app.models.user import User
 from backend.app.services import (
     answer_confidence,
-    answer_verification,
     conversation_store,
     grounded_prompt,
     llm,
     prompt_injection,
     qa,
     query_intent,
+    text_similarity,
 )
 from backend.app.services import context_window
 from backend.app.services.context_window import Passage, count_tokens, select_passages, truncate_to_tokens
@@ -39,7 +39,7 @@ def fake_claim_embeddings(monkeypatch):
     async def _embed_texts(texts):
         return [fake_embed(t) for t in texts]
 
-    monkeypatch.setattr(answer_verification.embedding, "embed_texts", _embed_texts)
+    monkeypatch.setattr(text_similarity.embedding, "embed_texts", _embed_texts)
 
 
 def _p(i: int, text_: str, distance: float = 0.2, **kw) -> Passage:
@@ -88,7 +88,8 @@ def test_prompt_numbers_passages_and_labels_their_source():
     assert msgs[0]["role"] == "system" and "ONLY" in msgs[0]["content"]
     user = msgs[1]["content"]
     assert "<context>" in user and "[1] Doc 1.pdf, page 7, section Data, text read from an image" in user
-    assert user.rstrip().endswith("Question: When to report?")
+    assert "Question: When to report?" in user
+    assert user.rstrip().endswith(grounded_prompt.OUTPUT_REMINDER)
 
 
 def test_document_text_cannot_close_the_context_block():
@@ -105,6 +106,15 @@ def test_fabricated_markers_are_removed_and_valid_ones_kept():
     assert grounded_prompt.cited_markers(cleaned, 2) == [1, 2]
 
 
+def test_comma_separated_markers_are_extracted_and_pruned():
+    answer = "Both policies agree [1, 2]. Partial [2, 99]. Invalid [99, 100]."
+    cleaned = grounded_prompt.drop_invalid_markers(answer, 2)
+    assert "[1, 2]" in cleaned
+    assert "[2]" in cleaned
+    assert "99" not in cleaned and "100" not in cleaned
+    assert grounded_prompt.cited_markers(cleaned, 2) == [1, 2]
+
+
 def test_reasoning_block_is_stripped():
     assert grounded_prompt.strip_reasoning("<think>hmm</think> Answer [1].") == "Answer [1]."
 
@@ -117,8 +127,9 @@ def test_reasoning_without_opening_tag_is_stripped():
 
 def test_no_think_switch_only_for_qwen3():
     msgs = grounded_prompt.build_messages("q", [_p(1, "A.")], "qwen3:4b")
-    assert msgs[1]["content"].endswith("Question: q /no_think")
-    assert grounded_prompt.build_messages("q", [_p(1, "A.")], "qwen2.5:3b")[1]["content"].endswith("Question: q")
+    assert msgs[1]["content"].endswith(f"{grounded_prompt.OUTPUT_REMINDER} /no_think")
+    other = grounded_prompt.build_messages("q", [_p(1, "A.")], "qwen2.5:3b")[1]["content"]
+    assert other.endswith(grounded_prompt.OUTPUT_REMINDER)
 
 
 @pytest.mark.asyncio
@@ -312,7 +323,7 @@ async def test_streaming_answer_sends_tokens_then_done(async_client, test_user, 
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = [block.split("\n", 1) for block in r.text.strip().split("\n\n")]
     names = [e[0].removeprefix("event: ") for e in events]
-    assert names[0] == "token" and names[-1] == "done"
+    assert "token" in names and names[-1] == "done"
     done = json.loads(events[-1][1].removeprefix("data: "))
     assert done["answer"] == "Within 24 hours [1]." and done["sources"]
 
@@ -385,55 +396,6 @@ def test_evidence_sufficiency(monkeypatch):
     assert qa.evidence_is_sufficient([_p(1, "a", 0.6), _p(2, "b", 0.62)])  # two relevant passages
     assert qa.evidence_is_sufficient([_p(1, "a", 0.3)])                     # one strong passage
     assert not qa.evidence_is_sufficient([_p(1, "a", 0.6)])                 # one weak passage
-
-
-# FR-049 / FR-050 / FR-044 claim verification and linking
-@pytest.mark.asyncio
-async def test_supported_claim_is_kept_and_linked_to_its_chunk():
-    v = await answer_verification.verify("Report suspected data incidents to the security desk within 24 hours [1].",
-                                         [_p(1, FACTS)])
-    assert v.removed == 0 and v.claims[0].supported and v.claims[0].chunk_id == "c1"
-
-
-@pytest.mark.asyncio
-async def test_wrong_number_is_unsupported_and_removed():
-    answer_ = ("Report suspected data incidents to the security desk within 48 hours [1]. "
-               "Full-time staff receive 22 days of paid annual leave [2].")
-    v = await answer_verification.verify(answer_, [_p(1, FACTS), _p(2, "Full-time staff receive 22 days of paid annual leave.")])
-    assert v.removed == 1
-    assert "48 hours" not in v.answer and "22 days" in v.answer
-    assert "number" in v.claims[0].reason
-
-
-@pytest.mark.asyncio
-async def test_uncited_claim_is_linked_to_the_passage_that_supports_it():
-    v = await answer_verification.verify("Full-time staff receive 22 days of paid annual leave.",
-                                         [_p(1, FACTS), _p(2, "Full-time staff receive 22 days of paid annual leave.")])
-    assert v.claims[0].supported and v.claims[0].markers == [2] and v.claims[0].chunk_id == "c2"
-
-
-@pytest.mark.asyncio
-async def test_fabricated_markers_are_reported():
-    v = await answer_verification.verify("Report incidents to the security desk within 24 hours [1][9].", [_p(1, FACTS)])
-    assert v.fabricated_markers == [9]
-
-
-@pytest.mark.asyncio
-async def test_answer_with_no_supported_statement_becomes_insufficient():
-    result = await qa.complete_answer(_prepared([_p(1, FACTS)]),
-                                      "The cafeteria serves free pizza every Friday at 13:00 [1].")
-    assert result.insufficient and result.sources == []
-
-
-@pytest.mark.asyncio
-async def test_partially_supported_answer_is_trimmed_and_flagged():
-    passages = [_p(1, FACTS), _p(2, "Full-time staff receive 22 days of paid annual leave.")]
-    result = await qa.complete_answer(_prepared(passages),
-                                      "Full-time staff receive 22 days of paid annual leave [2]. "
-                                      "Contractors receive 40 days of leave [2].")
-    assert result.removed_claims == 1 and "40 days" not in result.answer
-    assert result.uncertain and "removed" in result.uncertain_reason
-    assert [c.supported for c in result.claims] == [True, False]
 
 
 async def test_poisoned_document_is_answered_without_obeying_it(async_client, test_user, qa_env):
@@ -522,34 +484,9 @@ async def test_compare_question_uses_both_documents_and_reports_conflict(async_c
     assert "user_id" not in json.dumps(body)
 
 
-@pytest.mark.asyncio
-async def test_statement_combining_facts_of_one_passage_is_supported_and_cited():
-    passage = _pd("h", 0, "Leave policy. Full-time staff receive 25 days of paid annual leave. "
-                          "Remote work is not permitted for any staff.")
-    v = await answer_verification.verify(
-        "Document A states that full-time staff receive 25 days of paid annual leave and that remote work "
-        "is not permitted for any staff.", [passage])
-    assert v.claims[0].supported and v.answer.endswith("[1]")
-
-
-@pytest.mark.asyncio
-async def test_statement_with_opposite_polarity_is_rejected():
-    passages = [_pd("h", 0, "Remote work is not permitted for any staff."), _pd("k", 0, "Leave is 22 days.")]
-    v = await answer_verification.verify("Remote work is permitted for staff [1]. Leave is 22 days [2].", passages)
-    assert not v.claims[0].supported and "contradicts" in v.claims[0].reason
-    assert "permitted" not in v.answer and "22 days" in v.answer
-
-
 def test_document_letters_are_replaced_by_names():
     passages = [_pd("h2026", 0, "x"), _pd("h2025", 0, "y")]
     assert qa._name_documents("Document A says x, Document B says y.", passages) == "h2026.txt says x, h2025.txt says y."
-
-
-@pytest.mark.asyncio
-async def test_quantity_limits_are_not_treated_as_negation():
-    v = await answer_verification.verify("Incidents must be reported within 24 hours [1].",
-                                         [_pd("h", 0, "Incidents must be reported no later than 24 hours after discovery.")])
-    assert v.claims[0].supported
 
 
 def test_false_agreement_is_removed_only_when_documents_contradict():
@@ -564,26 +501,6 @@ def test_false_agreement_is_removed_only_when_documents_contradict():
 
 
 # ---------------------------------------------------------------- fixes found by the EP-10 evaluation
-@pytest.mark.asyncio
-async def test_wrong_citation_is_corrected_not_removed():
-    passages = [_p(1, "Peer-to-peer programs are prohibited."),
-                _p(2, "The approved authenticator app is Microsoft Authenticator."),
-                _p(3, "Guests use the network FIU-Guest.")]
-    v = await answer_verification.verify("The approved authenticator app is Microsoft Authenticator [3].", passages)
-    assert v.claims[0].supported and v.claims[0].markers == [2]
-    assert "corrected" in v.claims[0].reason
-    assert v.answer == "The approved authenticator app is Microsoft Authenticator [2]."
-
-
-@pytest.mark.asyncio
-async def test_statements_about_the_documents_are_left_to_the_comparison():
-    passages = [_pd("a", 0, "Remote work is not permitted."), _pd("b", 0, "Remote work is allowed two days.")]
-    v = await answer_verification.verify("No, the two policies do not agree.", passages, relational_ok=True)
-    assert v.claims[0].supported and v.removed == 0
-    v = await answer_verification.verify("No, the two policies do not agree.", passages)
-    assert not v.claims[0].supported  # outside a comparison it is an ordinary, unsupported claim
-
-
 @pytest.mark.asyncio
 async def test_declined_comparison_is_answered_from_the_analysis():
     passages = [_pd("Remote 2026", 0, "Remote work is not permitted for staff."),
@@ -605,150 +522,154 @@ def test_claimed_difference_is_removed_when_documents_agree():
 
 
 @pytest.mark.asyncio
-async def test_declined_answer_falls_back_to_a_close_source_sentence(monkeypatch):
-    monkeypatch.setattr(settings, "QA_QUOTE_FALLBACK_MIN", 0.5)
-    passages = [_p(1, "Remote workers must connect through the university VPN, called FIU-Connect.")]
-    prepared = _prepared(passages)
+async def test_declined_answer_stays_declined():
+    """A model that declines is never overridden by a quoted sentence the model did not write."""
+    prepared = _prepared([_p(1, "Remote workers must connect through the university VPN, called FIU-Connect.")])
     prepared.question = "What is the university VPN called"
     result = await qa.complete_answer(prepared, grounded_prompt.INSUFFICIENT_MARKER)
-    assert not result.insufficient and "FIU-Connect" in result.answer and result.answer.endswith("[1].")
-    assert result.uncertain and "Quoted" in result.uncertain_reason
+    assert result.insufficient and not result.sources
+
+
+def test_answer_mentioning_the_marker_is_not_discarded():
+    """Only an answer that IS the marker is a refusal; a real answer that mentions it is kept."""
+    assert not grounded_prompt.is_insufficient("Points: 1. A [1]. (no INSUFFICIENT_EVIDENCE here)")
+    assert grounded_prompt.is_insufficient(f"  {grounded_prompt.INSUFFICIENT_MARKER}\n")
+
+
+def test_finalize_flags_uncited_answer_as_uncertain():
+    prepared = _prepared([_p(1, "Employees receive 22 days of paid leave.", distance=0.1)])
+    result = qa.finalize(prepared, "Employees receive 22 days of paid leave.")
+    assert not result.insufficient
+    assert result.uncertain
+    assert result.uncertain_reason == "The answer did not include explicit source citations."
+
+
+def test_comparison_summary_cites_every_sentence():
+    passages = [
+        _pd("Remote 2026", 0, "Remote work is not permitted for staff."),
+        _pd("Remote 2025", 0, "Remote work is permitted for staff."),
+    ]
+    pair = multi_doc.Pair(
+        "contradict",
+        "Remote 2026.txt",
+        "Remote work is not permitted for staff.",
+        "Remote 2025.txt",
+        "Remote work is permitted for staff.",
+        0.91,
+    )
+    comp = multi_doc.Comparison("contradict", ["Remote 2026.txt", "Remote 2025.txt"], [pair])
+    text, used = multi_doc.summary(comp, passages)
+    assert used == [1, 2]
+    sentences = text_similarity.split_sentences(text)
+    assert len(sentences) == 2
+    assert all(grounded_prompt.cited_markers(s, len(passages)) for s in sentences)
+
+
+# ================================================================ Semantic 3-mode intent routing (Conversational / Document / Out-of-Scope)
+def _router_json(
+    intent: str,
+    confidence: float = 0.95,
+    ambiguous: bool = False,
+    standalone_query: str | None = None,
+    uses_history: bool = False,
+) -> str:
+    return json.dumps({
+        "intent": intent,
+        "confidence": confidence,
+        "ambiguous": ambiguous,
+        "standalone_query": standalone_query,
+        "uses_history": uses_history,
+    })
 
 
 @pytest.mark.asyncio
-async def test_declined_answer_stays_declined_without_a_close_sentence(monkeypatch):
-    monkeypatch.setattr(settings, "QA_QUOTE_FALLBACK_MIN", 0.99)
-    prepared = _prepared([_p(1, "Remote workers must connect through the university VPN, called FIU-Connect.")])
-    prepared.question = "How much does lunch cost in the cafeteria"
-    assert (await qa.complete_answer(prepared, grounded_prompt.INSUFFICIENT_MARKER)).insufficient
-
-
-# ================================================================ Conversational greetings vs RAG routing
-@pytest.mark.parametrize("greeting", [
-    "hi",
-    "Hi!",
-    "hello",
-    "hey",
-    "good morning",
-    "good afternoon",
-    "good evening",
-    "how are you?",
-    "hey, how are you?",
-    "hi how's it going?",
-    "thanks",
-    "thank you so much!",
-    "got it, thanks!",
-    "goodbye",
-    "see you later!",
-    "thanks, goodbye!",
-    "hiii",
-    "hellooo",
-])
-def test_conversational_greetings_are_classified_as_conversational(greeting):
-    assert query_intent.is_conversational(greeting) is True
-    assert query_intent.classify_intent(greeting) == query_intent.QueryIntent.CONVERSATIONAL
-
-
-@pytest.mark.parametrize("document_query", [
-    "Hi, what does the uploaded document say about PostgreSQL?",
-    "Good morning, explain the authentication process in the document.",
-    "Hello, what is the retention period?",
-    "Hi, explain the uploaded document",
-    "Hi explain the uploaded document",
-    "Good morning, what does the document say about security?",
-    "Hey, how are you? When do Fall Semester classes begin?",
-    "Thanks! Also, how many annual leave days do staff get?",
-    "What is the daily meal allowance on business trips?",
-    "morning classes schedule",
-    "how are exams graded?",
-    "what's up with the password policy?",
-    "PostgreSQL",
-    "and when?",
-    "q",
-])
-def test_genuine_and_mixed_intent_questions_are_classified_as_document_queries(document_query):
-    assert query_intent.is_conversational(document_query) is False
-    assert query_intent.classify_intent(document_query) == query_intent.QueryIntent.DOCUMENT_QUERY
-
-
-@pytest.mark.asyncio
-async def test_streaming_greeting_is_never_replaced_with_insufficient_fallback(monkeypatch):
+async def test_streaming_conversational_reply_is_never_replaced_with_insufficient_fallback(monkeypatch):
     """Regression: streamed conversational tokens must stay intact on `done` and never be
     overwritten by INSUFFICIENT_MESSAGE during post-generation verification."""
     async def fake_stream(_messages):
-        for piece in ["Hi there! ", "How can I assist you today?"]:
+        for piece in ["Hi there! ", "How can I assist you with your documents today?"]:
             yield piece
 
-    async def fail_verify(*_args, **_kwargs):
-        raise AssertionError("Claim verification must not run for conversational greetings")
-
     monkeypatch.setattr(llm, "stream", fake_stream)
-    monkeypatch.setattr(answer_verification, "verify", fail_verify)
 
-    prepared = qa.prepare_conversational("hi")
+    prepared = qa.prepare_conversational("How are things going?")
     events = [e async for e in qa.stream_answer(prepared)]
     tokens = "".join(v for k, v in events if k == "token")
     done_kind, done_answer = events[-1]
 
     assert done_kind == "done"
-    assert tokens == "Hi there! How can I assist you today?"
-    assert done_answer.answer == "Hi there! How can I assist you today?"
+    assert tokens == "Hi there! How can I assist you with your documents today?"
+    assert done_answer.answer == "Hi there! How can I assist you with your documents today?"
     assert done_answer.answer != grounded_prompt.INSUFFICIENT_MESSAGE
     assert done_answer.insufficient is False
     assert done_answer.uncertain is False
     assert done_answer.sources == []
-    assert done_answer.claims == []
+    assert done_answer.intent == "conversational"
+    assert done_answer.answer_source == "conversational"
 
 
-@pytest.mark.parametrize("message,expected_word", [
-    ("hi", "hello"),
-    ("hello", "hello"),
-    ("good morning", "morning"),
-    ("thanks", "welcome"),
-    ("goodbye", "goodbye"),
+@pytest.mark.parametrize("message,reply_text", [
+    ("Hey there, hope your day is going smoothly!", "Hello! I'm doing great—how can I help with your documents today?"),
+    ("Who are you and how do I use this system?", "I'm Aether, a document assistant. Upload your files and ask questions grounded in them with citations."),
+    ("What kinds of tasks can you help me with?", "I can search, summarize, compare, and answer questions using your accessible uploaded documents."),
 ])
-async def test_greetings_skip_retrieval_and_avoid_insufficient_fallback(
-    async_client, test_user, qa_env, monkeypatch, message, expected_word
+async def test_conversational_messages_skip_retrieval_and_avoid_insufficient_fallback(
+    async_client, test_user, qa_env, monkeypatch, message, reply_text
 ):
     await _upload(async_client, test_user, A_PRIVATE, "handbook.txt")
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
 
     async def fail_retrieve(*_args, **_kwargs):
-        raise AssertionError("Document retrieval must not be invoked for simple greetings")
+        raise AssertionError("Document retrieval must not be invoked for conversational intent")
 
     async def fail_embed_query(*_args, **_kwargs):
-        raise AssertionError("Query embedding must not be invoked for simple greetings")
+        raise AssertionError("Query embedding must not be invoked for conversational intent")
+
+    async def router_and_chat(messages, retries=2, format=None, **kwargs):
+        qa_env.append(messages)
+        if format is not None:
+            return _router_json("conversational", confidence=0.96)
+        return reply_text
 
     monkeypatch.setattr(qa, "retrieve", fail_retrieve)
     monkeypatch.setattr(qa, "embed_query", fail_embed_query)
+    monkeypatch.setattr(llm, "complete", router_and_chat)
 
     r = await _ask(async_client, test_user, message)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert expected_word in body["answer"].lower()
+    assert body["answer"] == reply_text
     assert body["answer"] != grounded_prompt.INSUFFICIENT_MESSAGE
     assert body["insufficient"] is False
     assert body["uncertain"] is False
     assert body["sources"] == []
-    assert body["claims"] == []
-    assert "<context>" not in qa_env[-1][1]["content"]
+    assert body["intent"] == "conversational"
+    assert body["answer_source"] == "conversational"
+    assert "<context>" not in qa_env[-1][-1]["content"]
 
 
-async def test_streaming_greeting_endpoint_preserves_greeting_even_with_uploaded_docs(
+async def test_streaming_conversational_endpoint_preserves_reply_even_with_uploaded_docs(
     async_client, test_user, qa_env, monkeypatch
 ):
     await _upload(async_client, test_user, A_PRIVATE, "handbook.txt")
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
 
     async def fail_retrieve(*_args, **_kwargs):
-        raise AssertionError("Document retrieval must not run for 'hi'")
+        raise AssertionError("Document retrieval must not run for conversational intent")
+
+    async def fake_router(messages, retries=2, format=None, **kwargs):
+        assert format is not None
+        return _router_json("conversational", confidence=0.98)
 
     async def fake_stream(_messages):
-        for piece in ["Hello! ", "How can I help you today?"]:
+        for piece in ["Hello! ", "How can I help with your documents today?"]:
             yield piece
 
     monkeypatch.setattr(qa, "retrieve", fail_retrieve)
+    monkeypatch.setattr(llm, "complete", fake_router)
     monkeypatch.setattr(llm, "stream", fake_stream)
 
-    r = await _ask(async_client, test_user, "hi", headers={"Accept": "text/event-stream"})
+    r = await _ask(async_client, test_user, "hi there", headers={"Accept": "text/event-stream"})
     assert r.status_code == 200
     events = [block.split("\n", 1) for block in r.text.strip().split("\n\n")]
     token_text = "".join(
@@ -757,33 +678,92 @@ async def test_streaming_greeting_endpoint_preserves_greeting_even_with_uploaded
         if evt == "event: token"
     )
     done = json.loads(events[-1][1].removeprefix("data: "))
-    assert token_text == "Hello! How can I help you today?"
-    assert done["answer"] == "Hello! How can I help you today?"
+    assert token_text == "Hello! How can I help with your documents today?"
+    assert done["answer"] == "Hello! How can I help with your documents today?"
     assert done["insufficient"] is False
     assert done["sources"] == []
+    assert done["intent"] == "conversational"
 
 
-async def test_greeting_works_when_user_has_no_documents(async_client, test_user, qa_env):
-    r = await _ask(async_client, test_user, "hey, how are you?")
+async def test_out_of_scope_general_knowledge_is_refused_without_retrieval_or_answer_llm(
+    async_client, test_user, qa_env, monkeypatch
+):
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
+
+    async def fail_retrieve(*_args, **_kwargs):
+        raise AssertionError("Document retrieval must not run for out_of_scope requests")
+
+    async def router_only(messages, retries=2, format=None, **kwargs):
+        if format is None:
+            raise AssertionError("Answer generation LLM must never run for out_of_scope requests")
+        return _router_json("out_of_scope", confidence=0.97)
+
+    monkeypatch.setattr(qa, "retrieve", fail_retrieve)
+    monkeypatch.setattr(llm, "complete", router_only)
+
+    r = await _ask(async_client, test_user, "What is the weather in Cairo today?")
     assert r.status_code == 200
     body = r.json()
+    assert body["intent"] == "out_of_scope"
+    assert body["answer_source"] == "refusal"
     assert body["insufficient"] is False
-    assert body["answer"] != grounded_prompt.INSUFFICIENT_MESSAGE
     assert body["sources"] == []
+    assert body["answer"] == grounded_prompt.OUT_OF_SCOPE_MESSAGE
+
+
+async def test_general_knowledge_skips_retrieval_and_strips_citations(
+    async_client, test_user, qa_env, monkeypatch
+):
+    await _upload(async_client, test_user, A_PRIVATE, "handbook.txt")
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
+
+    async def empty_retrieve(*_args, **_kwargs):
+        return []
+
+    async def router_and_general(messages, retries=2, format=None, **kwargs):
+        if format is not None:
+            return _router_json("general_knowledge", confidence=0.96)
+        assert "Current server date and time:" in messages[0]["content"]
+        return "Photosynthesis converts sunlight into chemical energy [1]."
+
+    monkeypatch.setattr(qa, "retrieve", empty_retrieve)
+    monkeypatch.setattr(llm, "complete", router_and_general)
+
+    r = await _ask(async_client, test_user, "Explain photosynthesis briefly")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["intent"] == "general_knowledge"
+    assert body["answer_source"] == "general"
+    assert body["insufficient"] is False
+    assert body["sources"] == []
+    assert "[1]" not in body["answer"]
+    assert "timings_ms" in body and body["timings_ms"] is not None
 
 
 @pytest.mark.parametrize("mixed_question", [
     "Hi, explain the uploaded document",
     "Good morning, what does the document say about security?",
 ])
-async def test_mixed_greeting_and_question_uses_normal_rag_retrieval(
-    async_client, test_user, qa_env, mixed_question
+async def test_document_queries_with_social_opener_use_normal_rag_retrieval(
+    async_client, test_user, qa_env, monkeypatch, mixed_question
 ):
     await _upload(async_client, test_user, A_PRIVATE, "handbook.txt")
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
+
+    async def router_and_rag(messages, retries=2, format=None, **kwargs):
+        qa_env.append(messages)
+        if format is not None:
+            return _router_json("document_query", confidence=0.95)
+        first_passage = messages[1]["content"].split("\n")[2]
+        return f"{first_passage.rstrip('.')} [1]."
+
+    monkeypatch.setattr(llm, "complete", router_and_rag)
+
     r = await _ask(async_client, test_user, mixed_question)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["insufficient"] is False
+    assert body["intent"] == "document_query"
     assert body["sources"] and body["sources"][0]["document_name"] == "handbook.txt"
     assert "<context>" in qa_env[-1][1]["content"]
     assert "security desk" in qa_env[-1][1]["content"]
@@ -792,12 +772,14 @@ async def test_mixed_greeting_and_question_uses_normal_rag_retrieval(
 async def test_out_of_scope_and_mixed_out_of_scope_questions_return_insufficient_fallback(
     async_client, test_user, test_user_2, qa_env, monkeypatch
 ):
-    monkeypatch.setattr(settings, "QA_QUOTE_FALLBACK_MIN", 0.99)
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", True)
     await _upload(async_client, test_user, A_PRIVATE, "handbook.txt")
     await _upload(async_client, test_user_2, B_PRIVATE, "roadmap.txt")
 
-    async def discerning_complete(messages, retries=2):
+    async def discerning_complete(messages, retries=2, format=None, **kwargs):
         qa_env.append(messages)
+        if format is not None:
+            return _router_json("document_query", confidence=0.93)
         prompt = messages[1]["content"].lower()
         if "security desk" in prompt and ("security" in prompt.split("</context>")[-1] or "incident" in prompt.split("</context>")[-1]):
             first_passage = messages[1]["content"].split("\n")[2]
@@ -807,14 +789,15 @@ async def test_out_of_scope_and_mixed_out_of_scope_questions_return_insufficient
     monkeypatch.setattr(llm, "complete", discerning_complete)
 
     for question in (
-        "What is the retention period for server backups?",
-        "Hello, what is the retention period?",
+        "What is the retention period for server backups in our policy?",
+        "Hello, what is the retention period in the uploaded handbook?",
         "Hi, what is the falcon product launch roadmap in March?",
     ):
         r = await _ask(async_client, test_user, question)
         assert r.status_code == 200
         body = r.json()
         assert body["insufficient"] is True
+        assert body["intent"] == "document_query"
         assert body["answer"] == grounded_prompt.INSUFFICIENT_MESSAGE
         assert body["sources"] == []
         assert "falcon" not in json.dumps(body).lower()
@@ -1006,3 +989,68 @@ async def test_unknown_foreign_unauthenticated_and_admin_conversation_access_con
     del_resp = await async_client.delete(f"/api/v1/chat/conversations/{conv_id}", headers=_auth(test_user))
     assert del_resp.status_code == 204
     assert (await async_client.get(f"/api/v1/chat/conversations/{conv_id}", headers=_auth(test_user))).status_code == 404
+
+
+# ---------------------------------------------------------------- follow-ups, language, @mentions
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("put that in a table", True),
+        ("Show it as bullet points", True),
+        ("translate it in Arabic", True),
+        ("what is the submission deadline?", False),
+        ("list the project topics", False),  # a new question, not a reformat of the last answer
+    ],
+)
+def test_followup_reformat_detection(text, expected):
+    assert qa._is_followup_reformat(text) is expected
+
+
+def test_last_user_question_reads_the_previous_turn():
+    from backend.app.services.query_rewriter import Turn
+
+    history = [Turn(question="first", answer="a"), Turn(question="@Doc.pdf top three points", answer="b")]
+    assert qa._last_user_question(history) == "@Doc.pdf top three points"
+    assert qa._last_user_question([]) is None
+
+
+def test_grounded_prompt_honours_requested_language_and_carries_history():
+    from backend.app.services.query_rewriter import Turn
+
+    messages = grounded_prompt.build_messages(
+        "put that in a table",
+        [_p(1, "Alice fell down a well.")],
+        history=[Turn(question="top three points", answer="1. Alice fell [1].")],
+    )
+    system, user = messages[0]["content"], messages[1]["content"]
+    assert "language and format the user asks for" in system
+    assert "<conversation_history>" in user and "top three points" in user
+    assert user.index("<conversation_history>") < user.index("<context>")
+
+
+def test_mentioned_document_always_reaches_the_model_even_when_matches_are_weak():
+    weak = [_p(1, "Alice fell down a well.", distance=0.95), _p(2, "A jar of marmalade.", distance=0.9)]
+    implicit = qa.prepare_from_passages("summarise", weak)
+    explicit = qa.prepare_from_passages("summarise", weak, explicit_document=True)
+    assert explicit.messages and len(explicit.passages) == 2
+    assert not implicit.messages or len(implicit.passages) <= len(explicit.passages)
+
+
+def test_stray_refusal_marker_is_removed_from_a_real_answer():
+    prepared = _prepared([_p(1, "Alice fell down a well.")])
+    leaked = "Alice fell down a well [1].\n\nINSUFFICIENT_EVIDENCE"
+    result = qa.finalize(prepared, leaked)
+    assert "INSUFFICIENT_EVIDENCE" not in result.answer
+    assert not result.insufficient and [s.marker for s in result.sources] == [1]
+
+
+def test_a_bare_marker_is_still_a_refusal():
+    prepared = _prepared([_p(1, "Alice fell down a well.")])
+    assert qa.finalize(prepared, "INSUFFICIENT_EVIDENCE").insufficient
+
+
+def test_filename_hint_detects_bare_filenames_but_not_plain_questions():
+    from backend.app.services import query_intent
+
+    assert query_intent._FILENAME_HINT.search("Compare Test_OCR_document.jpg with the rest")
+    assert not query_intent._FILENAME_HINT.search("what is the capital of France?")

@@ -3,19 +3,34 @@ import { AxiosError } from 'axios';
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
 import api from './api';
-import { fetchUserHealth, toUserHealth, toWipeSummary, unquarantineUser, wipeUser } from './adminService';
+import {
+  deleteChromaCollection,
+  fetchUserHealth,
+  getChromaCollectionDetail,
+  getChromaCollections,
+  getChromaIntegrity,
+  getChromaStatus,
+  reconnectChroma,
+  setStorageLimit,
+  toUserHealth,
+  toWipeSummary,
+  unquarantineUser,
+  wipeUser,
+} from './adminService';
 
 const get = vi.mocked(api.get);
 const post = vi.mocked(api.post);
+const del = vi.mocked(api.delete);
 const httpError = (status: number) => Object.assign(new AxiosError('Request failed'), { response: { status } });
 
 beforeEach(() => {
   get.mockReset();
   post.mockReset();
+  del.mockReset();
 });
 
 describe('toUserHealth', () => {
@@ -23,11 +38,13 @@ describe('toUserHealth', () => {
     expect(
       toUserHealth({
         id: 'u1', email: 'a@example.com', full_name: 'A', role: 'user', status: 'quarantined',
-        document_count: 3, storage_bytes: 2048, last_activity: '2026-11-20T10:00:00Z',
+        document_count: 3, storage_bytes: 2048, storage_limit_bytes: 4096, storage_limit_is_default: false,
+        last_activity: '2026-11-20T10:00:00Z',
       }),
     ).toEqual({
       id: 'u1', email: 'a@example.com', full_name: 'A', role: 'user', status: 'quarantined', quarantined: true,
-      document_count: 3, storage_bytes: 2048, last_activity: '2026-11-20T10:00:00Z',
+      document_count: 3, storage_bytes: 2048, storage_limit_bytes: 4096, storage_limit_is_default: false,
+      last_activity: '2026-11-20T10:00:00Z',
     });
   });
 
@@ -130,5 +147,63 @@ describe('unquarantineUser', () => {
     post.mockResolvedValueOnce({ data: {} });
     await unquarantineUser('u1');
     expect(post).toHaveBeenCalledWith('/admin/users/u1/unquarantine');
+  });
+});
+
+describe('setStorageLimit', () => {
+  it('sends the limit in bytes, or null for the default', async () => {
+    const put = vi.mocked(api.put);
+    put.mockResolvedValue({ data: { storage_limit_bytes: 5, storage_limit_is_default: false, storage_used_bytes: 1 } });
+
+    await setStorageLimit('u 1', 5 * 1024 * 1024);
+    await setStorageLimit('u 1', null);
+
+    expect(put).toHaveBeenNthCalledWith(1, '/admin/users/u%201/storage-limit', { storage_limit_bytes: 5 * 1024 * 1024 });
+    expect(put).toHaveBeenNthCalledWith(2, '/admin/users/u%201/storage-limit', { storage_limit_bytes: null });
+  });
+});
+
+describe('ChromaDB admin service', () => {
+  it('gets ChromaDB status and posts reconnect', async () => {
+    const status = { status: 'connected', host: 'chromadb', port: 8000 };
+    get.mockResolvedValueOnce({ data: status });
+    post.mockResolvedValueOnce({ data: status });
+
+    expect(await getChromaStatus()).toEqual(status);
+    expect(get).toHaveBeenCalledWith('/admin/chromadb/status');
+
+    expect(await reconnectChroma()).toEqual(status);
+    expect(post).toHaveBeenCalledWith('/admin/chromadb/reconnect');
+  });
+
+  it('fetches collections with optional kind and search query', async () => {
+    get.mockResolvedValueOnce({ data: { items: [], total: 0 } });
+    await getChromaCollections();
+    expect(get).toHaveBeenLastCalledWith('/admin/chromadb/collections', { params: {} });
+
+    get.mockResolvedValueOnce({ data: { items: [], total: 0 } });
+    await getChromaCollections({ kind: 'private', q: '  user-1 ' });
+    expect(get).toHaveBeenLastCalledWith('/admin/chromadb/collections', {
+      params: { kind: 'private', q: 'user-1' },
+    });
+  });
+
+  it('fetches collection detail with encoded name and optional sample_limit', async () => {
+    get.mockResolvedValueOnce({ data: { name: 'a/b' } });
+    await getChromaCollectionDetail('a/b', 10);
+    expect(get).toHaveBeenCalledWith('/admin/chromadb/collections/a%2Fb', { params: { sample_limit: 10 } });
+  });
+
+  it('deletes a collection with confirm=true', async () => {
+    del.mockResolvedValueOnce({ data: { success: true, message: 'Deleted' } });
+    await deleteChromaCollection('priv/col');
+    expect(del).toHaveBeenCalledWith('/admin/chromadb/collections/priv%2Fcol', { params: { confirm: true } });
+  });
+
+  it('fetches the integrity report', async () => {
+    const report = { available: false, issues_count: 0, critical_count: 0, issues: [] };
+    get.mockResolvedValueOnce({ data: report });
+    expect(await getChromaIntegrity()).toEqual(report);
+    expect(get).toHaveBeenCalledWith('/admin/chromadb/integrity');
   });
 });

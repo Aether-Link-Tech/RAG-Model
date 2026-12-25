@@ -54,6 +54,7 @@ services:
 
   clamav:
     image: clamav/clamav:1.4
+    platform: linux/amd64
     container_name: rag_clamav
     restart: unless-stopped
     ports:
@@ -61,7 +62,47 @@ services:
     volumes:
       - clamav_data:/var/lib/clamav
     environment:
-      - CLAMD_CONF_StreamMaxLength=30M
+      # FR-085 / AL-352: scan uploads up to 1 GB. StreamMaxLength is the most clamd accepts
+      # over INSTREAM; MaxFileSize/MaxScanSize let it scan that much (and unpacked DOCX/PDF
+      # content) instead of skipping the rest.
+      - CLAMD_CONF_StreamMaxLength=1100M
+      - CLAMD_CONF_MaxFileSize=1100M
+      - CLAMD_CONF_MaxScanSize=2000M
+
+  whisper:
+    build:
+      context: docker/whisper
+      dockerfile: Dockerfile
+    container_name: rag_whisper
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WHISPER_PORT:-9000}:9000"
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+    volumes:
+      - whisper_cache:/root/.cache/whisper
+
+  ollama:
+    build:
+      context: docker/ollama
+      dockerfile: Dockerfile
+    image: rag-ollama:latest
+    container_name: rag_ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    environment:
+      # Embeddings only: answers come from hosted APIs (FR-089). For offline answers add
+      # OLLAMA_EXTRA_MODELS=qwen2.5:3b to .env and "ollama" to LLM_PROVIDERS.
+      OLLAMA_MODELS: "${EMBEDDING_MODEL:-nomic-embed-text} ${OLLAMA_EXTRA_MODELS:-}"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11434/api/tags"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   backend:
     build:
@@ -70,8 +111,7 @@ services:
     image: rag-backend:latest
     container_name: rag_backend
     restart: unless-stopped
-    # AL-283: OCR models run in this container; cap them so a large document cannot starve the
-    # database and the other services (Florence-2 peaks around 2 GB, RapidOCR ~0.3 GB).
+    # Cap backend CPU/memory so heavy indexing or reranking cannot starve the database and other services.
     deploy:
       resources:
         limits:
@@ -83,8 +123,10 @@ services:
       - path: .env
         required: false
     # Loopback only (API docs / local tools); browsers use https://localhost via Caddy.
+    # BACKEND_PORT changes only the laptop-side port (default 8000), e.g. when another
+    # project already uses 8000; containers still talk to the backend on 8000.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,6 +136,10 @@ services:
         condition: service_started
       clamav:
         condition: service_started
+      ollama:
+        condition: service_started
+      whisper:
+        condition: service_started
     environment:
       ENV: development
       DEBUG: "false"
@@ -102,29 +148,23 @@ services:
       APP_DB_USER: ${APP_DB_USER:-rag_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-rag_app_dev_password}
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
       CHROMA_HOST: chromadb
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      # Ollama runs on the host machine (Windows/macOS app).
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      # Ollama runs in the `ollama` container by default; set OLLAMA_BASE_URL_DOCKER=http://host.docker.internal:11434 in .env to use host Ollama.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://ollama:11434}
       UPLOAD_DIR: /data/uploads
       CLAMAV_QUARANTINE_DIR: /data/quarantine
       # The backend's file paths don't exist on the Docker host, so stream files
       # into the parser sandbox instead of bind-mounting them (FR-067).
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
-      # Verification emails go to Mailpit; links point at the HTTPS entry point (Caddy).
-      # A Docker-only variable: EMAIL_VERIFICATION_URL in .env is for `npm run dev` (:3000),
-      # a port the Docker stack does not publish.
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-      SMTP_USE_TLS: "false"
-      EMAIL_VERIFICATION_URL: ${EMAIL_VERIFICATION_URL_DOCKER:-https://localhost/verify-email}
-      # OCR of images in PDF / DOCX (FR-058 – FR-063), in-process with local models: Florence-2-base
-      # (cached in hf_cache after the first download) with a RapidOCR fallback (AL-283, models in the wheel).
+      # OCR of images in PDF / DOCX / standalone uploads runs in the whisper service (FR-058 – FR-063).
       OCR_ENABLED: ${OCR_ENABLED:-true}
-      OCR_FALLBACK_ENABLED: ${OCR_FALLBACK_ENABLED:-true}
+      WHISPER_OCR_URL: http://whisper:9000
     volumes:
       - uploads_data:/data/uploads
       - quarantine_data:/data/quarantine
@@ -157,6 +197,10 @@ services:
         condition: service_healthy
       chromadb:
         condition: service_started
+      ollama:
+        condition: service_started
+      whisper:
+        condition: service_started
     env_file:
       - path: .env
         required: false
@@ -167,21 +211,19 @@ services:
       APP_DB_USER: ${APP_DB_USER:-rag_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-rag_app_dev_password}
       REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
       CHROMA_HOST: chromadb
       CHROMA_PORT: "8000"
       CLAMAV_HOST: clamav
       CLAMAV_PORT: "3310"
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://ollama:11434}
       UPLOAD_DIR: /data/uploads
       CLAMAV_QUARANTINE_DIR: /data/quarantine
       PARSER_INPUT_MODE: stdin
       PARSER_SANDBOX_ENABLED: "True"
-      SMTP_HOST: mailpit
-      SMTP_PORT: "1025"
-      SMTP_USE_TLS: "false"
-      EMAIL_VERIFICATION_URL: ${EMAIL_VERIFICATION_URL:-https://localhost/verify-email}
       OCR_ENABLED: ${OCR_ENABLED:-true}
-      OCR_FALLBACK_ENABLED: ${OCR_FALLBACK_ENABLED:-true}
+      WHISPER_OCR_URL: http://whisper:9000
     volumes:
       - uploads_data:/data/uploads
       - quarantine_data:/data/quarantine
@@ -195,7 +237,7 @@ services:
       - backend.app.core.celery_app:celery_app
       - worker
       - --loglevel=info
-      # Each worker process loads the OCR model (~1 GB). Celery's default is one process per CPU core.
+      # Limit worker concurrency to avoid memory contention (Celery defaults to one process per CPU core).
       - --concurrency=${WORKER_CONCURRENCY:-1}
 
   frontend:
@@ -203,9 +245,15 @@ services:
       context: frontend
       dockerfile: Dockerfile
       args:
-        # Optional Google reCAPTCHA v2 site key, baked into the build. Pair it with
-        # RECAPTCHA_SECRET_KEY for the backend; leave both empty for local development.
-        VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:-}
+        # Public Firebase Web SDK configuration baked into the frontend bundle at build time.
+        # Never pass Firebase Admin credentials here (backend reads FIREBASE_* from .env).
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_MEASUREMENT_ID: ${VITE_FIREBASE_MEASUREMENT_ID:-}
     image: rag-frontend:latest
     container_name: rag_frontend
     restart: unless-stopped
@@ -232,16 +280,6 @@ services:
     depends_on:
       - frontend
 
-  mailpit:
-    # Catches outgoing email in development (FR-001 verification links).
-    # Inbox: http://localhost:8025
-    image: axllent/mailpit:v1.21
-    container_name: rag_mailpit
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8025:8025"
-      - "127.0.0.1:1025:1025"
-
   integrity-check:
     # FR-075 / AL-270: daily cross-layer check (PostgreSQL vs ChromaDB vs file storage).
     # Opt-in:  docker compose --profile ops up -d integrity-check
@@ -255,6 +293,8 @@ services:
       postgres:
         condition: service_healthy
       chromadb:
+        condition: service_started
+      ollama:
         condition: service_started
     env_file:
       - path: .env
@@ -273,6 +313,7 @@ volumes:
   postgres_data:
   redis_data:
   chroma_data:
+  ollama_data:
   clamav_data:
   uploads_data:
   quarantine_data:
@@ -280,3 +321,4 @@ volumes:
   caddy_data:
   caddy_config:
   integrity_reports:
+  whisper_cache:

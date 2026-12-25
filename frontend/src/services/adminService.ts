@@ -1,6 +1,22 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
 import api, { hasStatus } from './api';
-import type { AuditEventType, AuditLogPage, User, UserHealth, UserHealthReport, WipeSummary } from '../types';
+import type {
+  AuditEventType,
+  AuditLogPage,
+  ChromaActionResponse,
+  ChromaCollectionDetail,
+  ChromaCollectionKind,
+  ChromaCollectionsResponse,
+  ChromaDocumentDetail,
+  ChromaDocumentsResponse,
+  ChromaDocumentTarget,
+  ChromaIntegrityReport,
+  ChromaStatus,
+  User,
+  UserHealth,
+  UserHealthReport,
+  WipeSummary,
+} from '../types';
 
 export interface AuditQuery {
   eventType?: AuditEventType | '';
@@ -55,6 +71,8 @@ export function toUserHealth(raw: RawHealth): UserHealth {
     quarantined: typeof quarantined === 'boolean' ? quarantined : status === 'quarantined',
     document_count: num(raw.document_count ?? raw.documents),
     storage_bytes: num(raw.storage_bytes ?? raw.storage_used_bytes ?? raw.storage_used),
+    storage_limit_bytes: num(raw.storage_limit_bytes),
+    storage_limit_is_default: typeof raw.storage_limit_is_default === 'boolean' ? raw.storage_limit_is_default : null,
     last_activity: str(raw.last_activity ?? raw.last_activity_at),
   };
 }
@@ -70,6 +88,8 @@ function fromAccount(user: User): UserHealth {
     quarantined: false,
     document_count: null,
     storage_bytes: null,
+    storage_limit_bytes: null,
+    storage_limit_is_default: null,
     last_activity: null,
   };
 }
@@ -126,4 +146,129 @@ export async function wipeUser(userId: string): Promise<WipeSummary> {
 /** Lifts a quarantine after an admin has reviewed the account. */
 export async function unquarantineUser(userId: string): Promise<void> {
   await api.post(`/admin/users/${encodeURIComponent(userId)}/unquarantine`);
+}
+
+// ---------- FR-085 / AL-351: per-user storage limit ----------
+
+export interface StorageLimitResult {
+  storage_limit_bytes: number;
+  storage_limit_is_default: boolean;
+  storage_used_bytes: number;
+}
+
+/** Sets one user's storage limit in bytes, or `null` to put them back on the default. */
+export async function setStorageLimit(userId: string, limitBytes: number | null): Promise<StorageLimitResult> {
+  const { data } = await api.put<StorageLimitResult>(
+    `/admin/users/${encodeURIComponent(userId)}/storage-limit`,
+    { storage_limit_bytes: limitBytes },
+  );
+  return data;
+}
+
+// ---------- Admin ChromaDB dashboard (/api/v1/admin/chromadb) ----------
+
+export async function getChromaStatus(): Promise<ChromaStatus> {
+  const { data } = await api.get<ChromaStatus>('/admin/chromadb/status');
+  return data;
+}
+
+export async function reconnectChroma(): Promise<ChromaStatus> {
+  const { data } = await api.post<ChromaStatus>('/admin/chromadb/reconnect');
+  return data;
+}
+
+export interface ChromaCollectionsQuery {
+  kind?: ChromaCollectionKind | '';
+  q?: string;
+}
+
+export async function getChromaCollections(
+  query: ChromaCollectionsQuery = {},
+): Promise<ChromaCollectionsResponse> {
+  const params: Record<string, string> = {};
+  if (query.kind) params.kind = query.kind;
+  if (query.q?.trim()) params.q = query.q.trim();
+  const { data } = await api.get<ChromaCollectionsResponse>('/admin/chromadb/collections', { params });
+  return data;
+}
+
+export async function getChromaCollectionDetail(
+  collectionName: string,
+  sampleLimit?: number,
+): Promise<ChromaCollectionDetail> {
+  const params: Record<string, number> = {};
+  if (typeof sampleLimit === 'number') params.sample_limit = sampleLimit;
+  const { data } = await api.get<ChromaCollectionDetail>(
+    `/admin/chromadb/collections/${encodeURIComponent(collectionName)}`,
+    { params },
+  );
+  return data;
+}
+
+export async function deleteChromaCollection(collectionName: string): Promise<ChromaActionResponse> {
+  const { data } = await api.delete<ChromaActionResponse>(
+    `/admin/chromadb/collections/${encodeURIComponent(collectionName)}`,
+    { params: { confirm: true } },
+  );
+  return data;
+}
+
+export async function getChromaIntegrity(): Promise<ChromaIntegrityReport> {
+  const { data } = await api.get<ChromaIntegrityReport>('/admin/chromadb/integrity');
+  return data;
+}
+
+export interface ChromaDocumentsQuery {
+  kind?: ChromaCollectionKind | '';
+  q?: string;
+  since?: string;
+  until?: string;
+  before?: string;
+  after?: string;
+}
+
+export async function getChromaDocuments(
+  query: ChromaDocumentsQuery = {},
+): Promise<ChromaDocumentsResponse> {
+  const params: Record<string, string> = {};
+  if (query.kind) params.kind = query.kind;
+  if (query.q?.trim()) params.q = query.q.trim();
+  if (query.since) params.since = query.since;
+  if (query.until) params.until = query.until;
+  if (query.before) params.before = query.before;
+  if (query.after) params.after = query.after;
+  const { data } = await api.get<ChromaDocumentsResponse>('/admin/chromadb/documents', { params });
+  return data;
+}
+
+export async function getChromaDocumentDetail(
+  collectionName: string,
+  documentId: string,
+): Promise<ChromaDocumentDetail> {
+  const { data } = await api.get<ChromaDocumentDetail>(
+    `/admin/chromadb/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(documentId)}`,
+  );
+  return data;
+}
+
+export async function bulkDeleteChromaDocuments(
+  targets: ChromaDocumentTarget[],
+): Promise<ChromaActionResponse> {
+  const { data } = await api.post<ChromaActionResponse>('/admin/chromadb/documents/bulk-delete', {
+    targets,
+    confirm: true,
+  });
+  return data;
+}
+
+export async function bulkDownloadChromaDocuments(
+  targets: ChromaDocumentTarget[],
+  format: 'json' | 'jsonl' = 'json',
+): Promise<Blob> {
+  const { data } = await api.post<Blob>(
+    '/admin/chromadb/documents/bulk-download',
+    { targets, format },
+    { responseType: 'blob' },
+  );
+  return data;
 }

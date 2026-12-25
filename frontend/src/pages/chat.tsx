@@ -1,6 +1,3 @@
-// Ask your documents (/chat): FR-028 Q&A with streamed answers, citations, and three-zone workspace.
-// Backend: POST /api/v1/chat/ask (services/chatService.ts). Only your private documents
-// and public documents are searched; the scope toggles map to include_private / include_public.
 import {
   Fragment,
   useCallback,
@@ -8,56 +5,40 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
-  type ReactNode,
 } from 'react';
-import { Link } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUp,
+  ArrowRight,
   BookOpen,
-  Bot,
   Check,
-  CircleHelp,
   Copy,
-  FileUp,
+  FileText,
   Globe,
   Lock,
-  MessageSquarePlus,
   PanelLeft,
+  Plus,
   RotateCcw,
-  Scale,
-  ShieldAlert,
-  Square,
 } from 'lucide-react';
-import ChatSidebar, { type SessionThread } from '../components/ChatSidebar';
-import LatticeLoader, { type LatticeStatus } from '../components/LatticeLoader';
-import SourcesPanel, { SourceCard, formatSourcesText } from '../components/SourcesPanel';
-import { useMediaQuery } from '../hooks/useMediaQuery';
-import { useSession } from '../hooks/useSession';
-import { ask, ChatError, getConversation, listConversations } from '../services/chatService';
-import { listCollections } from '../services/collectionService';
-import { listDocuments } from '../services/documentService';
-import type { ChatAnswer, ChatSource, Collection, ConversationMessage, Document } from '../types';
+import { AICitation } from '../components/AICitation';
+import EvidenceInspector from '../components/EvidenceInspector';
+import { Markdown } from '../components/Markdown';
+import {
+  Message,
+  MessageActions,
+  MessageAvatar,
+  MessageContent,
+} from '../components/Message';
+import Modal from '../components/Modal';
+import PromptComposer, { type PromptComposerItem } from '../components/PromptComposer';
+import SourcesPanel from '../components/SourcesPanel';
+import UploadPanel from '../components/UploadPanel';
+import type { WorkspaceContextValue } from '../layouts/AppLayout';
+import { ask, ChatError, getConversation } from '../services/chatService';
+import { getDocument, isViewableDocument, listDocuments } from '../services/documentService';
+import { session } from '../services/session';
+import type { ChatAnswer, ChatSource, ConversationMessage, Document } from '../types';
 
-const QUESTION_MAX = 4000; // ChatAskRequest.question max_length
-
-// Seed questions matching evaluation/dataset.py titles so real fixture docs surface authentic prompts.
-const SEED_QUESTIONS_BY_DOC: Record<string, string> = {
-  'password policy': 'How long must a password be?',
-  'remote work policy': 'How many days a week can I work from home?',
-  'annual leave policy': 'How many paid leave days do full-time staff get?',
-  'data incident response': 'How quickly must a data incident be reported?',
-  'travel and expenses policy': 'What is the daily meal allowance on business trips?',
-  'laptop and equipment policy': 'How often are staff laptops replaced?',
-  'email and messaging policy': 'What is the maximum email attachment size?',
-  'network and wifi access': 'Which Wi-Fi network do staff use?',
-  'software installation policy': 'Where can staff install software from?',
-  'backup and retention policy': 'How long are server backups kept?',
-  'visitor and building access': 'When do staff access cards open the building?',
-  'training and onboarding': 'Within how long must new staff finish the security awareness course?',
-};
+const QUESTION_MAX = 4000;
 
 interface Turn {
   id: string;
@@ -66,999 +47,652 @@ interface Turn {
   answer: ChatAnswer | null;
   error: string | null;
   pending: boolean;
-  startedAt: number;
+  status?: string;
+  createdAt: string;
   elapsedSeconds?: number;
 }
 
-interface Thread {
-  localId: string;
-  conversationId: string | null;
-  title: string;
-  messageCount: number;
-  turns: Turn[];
-  loaded: boolean;
-  loading: boolean;
-  loadError: string | null;
+const STATUS_LABELS: Record<string, string> = {
+  routing: 'Understanding your question…',
+  searching: 'Searching your documents…',
+  generating: 'Writing answer…',
+};
+
+function getStatusLabel(stage?: string): string {
+  if (!stage) return 'Searching your documents…';
+  return STATUS_LABELS[stage] ?? 'Thinking…';
 }
 
-function messagesToTurns(conversationId: string, messages: ConversationMessage[]): Turn[] {
+function getSourceBadge(answer: ChatAnswer | null): { label: string; variant: 'documents' | 'general' } | null {
+  if (answer?.answer_source === 'documents') {
+    return { label: 'From your documents', variant: 'documents' };
+  }
+  if (answer?.answer_source === 'general') {
+    return { label: 'General answer · not from your documents', variant: 'general' };
+  }
+  return null;
+}
+
+function mapMessagesToTurns(messages: ConversationMessage[]): Turn[] {
   const turns: Turn[] = [];
   for (let i = 0; i < messages.length; i += 1) {
-    const current = messages[i];
-    if (current.role === 'user') {
-      const next = messages[i + 1];
-      if (next && next.role === 'assistant') {
-        const answer: ChatAnswer = {
-          conversation_id: conversationId,
-          message_id: next.id,
-          answer: next.content,
-          sources: next.sources ?? [],
-          insufficient: Boolean(next.insufficient),
-          uncertain: Boolean(next.uncertain),
-          uncertain_reason: next.uncertain_reason ?? null,
-          claims: next.claims ?? [],
-          removed_claims: next.removed_claims ?? 0,
-          injection_detected: Boolean(next.injection_detected),
-          comparison: next.comparison ?? null,
-        };
-        turns.push({
-          id: next.id,
-          question: current.content,
-          text: next.content,
-          answer,
-          error: null,
-          pending: false,
-          startedAt: Date.parse(current.created_at) || Date.now(),
-        });
-        i += 1;
-      } else {
-        turns.push({
-          id: current.id,
-          question: current.content,
-          text: '',
-          answer: null,
-          error: null,
-          pending: false,
-          startedAt: Date.parse(current.created_at) || Date.now(),
-        });
-      }
-    } else if (current.role === 'assistant') {
-      const answer: ChatAnswer = {
-        conversation_id: conversationId,
-        message_id: current.id,
-        answer: current.content,
-        sources: current.sources ?? [],
-        insufficient: Boolean(current.insufficient),
-        uncertain: Boolean(current.uncertain),
-        uncertain_reason: current.uncertain_reason ?? null,
-        claims: current.claims ?? [],
-        removed_claims: current.removed_claims ?? 0,
-        injection_detected: Boolean(current.injection_detected),
-        comparison: current.comparison ?? null,
-      };
-      turns.push({
-        id: current.id,
-        question: '',
-        text: current.content,
-        answer,
-        error: null,
-        pending: false,
-        startedAt: Date.parse(current.created_at) || Date.now(),
-      });
-    }
+    const msg = messages[i];
+    if (msg.role !== 'user') continue;
+    const next = messages[i + 1];
+    const reply = next && next.role === 'assistant' ? next : null;
+    if (reply) i += 1;
+    turns.push({
+      id: msg.id,
+      question: msg.content,
+      text: reply?.content ?? '',
+      answer: reply
+        ? {
+            conversation_id: msg.conversation_id,
+            message_id: reply.id,
+            answer: reply.content,
+            sources: reply.sources ?? [],
+            insufficient: reply.insufficient,
+            uncertain: reply.uncertain,
+            uncertain_reason: reply.uncertain_reason,
+            injection_detected: reply.injection_detected,
+            comparison: reply.comparison,
+            answer_source: reply.answer_source,
+            timings_ms: reply.timings_ms,
+          }
+        : null,
+      error: null,
+      pending: false,
+      createdAt: msg.created_at,
+    });
   }
   return turns;
 }
 
-function normalizeDocTitle(filename: string): string {
-  return filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().toLowerCase();
-}
-
-function buildSuggestedQuestions(docs: Document[]): string[] {
-  if (!docs.length) return [];
-  const suggestions: string[] = [];
-  const pushUnique = (q: string) => {
-    if (!suggestions.includes(q) && suggestions.length < 3) suggestions.push(q);
-  };
-
-  for (const doc of docs) {
-    const seed = SEED_QUESTIONS_BY_DOC[normalizeDocTitle(doc.filename)];
-    if (seed) pushUnique(seed);
-  }
-
-  if (docs.length >= 2 && suggestions.length < 3) {
-    pushUnique(`Compare what "${docs[0].filename}" and "${docs[1].filename}" cover`);
-  }
-  if (suggestions.length < 3) {
-    pushUnique(`Summarize the key points in "${docs[0].filename}"`);
-  }
-  if (docs.length >= 2 && suggestions.length < 3) {
-    pushUnique(`What requirements or deadlines are listed in "${docs[1].filename}"?`);
-  }
-  if (suggestions.length < 3) {
-    pushUnique(`What specific rules, figures, or obligations appear in "${docs[0].filename}"?`);
-  }
-  if (suggestions.length < 3) {
-    pushUnique(`Which topics are not covered in "${docs[0].filename}"?`);
-  }
-  return suggestions.slice(0, 3);
-}
-
-/** Turns "[1]" / "[1, 2]" markers into interactive citation buttons. */
-function withCitations(text: string, sources: ChatSource[], onCite: (marker: number) => void): ReactNode[] {
-  const known = new Set(sources.map((s) => s.marker));
-  return text.split(/(\[\d+(?:\s*,\s*\d+)*\])/g).map((part, i) => {
-    const match = /^\[(.+)\]$/.exec(part);
-    if (!match) return <Fragment key={i}>{part}</Fragment>;
-    const markers = match[1].split(',').map((n) => Number(n.trim()));
-    if (!markers.every((m) => known.has(m))) return <Fragment key={i}>{part}</Fragment>;
-    return (
-      <span key={i} className="cite-group">
-        {markers.map((m) => (
-          <button
-            key={m}
-            type="button"
-            className="cite tabular-nums"
-            onClick={() => onCite(m)}
-            aria-label={`Show source ${m}`}
-          >
-            {m}
-          </button>
-        ))}
-      </span>
-    );
-  });
-}
-
-function AnswerNotices({ answer }: { answer: ChatAnswer }) {
-  return (
-    <>
-      {answer.injection_detected && (
-        <p className="answer-note answer-note--danger">
-          <ShieldAlert size={15} aria-hidden="true" />
-          <span>Some passages contained instructions aimed at the assistant. They were ignored.</span>
-        </p>
-      )}
-      {answer.insufficient && (
-        <p className="answer-note answer-note--info">
-          <CircleHelp size={15} aria-hidden="true" />
-          <span>
-            Your documents don't contain enough information to answer this. Try rephrasing, or upload a document that covers it.
-          </span>
-        </p>
-      )}
-      {!answer.insufficient && answer.uncertain && (
-        <p className="answer-note answer-note--warn">
-          <AlertTriangle size={15} aria-hidden="true" />
-          <span>
-            <strong>Check this answer.</strong> {answer.uncertain_reason || 'The sources only partly support it.'}
-          </span>
-        </p>
-      )}
-      {answer.removed_claims > 0 && (
-        <p className="answer-note answer-note--muted">
-          {answer.removed_claims === 1
-            ? '1 statement was removed because no source supported it.'
-            : `${answer.removed_claims} statements were removed because no source supported them.`}
-        </p>
-      )}
-    </>
-  );
-}
-
-function ComparisonBlock({ answer }: { answer: ChatAnswer }) {
-  const comparison = answer.comparison;
-  if (!comparison || !comparison.pairs.length) return null;
-  const label = { agree: 'Agree', differ: 'Differ', contradict: 'Contradict', unrelated: 'Unrelated' };
-  return (
-    <div className="comparison">
-      <p className="comparison__title">
-        <Scale size={15} aria-hidden="true" />
-        <span>Comparison:</span>
-        <span className={`relation relation--${comparison.relation}`}>{label[comparison.relation]}</span>
-      </p>
-      {comparison.pairs.map((pair, i) => (
-        <div key={i} className="comparison__pair">
-          <span className={`relation relation--${pair.relation}`}>{label[pair.relation]}</span>
-          <blockquote>
-            <strong>{pair.document_a}</strong>
-            {pair.quote_a}
-          </blockquote>
-          <blockquote>
-            <strong>{pair.document_b}</strong>
-            {pair.quote_b}
-          </blockquote>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function TurnActions({ answer }: { answer: ChatAnswer }) {
-  const [copiedAnswer, setCopiedAnswer] = useState(false);
-  const [copiedSources, setCopiedSources] = useState(false);
-
-  async function copyAnswer() {
-    try {
-      await navigator.clipboard?.writeText(answer.answer);
-      setCopiedAnswer(true);
-      setTimeout(() => setCopiedAnswer(false), 1800);
-    } catch {
-      /* clipboard blocked */
-    }
-  }
-
-  async function copySources() {
-    if (!answer.sources.length) return;
-    try {
-      await navigator.clipboard?.writeText(formatSourcesText(answer.sources));
-      setCopiedSources(true);
-      setTimeout(() => setCopiedSources(false), 1800);
-    } catch {
-      /* clipboard blocked */
-    }
-  }
-
-  return (
-    <div className="turn-actions">
-      <button type="button" className="turn-action" onClick={copyAnswer}>
-        {copiedAnswer ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-        <span>{copiedAnswer ? 'Copied' : 'Copy answer'}</span>
-      </button>
-      {answer.sources.length > 0 && (
-        <button type="button" className="turn-action" onClick={copySources}>
-          {copiedSources ? <Check size={13} aria-hidden="true" /> : <BookOpen size={13} aria-hidden="true" />}
-          <span>{copiedSources ? 'Sources copied' : 'Copy sources'}</span>
-        </button>
-      )}
-    </div>
-  );
-}
-
 export default function ChatPage() {
-  const { user } = useSession();
-  const currentUserId = user?.id ?? null;
-  const isCompact = useMediaQuery('(max-width: 1023px)');
-  const [threads, setThreads] = useState<Thread[]>([]);
-  const [conversationsLoading, setConversationsLoading] = useState(true);
-  const [conversationsError, setConversationsError] = useState<string | null>(null);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const user = session?.user ?? null;
+  const outlet = useOutletContext<WorkspaceContextValue | null>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const conversationParam = searchParams.get('c');
+  const newParam = searchParams.get('new');
+
+  const [conversationId, setConversationId] = useState<string | null>(conversationParam);
+  const [title, setTitle] = useState('New chat');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
+
+  const [docs, setDocs] = useState<Document[]>([]);
+  const initialAskDoc = (location.state as { askDoc?: string } | null)?.askDoc;
+  const [input, setInput] = useState(() => (initialAskDoc ? `@${initialAskDoc} ` : ''));
   const [includePrivate, setIncludePrivate] = useState(true);
   const [includePublic, setIncludePublic] = useState(true);
-  const [docs, setDocs] = useState<Document[] | null>(null);
-  const [collections, setCollections] = useState<Collection[]>([]);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [selectedSourceTurnId, setSelectedSourceTurnId] = useState<string | null>(null);
-  const [highlight, setHighlight] = useState<{ turn: string; marker: number } | null>(null);
-  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const controller = useRef<AbortController | null>(null);
-  const activeThreadIdRef = useRef<string | null>(null);
-  const loadingConversationIds = useRef<Set<string>>(new Set());
-  const sessionEpochRef = useRef(0);
-  const threadRef = useRef<HTMLDivElement>(null);
-  const isAtBottomRef = useRef(true);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [inspectorSource, setInspectorSource] = useState<ChatSource | null>(null);
+  const [fallbackInspectorDoc, setFallbackInspectorDoc] = useState<Document | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesModalTurn, setSourcesModalTurn] = useState<{
+    id: string;
+    question: string;
+    sources: ChatSource[];
+  } | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [scopeWarning, setScopeWarning] = useState<string | null>(null);
 
-  const fetchConversations = useCallback(async (epoch: number) => {
-    setConversationsLoading(true);
-    setConversationsError(null);
-    try {
-      const summaries = await listConversations();
-      if (sessionEpochRef.current !== epoch) return;
-      setThreads((current) => {
-        const byConvId = new Map(
-          current.filter((t) => t.conversationId).map((t) => [t.conversationId!, t]),
-        );
-        const localUnsaved = current.filter((t) => !t.conversationId);
-        const merged: Thread[] = summaries.map((s) => {
-          const existing = byConvId.get(s.id);
-          if (existing) {
-            return {
-              ...existing,
-              title: s.title,
-              messageCount: Math.max(existing.messageCount, s.message_count),
-            };
-          }
-          return {
-            localId: s.id,
-            conversationId: s.id,
-            title: s.title,
-            messageCount: s.message_count,
-            turns: [],
-            loaded: false,
-            loading: false,
-            loadError: null,
-          };
-        });
-        return [...localUnsaved, ...merged];
-      });
-    } catch (error) {
-      if (sessionEpochRef.current !== epoch) return;
-      const message =
-        error instanceof ChatError && error.message
-          ? error.message
-          : 'Unable to load conversations.';
-      setConversationsError(message);
-    } finally {
-      if (sessionEpochRef.current === epoch) {
-        setConversationsLoading(false);
-      }
-    }
-  }, []);
+  const abortRef = useRef<AbortController | null>(null);
+  const isStreamingRef = useRef(false);
+  const streamEndRef = useRef<HTMLDivElement>(null);
+  const conversationIdRef = useRef<string | null>(conversationId);
+  const turnsLengthRef = useRef<number>(turns.length);
+  conversationIdRef.current = conversationId;
+  turnsLengthRef.current = turns.length;
 
   useEffect(() => {
-    sessionEpochRef.current += 1;
-    const epoch = sessionEpochRef.current;
-
-    controller.current?.abort();
-    controller.current = null;
-    loadingConversationIds.current.clear();
-
-    setThreads([]);
-    activeThreadIdRef.current = null;
-    setActiveThreadId(null);
-    setSelectedSourceTurnId(null);
-    setHighlight(null);
-    setShowJumpToBottom(false);
-    setDraft('');
-    setDocs(null);
-    setCollections([]);
-
-    if (!currentUserId) {
-      setConversationsLoading(false);
-      setConversationsError(null);
-      return undefined;
+    const askDoc = (location.state as { askDoc?: string } | null)?.askDoc;
+    if (askDoc) {
+      setInput(`@${askDoc} `);
     }
+  }, [location.state]);
 
-    let active = true;
+  useEffect(() => {
     listDocuments()
-      .then((list) => active && sessionEpochRef.current === epoch && setDocs(list))
-      .catch(() => active && sessionEpochRef.current === epoch && setDocs([]));
-    listCollections()
-      .then((list) => active && sessionEpochRef.current === epoch && setCollections(list))
-      .catch(() => {
-        /* collections remain optional context */
-      });
-    void fetchConversations(epoch);
-
-    return () => {
-      active = false;
-      sessionEpochRef.current += 1;
-    };
-  }, [currentUserId, fetchConversations]);
-
-  useEffect(() => () => controller.current?.abort(), []);
-
-  const activeThread = useMemo(
-    () => threads.find((t) => t.localId === activeThreadId) ?? null,
-    [threads, activeThreadId],
-  );
-  const turns = useMemo(() => activeThread?.turns ?? [], [activeThread]);
-  const busy = turns.some((t) => t.pending);
-  const historyBusy = Boolean(activeThread?.loading);
-  const noScope = !includePrivate && !includePublic;
-
-  const indexedInScope = useMemo(() => {
-    if (!docs) return [];
-    return docs.filter(
-      (d) =>
-        d.status === 'indexed' &&
-        ((d.visibility === 'private' && includePrivate) || (d.visibility === 'public' && includePublic)),
-    );
-  }, [docs, includePrivate, includePublic]);
-
-  const suggestions = useMemo(() => buildSuggestedQuestions(indexedInScope), [indexedInScope]);
-
-  const scrollToBottom = useCallback(() => {
-    const el = threadRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
+      .then(setDocs)
+      .catch(() => setDocs([]));
   }, []);
 
-  // Follow stream ONLY when the user is already near the bottom.
+  const matchedInspectorDoc = useMemo(
+    () => (inspectorSource ? docs.find((d) => d.id === inspectorSource.document_id) ?? null : null),
+    [docs, inspectorSource],
+  );
+
   useEffect(() => {
-    if (isAtBottomRef.current) {
-      scrollToBottom();
-    }
-  }, [turns, scrollToBottom]);
-
-  function handleThreadScroll() {
-    const el = threadRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-    isAtBottomRef.current = atBottom;
-    setShowJumpToBottom(!atBottom && turns.length > 0);
-  }
-
-  function updateTurn(threadId: string, turnId: string, patch: Partial<Turn> | ((t: Turn) => Partial<Turn>)) {
-    setThreads((list) =>
-      list.map((th) => {
-        if (th.localId !== threadId) return th;
-        return {
-          ...th,
-          turns: th.turns.map((t) => (t.id === turnId ? { ...t, ...(typeof patch === 'function' ? patch(t) : patch) } : t)),
-        };
-      }),
-    );
-  }
-
-  async function loadThreadHistory(localId: string, conversationId: string) {
-    if (loadingConversationIds.current.has(conversationId)) return;
-    loadingConversationIds.current.add(conversationId);
-    const epoch = sessionEpochRef.current;
-
-    setThreads((list) =>
-      list.map((th) =>
-        th.localId === localId ? { ...th, loading: true, loadError: null } : th,
-      ),
-    );
-
-    try {
-      const detail = await getConversation(conversationId);
-      if (sessionEpochRef.current !== epoch) return;
-      const restoredTurns = messagesToTurns(detail.id, detail.messages);
-      setThreads((list) =>
-        list.map((th) =>
-          th.localId === localId || th.conversationId === detail.id
-            ? {
-                ...th,
-                conversationId: detail.id,
-                title: detail.title,
-                messageCount: detail.message_count,
-                turns: restoredTurns,
-                loaded: true,
-                loading: false,
-                loadError: null,
-              }
-            : th,
-        ),
-      );
-      if (activeThreadIdRef.current === localId) {
-        const lastWithSources = [...restoredTurns].reverse().find((t) => t.answer?.sources.length);
-        const lastTurn = restoredTurns[restoredTurns.length - 1];
-        setSelectedSourceTurnId(lastWithSources?.id ?? lastTurn?.id ?? null);
-      }
-    } catch (error) {
-      if (sessionEpochRef.current !== epoch) return;
-      const message =
-        error instanceof ChatError && error.message
-          ? error.message
-          : 'Unable to load conversation history.';
-      setThreads((list) =>
-        list.map((th) =>
-          th.localId === localId ? { ...th, loading: false, loadError: message } : th,
-        ),
-      );
-    } finally {
-      loadingConversationIds.current.delete(conversationId);
-    }
-  }
-
-  async function send(question: string, reuseId?: string) {
-    const text = question.trim();
-    if (!text || busy || historyBusy || noScope || controller.current) return;
-
-    const epoch = sessionEpochRef.current;
-    const targetThreadId = activeThreadId ?? crypto.randomUUID();
-    const convId = activeThread?.conversationId ?? null;
-    const turnId = reuseId ?? crypto.randomUUID();
-    const startedAt = Date.now();
-    const fresh: Turn = {
-      id: turnId,
-      question: text,
-      text: '',
-      answer: null,
-      error: null,
-      pending: true,
-      startedAt,
-    };
-
-    if (!activeThreadId) {
-      setThreads((list) => [
-        {
-          localId: targetThreadId,
-          conversationId: null,
-          title: text,
-          messageCount: 0,
-          turns: [fresh],
-          loaded: true,
-          loading: false,
-          loadError: null,
-        },
-        ...list,
-      ]);
-      activeThreadIdRef.current = targetThreadId;
-      setActiveThreadId(targetThreadId);
-    } else {
-      setThreads((list) =>
-        list.map((th) =>
-          th.localId !== targetThreadId
-            ? th
-            : {
-                ...th,
-                turns: reuseId ? th.turns.map((t) => (t.id === turnId ? fresh : t)) : [...th.turns, fresh],
-              },
-        ),
-      );
-    }
-
-    if (!reuseId) setDraft('');
-    isAtBottomRef.current = true;
-    setShowJumpToBottom(false);
-    setSelectedSourceTurnId(turnId);
-    setHighlight(null);
-
-    const abort = new AbortController();
-    controller.current = abort;
-
-    try {
-      const answer = await ask(
-        {
-          question: text,
-          conversation_id: convId,
-          include_private: includePrivate,
-          include_public: includePublic,
-        },
-        {
-          signal: abort.signal,
-          onToken: (piece) => {
-            if (abort.signal.aborted || sessionEpochRef.current !== epoch) return;
-            updateTurn(targetThreadId, turnId, (t) => (t.pending ? { text: t.text + piece } : {}));
-          },
-        },
-      );
-
-      if (abort.signal.aborted || sessionEpochRef.current !== epoch) return;
-
-      setThreads((list) => {
-        let updatedThread: Thread | null = null;
-        const rest: Thread[] = [];
-        for (const th of list) {
-          if (th.localId !== targetThreadId) {
-            rest.push(th);
-            continue;
-          }
-          const nextTurns = th.turns.map((t) =>
-            t.id === turnId && t.pending
-              ? {
-                  ...t,
-                  answer,
-                  text: answer.answer,
-                  pending: false,
-                  error: null,
-                  elapsedSeconds: (Date.now() - t.startedAt) / 1000,
-                }
-              : t,
-          );
-          updatedThread = {
-            ...th,
-            conversationId: answer.conversation_id,
-            messageCount: Math.max(th.messageCount + 2, nextTurns.length * 2),
-            turns: nextTurns,
-            loaded: true,
-            loading: false,
-            loadError: null,
-          };
-        }
-        return updatedThread ? [updatedThread, ...rest] : list;
-      });
-      setSelectedSourceTurnId((prev) => (prev === turnId ? turnId : prev));
-    } catch (error) {
-      if (sessionEpochRef.current !== epoch) return;
-      if ((error as Error)?.name === 'AbortError') {
-        updateTurn(targetThreadId, turnId, (t) => ({
-          pending: false,
-          error: t.text ? 'Stopped.' : 'Stopped before an answer arrived.',
-          elapsedSeconds: (Date.now() - t.startedAt) / 1000,
-        }));
-      } else {
-        const message =
-          error instanceof ChatError && error.message
-            ? error.message
-            : 'Unable to get an answer right now. Please try again.';
-        updateTurn(targetThreadId, turnId, (t) => ({
-          pending: false,
-          error: message,
-          elapsedSeconds: (Date.now() - t.startedAt) / 1000,
-        }));
-      }
-    } finally {
-      if (controller.current === abort) controller.current = null;
-      inputRef.current?.focus();
-    }
-  }
-
-  function newConversation() {
-    controller.current?.abort();
-    controller.current = null;
-    activeThreadIdRef.current = null;
-    setActiveThreadId(null);
-    setSelectedSourceTurnId(null);
-    setHighlight(null);
-    setShowJumpToBottom(false);
-    inputRef.current?.focus();
-  }
-
-  function selectThread(id: string) {
-    controller.current?.abort();
-    controller.current = null;
-    activeThreadIdRef.current = id;
-    setActiveThreadId(id);
-    setHighlight(null);
-    const chosen = threads.find((t) => t.localId === id);
-    if (!chosen) {
-      setSelectedSourceTurnId(null);
+    if (!inspectorSource || matchedInspectorDoc) {
+      setFallbackInspectorDoc(null);
       return;
     }
-    if (chosen.loaded) {
-      const lastWithSources = [...chosen.turns].reverse().find((t) => t.answer?.sources.length);
-      const lastTurn = chosen.turns[chosen.turns.length - 1];
-      setSelectedSourceTurnId(lastWithSources?.id ?? lastTurn?.id ?? null);
-    } else if (chosen.conversationId) {
-      setSelectedSourceTurnId(null);
-      void loadThreadHistory(chosen.localId, chosen.conversationId);
-    }
-  }
+    let cancelled = false;
+    getDocument(inspectorSource.document_id)
+      .then((fetched) => {
+        if (!cancelled) setFallbackInspectorDoc(fetched);
+      })
+      .catch(() => {
+        if (!cancelled) setFallbackInspectorDoc(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectorSource, matchedInspectorDoc]);
 
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      void send(draft);
-    }
-  }
-
-  function cite(turnId: string, marker: number) {
-    setSelectedSourceTurnId(turnId);
-    setHighlight({ turn: turnId, marker });
-    requestAnimationFrame(() => {
-      document
-        .querySelector(`[data-turn-source="${turnId}-${marker}"]`)
-        ?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    });
-  }
-
-  const sidebarThreads: SessionThread[] = threads.map((t) => ({
-    id: t.localId,
-    title: t.title,
-    turnCount: t.loaded ? t.turns.length : Math.ceil(t.messageCount / 2),
-    active: t.localId === activeThreadId,
-  }));
-
-  // Resolve which turn's sources to show in the desktop right panel.
-  const activeSourceTurn = useMemo(() => {
-    if (!turns.length) return null;
-    const explicit = turns.find((t) => t.id === selectedSourceTurnId);
-    if (explicit) return explicit;
-    return [...turns].reverse().find((t) => (t.answer?.sources.length ?? 0) > 0) ?? turns[turns.length - 1];
-  }, [turns, selectedSourceTurnId]);
-
-  const turnOptions = useMemo(
-    () =>
-      turns
-        .map((t, i) => ({
-          id: t.id,
-          index: i + 1,
-          question: t.question,
-          sourceCount: t.answer?.sources.length ?? 0,
-        }))
-        .filter((o) => o.sourceCount > 0),
-    [turns],
+  const inspectorDoc = matchedInspectorDoc ?? fallbackInspectorDoc;
+  const canOpenInspectorDoc = Boolean(
+    inspectorDoc && inspectorDoc.is_owner && isViewableDocument(inspectorDoc),
   );
 
-  const hasDocs = docs !== null && docs.length > 0;
-  const hasReadyDocs = indexedInScope.length > 0;
+  useEffect(() => {
+    if (newParam && !conversationParam) {
+      abortRef.current?.abort();
+      setLoadingThread(false);
+      setConversationId(null);
+      setTitle('New chat');
+      setTurns([]);
+      return;
+    }
+    if (!conversationParam) {
+      setLoadingThread(false);
+      setConversationId(null);
+      setTitle('New chat');
+      setTurns([]);
+      return;
+    }
+    if (conversationParam === conversationIdRef.current && turnsLengthRef.current > 0) {
+      setLoadingThread(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingThread(true);
+    getConversation(conversationParam)
+      .then((detail) => {
+        if (cancelled) return;
+        setConversationId(detail.id);
+        setTitle(detail.title);
+        setTurns(mapMessagesToTurns(detail.messages));
+      })
+      .catch(() => {
+        if (!cancelled) setTurns([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingThread(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationParam, newParam]);
+
+  const lastTurnText = turns[turns.length - 1]?.text;
+  useEffect(() => {
+    streamEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
+  }, [turns.length, lastTurnText]);
+
+  const indexedDocs = useMemo(() => docs.filter((d) => d.status === 'indexed'), [docs]);
+  const mentionItems = useMemo<PromptComposerItem[]>(
+    () =>
+      indexedDocs.map((d) => ({
+        value: d.id,
+        label: d.filename,
+        description: d.visibility === 'public' ? 'Public' : 'Private',
+        icon: <FileText size={12} />,
+      })),
+    [indexedDocs],
+  );
+  const commandItems = useMemo<PromptComposerItem[]>(
+    () => [
+      { value: 'summarize', label: 'summarize', description: 'Summarize key points from a document' },
+      { value: 'compare', label: 'compare', description: 'Compare two indexed documents' },
+    ],
+    [],
+  );
+  const latestSourcesTurn = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      if (turns[i].answer?.sources?.length) {
+        return {
+          id: turns[i].id,
+          question: turns[i].question,
+          sources: turns[i].answer!.sources,
+        };
+      }
+    }
+    return null;
+  }, [turns]);
+  const latestSources = latestSourcesTurn?.sources ?? [];
+
+  const sendQuestion = useCallback(
+    async (rawQuestion: string): Promise<boolean> => {
+      const question = rawQuestion.trim();
+      if (!question) return false;
+      const lowerQuestion = question.toLowerCase();
+      const hasDocMention = indexedDocs.some((d) =>
+        lowerQuestion.includes(`@${d.filename.toLowerCase()}`),
+      );
+      if (!includePrivate && !includePublic && !hasDocMention) {
+        setScopeWarning('Select Private Docs, Public Knowledge, or @mention a document to ask.');
+        return false;
+      }
+      if (isStreamingRef.current) return false;
+      setScopeWarning(null);
+
+      isStreamingRef.current = true;
+      const turnId = crypto.randomUUID();
+      const startedAt = Date.now();
+      setInput('');
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: turnId,
+          question,
+          text: '',
+          answer: null,
+          error: null,
+          pending: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const answer = await ask(
+          {
+            question,
+            conversation_id: conversationId ?? undefined,
+            include_private: includePrivate,
+            include_public: includePublic,
+          },
+          {
+            signal: controller.signal,
+            onStatus: (stage) => {
+              setTurns((prev) =>
+                prev.map((t) => (t.id === turnId ? { ...t, status: stage } : t)),
+              );
+            },
+            onToken: (chunk) => {
+              setTurns((prev) =>
+                prev.map((t) => (t.id === turnId ? { ...t, text: t.text + chunk } : t)),
+              );
+            },
+          },
+        );
+        const elapsedSeconds = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId
+              ? { ...t, text: answer.answer, answer, pending: false, elapsedSeconds }
+              : t,
+          ),
+        );
+        if (!conversationId && answer.conversation_id) {
+          setConversationId(answer.conversation_id);
+          setTitle(question.slice(0, 60));
+          navigate(`/chat?c=${answer.conversation_id}`, { replace: true });
+        }
+        void outlet?.refreshSidebar();
+      } catch (err) {
+        const message =
+          err instanceof ChatError
+            ? err.message
+            : err instanceof DOMException && err.name === 'AbortError'
+              ? 'Generation stopped.'
+              : 'Could not get an answer right now.';
+        setTurns((prev) =>
+          prev.map((t) => (t.id === turnId ? { ...t, error: message, pending: false } : t)),
+        );
+      } finally {
+        isStreamingRef.current = false;
+        abortRef.current = null;
+      }
+      return true;
+    },
+    [conversationId, includePrivate, includePublic, indexedDocs, navigate, outlet],
+  );
+
+  function handleCopy(id: string, text: string) {
+    void navigator.clipboard?.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1500);
+  }
+
+  const isStreaming = turns.some((t) => t.pending);
 
   return (
-    <div className="chat-workspace">
-      <ChatSidebar
-        openMobile={sidebarOpen}
-        onCloseMobile={() => setSidebarOpen(false)}
-        threads={sidebarThreads}
-        conversationsLoading={conversationsLoading}
-        conversationsError={conversationsError}
-        onRetryConversations={() => void fetchConversations(sessionEpochRef.current)}
-        onSelectThread={selectThread}
-        onNewConversation={newConversation}
-        canStartNew={Boolean(activeThreadId || turns.length)}
-        docs={docs}
-        collections={collections}
-      />
-
-      <section className="chat-center" aria-label="Conversation">
-        <header className="chat-center__head">
-          <div className="chat-center__title-wrap">
+    <div className="ws-chat">
+      {/* Top Bar */}
+      <header className="ws-topbar">
+        <div className="ws-topbar__left">
+          <button
+            type="button"
+            className="ws-icon-btn ws-mobile-only"
+            aria-label="Open sidebar"
+            onClick={() => outlet?.openMobileSidebar()}
+          >
+            <PanelLeft size={16} />
+          </button>
+          <span className="ws-topbar__title">{title}</span>
+        </div>
+        <div className="ws-topbar__actions">
+          {latestSources.length > 0 && (
             <button
               type="button"
-              className="icon-button chat-center__menu"
-              aria-label="Open conversations and documents sidebar"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <PanelLeft size={18} />
-            </button>
-            <h1 className="chat-center__title">Ask your documents</h1>
-          </div>
-          <div className="chat-center__actions">
-            {turns.length > 0 && (
-              <button type="button" className="button button--ghost button--sm" onClick={newConversation}>
-                <MessageSquarePlus size={14} aria-hidden="true" />
-                <span>New conversation</span>
-              </button>
-            )}
-          </div>
-        </header>
-
-        <div className="chat-thread" data-testid="chat-thread" ref={threadRef} onScroll={handleThreadScroll} aria-live="polite">
-          <div className="chat-reading-col">
-            {!turns.length && (
-              <div className="chat-empty">
-                {activeThread?.loading ? (
-                  <div className="chat-empty__skeleton" role="status" aria-busy="true" aria-label="Loading conversation">
-                    <span className="skeleton skeleton--line" />
-                    <span className="skeleton skeleton--line" />
-                    <span className="skeleton skeleton--line skeleton--short" />
-                  </div>
-                ) : activeThread?.loadError ? (
-                  <div className="inline-error chat-error" role="alert">
-                    <AlertTriangle size={15} aria-hidden="true" />
-                    <span>{activeThread.loadError}</span>
-                    {activeThread.conversationId && (
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => void loadThreadHistory(activeThread.localId, activeThread.conversationId!)}
-                      >
-                        <RotateCcw size={13} aria-hidden="true" /> Try again
-                      </button>
-                    )}
-                  </div>
-                ) : docs === null ? (
-                  <div className="chat-empty__skeleton" aria-busy="true" aria-label="Loading workspace">
-                    <span className="skeleton skeleton--line" />
-                    <span className="skeleton skeleton--line skeleton--short" />
-                  </div>
-                ) : !hasDocs ? (
-                  <>
-                    <span className="chat-empty__icon" aria-hidden="true">
-                      <FileUp size={22} />
-                    </span>
-                    <h2>No documents loaded</h2>
-                    <p className="muted">
-                      Upload a PDF, DOCX, or TXT file to index your knowledge base and ask grounded questions with source citations.
-                    </p>
-                    <Link to="/documents" className="button button--primary">
-                      <FileUp size={16} aria-hidden="true" /> Upload documents
-                    </Link>
-                  </>
-                ) : !hasReadyDocs ? (
-                  <>
-                    <span className="chat-empty__icon" aria-hidden="true">
-                      <BookOpen size={22} />
-                    </span>
-                    <h2>
-                      {docs.some((d) => d.status === 'pending' || d.status === 'processing')
-                        ? 'Documents are still processing'
-                        : 'No indexed documents in this scope'}
-                    </h2>
-                    <p className="muted">
-                      {noScope
-                        ? 'Enable private or shared documents below to search your workspace.'
-                        : 'Check your document status or adjust the search scope below.'}
-                    </p>
-                    <Link to="/documents" className="button button--ghost">
-                      View documents
-                    </Link>
-                  </>
-                ) : (
-                  <>
-                    <span className="chat-empty__icon" aria-hidden="true">
-                      <BookOpen size={22} />
-                    </span>
-                    <h2>Ask about your documents</h2>
-                    <p className="muted">
-                      Searching <strong className="tabular-nums">{indexedInScope.length}</strong> indexed document
-                      {indexedInScope.length === 1 ? '' : 's'}. Answers cite exact source passages.
-                    </p>
-                    <div className="chat-suggestions" aria-label="Suggested questions">
-                      {suggestions.map((s) => (
-                        <button key={s} type="button" onClick={() => void send(s)} disabled={noScope}>
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {turns.map((turn) => {
-              const loaderStatus: LatticeStatus = turn.pending ? 'working' : turn.error ? 'error' : 'done';
-              return (
-              <article key={turn.id} className="chat-turn">
-                <div className="chat-bubble--user">{turn.question}</div>
-
-                <div className="chat-answer">
-                  <span className="chat-answer__avatar" aria-hidden="true">
-                    <Bot size={16} />
-                  </span>
-                  <div className="chat-answer__body">
-                    <div className="chat-answer__status">
-                      <LatticeLoader
-                        status={loaderStatus}
-                        label="Thinking"
-                        doneLabel={turn.elapsedSeconds != null ? 'Done in' : 'Answered'}
-                        errorLabel="Failed after"
-                        pattern="orbit"
-                        grid={3}
-                        shape="round"
-                        doneColor="#22c55e"
-                        errorColor="#ef4444"
-                        cellSize={6}
-                        gap={2}
-                        fontSize={14}
-                        step={90}
-                        idleOpacity={0.15}
-                        glow={false}
-                        glowColor=""
-                        showTimer={turn.pending || turn.elapsedSeconds != null}
-                        elapsed={turn.pending ? undefined : turn.elapsedSeconds}
-                      />
-                    </div>
-
-                    {turn.pending && !turn.text && (
-                      <div className="chat-thinking__skeleton" aria-hidden="true">
-                        <span className="skeleton skeleton--line" />
-                        <span className="skeleton skeleton--line" />
-                        <span className="skeleton skeleton--line skeleton--short" />
-                      </div>
-                    )}
-
-                    {turn.text && (
-                      <div className={`chat-answer__text${turn.pending ? ' is-streaming' : ''}`}>
-                        {turn.answer ? withCitations(turn.text, turn.answer.sources, (m) => cite(turn.id, m)) : turn.text}
-                      </div>
-                    )}
-
-                    {turn.answer && <AnswerNotices answer={turn.answer} />}
-                    {turn.answer && <ComparisonBlock answer={turn.answer} />}
-                    {turn.answer && !turn.pending && <TurnActions answer={turn.answer} />}
-
-                    {isCompact && turn.answer && turn.answer.sources.length > 0 && (
-                      <div className="chat-inline-sources" id={`${turn.id}-sources`}>
-                        <p className="chat-inline-sources__title">
-                          Sources (<span className="tabular-nums">{turn.answer.sources.length}</span>)
-                        </p>
-                        <ol className="sources-list">
-                          {turn.answer.sources.map((s) => (
-                            <SourceCard
-                              key={`${turn.id}-${s.marker}`}
-                              source={s}
-                              turnId={turn.id}
-                              highlighted={highlight?.turn === turn.id && highlight.marker === s.marker}
-                            />
-                          ))}
-                        </ol>
-                      </div>
-                    )}
-
-                    {turn.error && (
-                      <div className="inline-error chat-error" role="alert">
-                        <AlertTriangle size={15} aria-hidden="true" />
-                        <span>{turn.error}</span>
-                        <button
-                          type="button"
-                          className="link-button"
-                          onClick={() => void send(turn.question, turn.id)}
-                          disabled={busy}
-                        >
-                          <RotateCcw size={13} aria-hidden="true" /> Try again
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </article>
-              );
-            })}
-          </div>
-
-          {showJumpToBottom && (
-            <button
-              type="button"
-              className="jump-bottom"
+              className="ws-pill-btn"
               onClick={() => {
-                isAtBottomRef.current = true;
-                setShowJumpToBottom(false);
-                scrollToBottom();
+                setSourcesModalTurn(null);
+                setSourcesOpen((v) => !v);
               }}
             >
-              <ArrowDown size={14} aria-hidden="true" /> Jump to latest
+              <BookOpen size={14} />
+              <span>Sources ({latestSources.length})</span>
             </button>
           )}
         </div>
+      </header>
 
-        <form
-          className="chat-composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(draft);
+      {/* Main Message Stream */}
+      <div className="ws-chat__stream">
+        <div className="ws-chat__col">
+          {loadingThread ? (
+            <div className="ws-empty">
+              <div className="ws-empty__sub">Loading conversation...</div>
+            </div>
+          ) : turns.length === 0 ? (
+            <div className="ws-empty">
+              <h1 className="ws-empty__title">Ask your knowledge base</h1>
+              <p className="ws-empty__sub">
+                {indexedDocs.length > 0
+                  ? `${indexedDocs.length} indexed document${indexedDocs.length === 1 ? '' : 's'} ready for grounded Q&A with inline citations.`
+                  : 'Upload a PDF, DOCX, TXT, or image to start asking grounded questions.'}
+              </p>
+              {indexedDocs.length > 0 && (
+                <div className="ws-pills" style={{ justifyContent: 'center', marginTop: 8 }}>
+                  {indexedDocs.slice(0, 3).map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className="ws-pill-btn"
+                      onClick={() => void sendQuestion(`Summarize the key points in ${doc.filename}`)}
+                    >
+                      <span>Summarize {doc.filename}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            turns.map((turn, idx) => {
+              const ans = turn.answer;
+              const isLast = idx === turns.length - 1;
+
+              return (
+                <Fragment key={turn.id}>
+                  {/* User Pill */}
+                  <Message from="user">
+                    <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
+                      <MessageContent className="ws-user-pill">{turn.question}</MessageContent>
+                      <MessageAvatar
+                        src={user?.avatar_url}
+                        name={user?.full_name ?? user?.email}
+                        size={26}
+                      />
+                    </div>
+                    <span className="ws-turn-time">
+                      {new Date(turn.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </Message>
+
+                  {/* Assistant Card */}
+                  <Message from="assistant">
+                    <div className="ws-card">
+                      <div className="ws-card__head">
+                        <div className="ws-card__identity">
+                          <span>Aether Link</span>
+                          <span className="ws-card__model">· Grounded RAG</span>
+                          {!turn.pending && (() => {
+                            const badge = getSourceBadge(ans);
+                            return badge ? (
+                              <span className={`ws-source-badge ws-source-badge--${badge.variant}`}>
+                                {badge.label}
+                              </span>
+                            ) : null;
+                          })()}
+                        </div>
+                        <div className="ws-card__meta">
+                          {turn.pending
+                            ? 'Thinking...'
+                            : turn.elapsedSeconds
+                              ? `${turn.elapsedSeconds.toFixed(1)}s`
+                              : typeof ans?.timings_ms?.total === 'number'
+                                ? `${(ans.timings_ms.total / 1000).toFixed(1)}s`
+                                : ans?.sources?.length
+                                  ? `${ans.sources.length} source${ans.sources.length === 1 ? '' : 's'}`
+                                  : ''}
+                        </div>
+                      </div>
+
+                      <MessageContent className="ws-card__body">
+                        {turn.error ? (
+                          <span style={{ color: 'var(--ws-red)' }}>{turn.error}</span>
+                        ) : turn.text ? (
+                          <Markdown
+                            content={turn.text}
+                            renderCitation={(marker) => {
+                              const source = (ans?.sources ?? []).find((s) => s.marker === marker);
+                              if (!source) return null;
+                              return <AICitation source={source} onSelect={setInspectorSource} />;
+                            }}
+                          />
+                        ) : (
+                          <span style={{ color: 'var(--ws-muted)' }}>{getStatusLabel(turn.status)}</span>
+                        )}
+                      </MessageContent>
+
+                      {ans?.comparison && (
+                        <div className="ws-card__comparison" style={{ marginTop: 12, fontSize: '0.875rem', color: 'var(--ws-muted)' }}>
+                          <strong>Comparison:</strong> {`${ans.comparison.documents?.length ?? 0} documents compared`}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Action Row */}
+                    {!turn.pending && (turn.text || turn.error) && (
+                      <MessageActions>
+                        {turn.text && (
+                          <button
+                            type="button"
+                            className="ws-icon-btn"
+                            title="Copy answer"
+                            onClick={() => handleCopy(turn.id, turn.text)}
+                          >
+                            {copiedId === turn.id ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          title="Retry question"
+                          onClick={() => void sendQuestion(turn.question)}
+                        >
+                          <RotateCcw size={14} />
+                        </button>
+                        {ans && ans.sources.length > 0 && (
+                          <button
+                            type="button"
+                            className="ws-icon-btn"
+                            title="Inspect sources"
+                            onClick={() => {
+                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
+                              setSourcesOpen(true);
+                            }}
+                          >
+                            <BookOpen size={14} />
+                          </button>
+                        )}
+                      </MessageActions>
+                    )}
+
+                    {/* Follow-up Suggestion Pills */}
+                    {isLast && !turn.pending && ans && (
+                      <div className="ws-pills" style={{ marginTop: 10 }}>
+                        {ans.sources.length > 0 && (
+                          <button
+                            type="button"
+                            className="ws-pill-btn"
+                            onClick={() => {
+                              setSourcesModalTurn({ id: turn.id, question: turn.question, sources: ans.sources });
+                              setSourcesOpen(true);
+                            }}
+                          >
+                            <span>Show sources</span>
+                            <ArrowRight size={13} />
+                          </button>
+                        )}
+                        {indexedDocs.length >= 2 && (
+                          <button
+                            type="button"
+                            className="ws-pill-btn"
+                            onClick={() => void sendQuestion(`Compare how ${indexedDocs[0].filename} and ${indexedDocs[1].filename} cover this.`)}
+                          >
+                            <span>Compare documents</span>
+                            <ArrowRight size={13} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </Message>
+                </Fragment>
+              );
+            })
+          )}
+          <div ref={streamEndRef} />
+        </div>
+      </div>
+
+      {/* Bottom Composer */}
+      <div className="ws-composer-wrap">
+        <PromptComposer
+          value={input}
+          onValueChange={(val) => {
+            setInput(val);
+            if (scopeWarning) setScopeWarning(null);
           }}
-        >
-          <div className="chat-reading-col">
-            <div className="chat-scope" role="group" aria-label="Search in">
-              <label className={includePrivate ? 'is-on' : ''}>
-                <input type="checkbox" checked={includePrivate} onChange={(e) => setIncludePrivate(e.target.checked)} />
-                <Lock size={13} aria-hidden="true" /> My private files
-              </label>
-              <label className={includePublic ? 'is-on' : ''}>
-                <input type="checkbox" checked={includePublic} onChange={(e) => setIncludePublic(e.target.checked)} />
-                <Globe size={13} aria-hidden="true" /> Shared documents
-              </label>
-              {noScope && <span className="chat-scope__hint">Pick at least one place to search.</span>}
+          onSubmit={({ text }) => sendQuestion(text)}
+          onStop={() => abortRef.current?.abort()}
+          status={scopeWarning ? 'error' : isStreaming ? 'streaming' : 'ready'}
+          errorMessage={scopeWarning ?? undefined}
+          mentions={mentionItems}
+          commands={commandItems}
+          accept={false}
+          maxLength={QUESTION_MAX}
+          counter="characters"
+          voiceEnabled
+          placeholder="Ask anything about your documents"
+          header={
+            <div className="ws-composer__chips">
+              <button
+                type="button"
+                className={`ws-scope-chip${includePrivate ? ' ws-scope-chip--on' : ''}`}
+                onClick={() => setIncludePrivate((v) => !v)}
+                aria-pressed={includePrivate}
+              >
+                <Lock size={12} />
+                <span>Private Docs</span>
+              </button>
+              <button
+                type="button"
+                className={`ws-scope-chip${includePublic ? ' ws-scope-chip--on' : ''}`}
+                onClick={() => setIncludePublic((v) => !v)}
+                aria-pressed={includePublic}
+              >
+                <Globe size={12} />
+                <span>Public Knowledge</span>
+              </button>
             </div>
-
-            <div className="chat-input">
-              <textarea
-                ref={inputRef}
-                rows={1}
-                value={draft}
-                maxLength={QUESTION_MAX}
-                placeholder="Ask a question about your documents…"
-                aria-label="Your question"
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={onKeyDown}
-              />
-              {busy ? (
-                <button
-                  type="button"
-                  className="chat-send chat-send--stop"
-                  onClick={() => controller.current?.abort()}
-                  aria-label="Stop answering"
-                >
-                  <Square size={15} />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  className="chat-send"
-                  disabled={!draft.trim() || noScope || historyBusy}
-                  aria-label="Send question"
-                >
-                  <ArrowUp size={18} />
-                </button>
-              )}
-            </div>
-
-            <div className="chat-composer__foot">
-              <p className="chat-hint muted small">Enter to send · Shift + Enter for a new line</p>
-              {draft.length > 3200 && (
-                <span className="chat-char-count tabular-nums">
-                  {draft.length} / {QUESTION_MAX}
-                </span>
-              )}
-            </div>
-          </div>
-        </form>
-      </section>
-
-      {!isCompact && (
-        <SourcesPanel
-          turnId={activeSourceTurn?.id ?? null}
-          question={activeSourceTurn?.question ?? null}
-          sources={activeSourceTurn?.answer?.sources ?? []}
-          insufficient={Boolean(activeSourceTurn?.answer?.insufficient)}
-          pending={Boolean(activeSourceTurn?.pending && !activeSourceTurn?.answer)}
-          highlightedMarker={
-            activeSourceTurn && highlight?.turn === activeSourceTurn.id ? highlight.marker : null
           }
-          turnOptions={turnOptions}
-          onSelectTurn={(id) => {
-            setSelectedSourceTurnId(id);
-            setHighlight(null);
+          actions={
+            <>
+              <button
+                type="button"
+                className="ws-icon-btn"
+                title="Upload document"
+                aria-label="Upload document"
+                onClick={() => setUploadOpen(true)}
+              >
+                <Plus size={16} />
+              </button>
+              <span>
+                {includePrivate && includePublic
+                  ? 'Private + Public'
+                  : includePrivate
+                    ? 'Private only'
+                    : includePublic
+                      ? 'Public only'
+                      : 'Select a scope'}
+              </span>
+            </>
+          }
+        />
+        <div className="ws-disclaimer">
+          Aether Link answers from your indexed documents. Check citations before you ship.
+        </div>
+      </div>
+
+      {/* Sources Drawer */}
+      <Modal
+        open={sourcesOpen}
+        onClose={() => {
+          setSourcesOpen(false);
+          setSourcesModalTurn(null);
+        }}
+        title="Cited Sources"
+        size="lg"
+      >
+        <SourcesPanel
+          embedded
+          turnId={sourcesModalTurn?.id ?? latestSourcesTurn?.id ?? null}
+          question={sourcesModalTurn?.question ?? latestSourcesTurn?.question ?? null}
+          sources={sourcesModalTurn?.sources ?? latestSources}
+          insufficient={false}
+          pending={false}
+          highlightedMarker={inspectorSource?.marker ?? null}
+        />
+      </Modal>
+
+      {inspectorSource && (
+        <EvidenceInspector
+          source={inspectorSource}
+          onClose={() => setInspectorSource(null)}
+          canOpenViewer={canOpenInspectorDoc}
+          onOpenViewer={(src) => {
+            const pageQuery = src.page != null && src.page >= 1 ? `?page=${src.page}` : '';
+            setInspectorSource(null);
+            navigate(`/documents/${encodeURIComponent(src.document_id)}/view${pageQuery}`, {
+              state: { returnTo: `${location.pathname}${location.search}` },
+            });
           }}
         />
       )}
+
+      {/* Quick Upload Modal from Chat Composer */}
+      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document">
+        <UploadPanel
+          embedded
+          onUploaded={(doc) => {
+            setDocs((prev) => [doc, ...prev]);
+            setUploadOpen(false);
+            void outlet?.refreshSidebar();
+          }}
+        />
+      </Modal>
     </div>
   );
 }

@@ -34,6 +34,9 @@ class DocumentResponse(DocumentBase):
     # FR-012: None means "Uncategorized". Only shown for the caller's own documents.
     collection_id: Optional[uuid.UUID] = None
     error_message: Optional[str] = None
+    # FR-091 / AL-376: a safe preview copy exists and the document is indexed. The viewer
+    # (AL-386) serves only that copy, never the original file.
+    has_preview: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -45,3 +48,37 @@ class PublishResponse(DocumentResponse):
 
     # Set when the publish succeeded but a non-critical cleanup step did not.
     warning: Optional[str] = None
+
+
+class UploadCheckFile(BaseModel):
+    """One file the user has chosen but not sent yet (FR-087)."""
+
+    name: str = Field(..., max_length=1024)
+    size: int = Field(..., ge=0)
+
+
+class UploadCheckRequest(BaseModel):
+    """POST /documents/upload-check: the files of a planned batch. Empty = only the limits."""
+
+    files: list[UploadCheckFile] = Field(default_factory=list, max_length=1000)
+
+
+class UploadCheckFileResult(BaseModel):
+    name: str
+    size: int
+    ok: bool
+    # Why this file would be refused (type, size, empty); the other files can still upload.
+    reason: Optional[str] = None
+
+
+class UploadCheckResponse(BaseModel):
+    """The user's upload limits and what is left, plus a verdict for every planned file."""
+
+    max_files_per_batch: int
+    max_file_size: int
+    storage_limit: int  # 0 = no storage limit
+    storage_used: int
+    storage_left: Optional[int] = None  # None when there is no storage limit
+    uploads_left: Optional[int] = None  # files left in the current rate window; None = no limit
+    upload_bytes_left: Optional[int] = None
+    files: list[UploadCheckFileResult]

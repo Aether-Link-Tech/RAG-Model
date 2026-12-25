@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from backend.app.api.deps import AdminUser, DbSession, require_roles
 from backend.app.api.v1 import users as users_api
 from backend.app.core.roles import UserRole
+from backend.app.db.locks import user_advisory_lock
 from backend.app.models.audit import SecurityAuditLog
 from backend.app.models.document import Document
 from backend.app.models.role import Role
@@ -23,11 +24,15 @@ from backend.app.models.user import User
 from backend.app.schemas.chat import ShowcaseUpdate
 from backend.app.schemas.user import (
     RoleResponse,
+    UserHealthPage,
     UserResponse,
     UserRoleUpdate,
+    UserStorageLimitResponse,
+    UserStorageLimitUpdate,
     UserWipeRequest,
     UserWipeResponse,
 )
+from backend.app.services import audit_log, user_health
 from backend.app.services.audit_log import EVENT_TYPES
 from backend.app.services.user_wipe import wipe_user_data
 
@@ -43,6 +48,20 @@ router = APIRouter(
 @router.get("/users", response_model=list[UserResponse])
 async def admin_list_users(current_admin: AdminUser, db: DbSession) -> list[User]:
     return await users_api.list_users(current_admin, db)
+
+
+@router.get("/users/health", response_model=UserHealthPage)
+async def admin_user_health(
+    current_admin: AdminUser,
+    db: DbSession,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> UserHealthPage:
+    """Admin-only: status, document count, storage and last activity per user (FR-076 / AL-272).
+
+    Paginated with limit/offset, newest accounts first. Deleted accounts are left out.
+    """
+    return await user_health.list_user_health(db, limit=limit, offset=offset)
 
 
 @router.patch("/users/{user_id}/role", response_model=UserResponse)
@@ -124,6 +143,90 @@ async def admin_wipe_user(
         ) from exc
 
     return UserWipeResponse.model_validate(result)
+
+
+@router.post("/users/{user_id}/unquarantine", response_model=UserResponse)
+async def admin_unquarantine_user(
+    user_id: uuid.UUID,
+    current_admin: AdminUser,
+    db: DbSession,
+) -> User:
+    """Admin-only: lift a user's quarantine after review (FR-074 / AL-268).
+
+    Holds the same per-user lock as the wipe, so a quarantine cannot be lifted
+    while that user's wipe is still running.
+    """
+    async with user_advisory_lock(user_id, exclusive=True, bind=db.get_bind()):
+        result = await db.execute(
+            select(User).where(User.id == user_id, User.is_deleted.is_(False))
+        )
+        target_user = result.scalar_one_or_none()
+        if target_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+        if target_user.status != "quarantined":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User is not quarantined.",
+            )
+        target_user.status = "active"
+        # A wipe that failed half-way leaves its own quarantine marked; lifting it here ends
+        # that too, so a later security quarantine is never mistaken for the wipe's (AL-263).
+        target_user.wipe_in_progress = False
+        await db.commit()
+        await db.refresh(target_user)
+
+    await audit_log.record_security_event(
+        event_type=audit_log.USER_UNQUARANTINED,
+        user_id=target_user.id,
+        filename=None,
+        reason=f"Quarantine lifted by admin actor_user_id={current_admin.id}",
+        ip_address=None,
+    )
+    return target_user
+
+
+@router.put("/users/{user_id}/storage-limit", response_model=UserStorageLimitResponse)
+async def admin_set_storage_limit(
+    user_id: uuid.UUID,
+    payload: UserStorageLimitUpdate,
+    current_admin: AdminUser,
+    db: DbSession,
+) -> UserStorageLimitResponse:
+    """Admin-only: set one user's storage limit, or null for the default (FR-085 / AL-351).
+
+    A limit below what the user already stores is allowed: nothing is deleted, the user
+    just cannot upload more until they are under it again.
+    """
+    result = await db.execute(select(User).where(User.id == user_id, User.is_deleted.is_(False)))
+    target_user = result.scalar_one_or_none()
+    if target_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    previous = target_user.storage_limit_bytes
+    target_user.storage_limit_bytes = payload.storage_limit_bytes
+    await db.commit()
+    await db.refresh(target_user)
+
+    await audit_log.record_security_event(
+        event_type=audit_log.USER_STORAGE_LIMIT_CHANGED,
+        user_id=target_user.id,
+        filename=None,
+        reason=(
+            f"Storage limit changed by admin actor_user_id={current_admin.id} "
+            f"from={previous if previous is not None else 'default'} "
+            f"to={payload.storage_limit_bytes if payload.storage_limit_bytes is not None else 'default'}"
+        ),
+        ip_address=None,
+    )
+    return UserStorageLimitResponse(
+        user_id=target_user.id,
+        storage_limit_bytes=max(0, user_health.effective_storage_limit(target_user)),
+        storage_limit_is_default=target_user.storage_limit_bytes is None,
+        storage_used_bytes=await user_health.storage_bytes_for(db, target_user.id),
+    )
 
 
 @router.get("/roles", response_model=list[RoleResponse])

@@ -96,6 +96,18 @@ def no_relevance_threshold(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_query_rewrite(monkeypatch):
+    """FR-029 calls the LLM; tests that need it turn it on with a fake model."""
+    monkeypatch.setattr(settings, "REWRITE_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def no_intent_router(monkeypatch):
+    """Semantic intent routing calls the LLM; tests that exercise it turn it on explicitly."""
+    monkeypatch.setattr(settings, "INTENT_ROUTER_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def fake_redis():
     """In-memory Redis for the lockout counter and token blacklist (CI has no Redis)."""
     import fakeredis
@@ -106,13 +118,6 @@ def fake_redis():
     set_redis_client(client)
     yield client
     set_redis_client(None)
-
-
-@pytest.fixture(autouse=True)
-def auth_test_settings(monkeypatch):
-    """Captcha off and no real SMTP by default; captcha tests switch it back on."""
-    monkeypatch.setattr(settings, "RECAPTCHA_ENABLED", False)
-    monkeypatch.setattr(settings, "SMTP_HOST", "")
 
 
 @pytest.fixture(autouse=True)
@@ -128,6 +133,13 @@ def isolate_storage(tmp_path, monkeypatch):
 def stub_rag_indexing(monkeypatch):
     """Decouple upload/deduplication tests from external Ollama/Chroma inference."""
     async def _noop_index_document(db: AsyncSession, document: Document) -> Document:
+        # Ends like a successful run, so the document frees its processing slot (FR-087)
+        # and, like the real indexer after the sandbox parse, leaves staging (FR-091).
+        from backend.app.services.document_ingest import promote_if_staged
+
+        await promote_if_staged(db, document)
+        document.status = "indexed"
+        await db.commit()
         return document
 
     def _noop_delete_document_chunks(*args, **kwargs) -> None:
@@ -143,6 +155,24 @@ def stub_rag_indexing(monkeypatch):
         "delete_user_private_knowledge",
         _noop_delete_user_private_knowledge,
     )
+
+
+@pytest.fixture(autouse=True)
+def deleted_document_check_on_real_sessions_only(monkeypatch):
+    """AL-422: fake sessions in unit tests run no SQL, so they skip the deleted-document check.
+
+    Tests on a real database session still run the real check.
+    """
+    from backend.app.services import document_images, document_ingest, document_state
+
+    real_check = document_state.ensure_document_exists
+
+    async def check(db, document_id):
+        if isinstance(db, AsyncSession):
+            await real_check(db, document_id)
+
+    monkeypatch.setattr(document_ingest, "ensure_document_exists", check)
+    monkeypatch.setattr(document_images, "ensure_document_exists", check)
 
 
 @pytest.fixture(autouse=True)
@@ -183,14 +213,36 @@ def run_document_tasks_synchronously(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def stub_clamav_scan(request, monkeypatch):
-    """Keep normal upload tests independent of the ClamAV daemon."""
+    """Keep normal upload tests independent of the ClamAV daemon.
+
+    Uploads are scanned by the worker (FR-091) and replacements by the API, so both are stubbed.
+    """
     if request.node.get_closest_marker("clamav_scan"):
         return
+    from backend.app.tasks import document_tasks
+
+    for module in (documents_api, document_tasks):
+        monkeypatch.setattr(
+            module,
+            "scan_and_quarantine",
+            lambda *args, **kwargs: None,
+            raising=False,
+        )
+
+
+@pytest.fixture(autouse=True)
+def stub_safe_preview(request, monkeypatch):
+    """Indexing tests use placeholder files, so the safe preview copy (FR-091 / AL-376) is a
+    small fixed text by default. Tests marked ``safe_preview`` build the real preview."""
+    if request.node.get_closest_marker("safe_preview"):
+        return
+    from backend.app.services import document_ingest
+    from backend.app.services.document_parser import SafePreview
+
     monkeypatch.setattr(
-        documents_api,
-        "scan_and_quarantine",
-        lambda *args, **kwargs: None,
-        raising=False,
+        document_ingest,
+        "build_preview",
+        lambda *args, **kwargs: SafePreview(b"preview", "text/plain; charset=utf-8", "txt"),
     )
 
 
@@ -304,6 +356,7 @@ def chroma_client(monkeypatch):
 @pytest.fixture
 def fake_embeddings(monkeypatch):
     """Replace Ollama embedding calls with the deterministic fake_embed."""
+    from backend.app.api.v1 import live_search as live_search_api
     from backend.app.api.v1 import retrieval as retrieval_api
     from backend.app.services import document_ingest
 
@@ -315,6 +368,7 @@ def fake_embeddings(monkeypatch):
 
     monkeypatch.setattr(document_ingest, "embed_texts", _embed_texts)
     monkeypatch.setattr(retrieval_api, "embed_query", _embed_query)
+    monkeypatch.setattr(live_search_api, "embed_query", _embed_query)
 
 
 @pytest_asyncio.fixture

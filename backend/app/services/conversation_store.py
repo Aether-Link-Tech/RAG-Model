@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -16,11 +17,11 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.rls import configure_rls_context
-from backend.app.models.conversation import Conversation, Message
+from backend.app.models.conversation import Citation, Conversation, Message
+from backend.app.models.document import Document
 from backend.app.schemas.chat import (
     ChatAnswer,
     ChatSource,
-    ClaimCheck,
     Comparison,
     ConversationDetail,
     ConversationMessage,
@@ -53,6 +54,51 @@ def derive_title(first_message: str) -> str:
     return collapsed[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
 
 
+def format_citation_label(source: ChatSource) -> str:
+    """Format a source citation as `[Doc Name, p. X, §Section]` (FR-043 / AL-316)."""
+    parts = [source.document_name]
+    if source.page is not None:
+        parts.append(f"p. {source.page}")
+    if source.section:
+        parts.append(f"§{source.section}")
+    return f"[{', '.join(parts)}]"
+
+
+def build_citation_rows(
+    message_id: uuid.UUID,
+    user_id: uuid.UUID,
+    answer: ChatAnswer,
+    *,
+    created_at: datetime | None = None,
+) -> list[Citation]:
+    """Build normalized `Citation` ORM rows from a completed `ChatAnswer` (FR-043 / AL-316)."""
+    rows: list[Citation] = []
+    seen_markers: set[int] = set()
+    for source in answer.sources:
+        if source.marker < 1 or source.marker in seen_markers:
+            continue
+        try:
+            doc_uuid = uuid.UUID(str(source.document_id))
+        except (ValueError, TypeError):
+            logger.debug("Skipping citation with non-UUID document_id: %r", source.document_id)
+            continue
+        seen_markers.add(source.marker)
+        rows.append(
+            Citation(
+                id=uuid.uuid4(),
+                message_id=message_id,
+                user_id=user_id,
+                marker=source.marker,
+                document_id=doc_uuid,
+                chunk_id=None,
+                page=source.page,
+                section=source.section[:255] if source.section else None,
+                created_at=created_at or datetime.now(timezone.utc),
+            )
+        )
+    return rows
+
+
 def serialize_answer_metadata(answer: ChatAnswer) -> dict[str, Any]:
     """Extract only safe UI-reconstruction metadata from a completed ChatAnswer.
 
@@ -63,10 +109,9 @@ def serialize_answer_metadata(answer: ChatAnswer) -> dict[str, Any]:
         "insufficient": bool(answer.insufficient),
         "uncertain": bool(answer.uncertain),
         "uncertain_reason": answer.uncertain_reason,
-        "claims": [c.model_dump(mode="json") for c in answer.claims],
-        "removed_claims": int(answer.removed_claims),
         "injection_detected": bool(answer.injection_detected),
         "comparison": answer.comparison.model_dump(mode="json") if answer.comparison else None,
+        "intent": answer.intent,
     }
 
 
@@ -107,10 +152,9 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
         "insufficient": False,
         "uncertain": False,
         "uncertain_reason": None,
-        "claims": [],
-        "removed_claims": 0,
         "injection_detected": False,
         "comparison": None,
+        "intent": None,
     }
     if raw is None:
         return defaults
@@ -125,19 +169,7 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
     defaults["uncertain"] = bool(raw.get("uncertain", False))
     reason = raw.get("uncertain_reason")
     defaults["uncertain_reason"] = str(reason) if isinstance(reason, str) and reason else None
-    defaults["removed_claims"] = int(raw.get("removed_claims") or 0)
     defaults["injection_detected"] = bool(raw.get("injection_detected", False))
-
-    raw_claims = raw.get("claims")
-    if isinstance(raw_claims, list):
-        claims: list[ClaimCheck] = []
-        for item in raw_claims:
-            if isinstance(item, dict):
-                try:
-                    claims.append(ClaimCheck.model_validate(item))
-                except Exception:
-                    logger.debug("Skipping malformed stored claim check", exc_info=True)
-        defaults["claims"] = claims
 
     raw_comp = raw.get("comparison")
     if isinstance(raw_comp, dict):
@@ -146,25 +178,98 @@ def unpack_message_metadata(raw: Any) -> dict[str, Any]:
         except Exception:
             logger.debug("Skipping malformed stored comparison", exc_info=True)
 
+    raw_intent = raw.get("intent")
+    if isinstance(raw_intent, str) and raw_intent in (
+        "conversational",
+        "general_knowledge",
+        "document_query",
+        "out_of_scope",
+    ):
+        defaults["intent"] = raw_intent
+
     return defaults
 
 
-def _to_message_schema(msg: Message) -> ConversationMessage:
+def _parse_doc_uuid(raw_id: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(raw_id))
+    except (ValueError, TypeError):
+        return None
+
+
+async def _accessible_document_ids(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    document_ids: Iterable[Any],
+    *,
+    user_role: str = "user",
+) -> set[uuid.UUID]:
+    """Re-check cited document IDs against `documents` PostgreSQL RLS (FR-047 / AL-319)."""
+    parsed_ids = {doc_uuid for raw in document_ids if (doc_uuid := _parse_doc_uuid(raw)) is not None}
+    if not parsed_ids:
+        return set()
+    await configure_rls_context(db, user_id, user_role)
+    result = await db.execute(select(Document.id).where(Document.id.in_(parsed_ids)))
+    return set(result.scalars().all())
+
+
+def _filter_sources(
+    sources: list[ChatSource],
+    accessible_ids: set[uuid.UUID],
+) -> list[ChatSource]:
+    """Drop inaccessible citations (AL-319 / AL-320)."""
+    kept_sources: list[ChatSource] = []
+    for source in sources:
+        doc_uuid = _parse_doc_uuid(source.document_id)
+        if doc_uuid is None or doc_uuid not in accessible_ids:
+            continue
+        # Re-validate through ChatSource(extra="ignore") so internal fields never survive.
+        kept_sources.append(ChatSource.model_validate(source.model_dump()))
+    return kept_sources
+
+
+async def sanitize_answer_citations(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    answer: ChatAnswer,
+    *,
+    user_role: str = "user",
+) -> ChatAnswer:
+    """Filter live `ChatAnswer` citations against `documents` RLS and strip internal fields."""
+    if not answer.sources:
+        return answer
+    accessible_ids = await _accessible_document_ids(
+        db,
+        user_id,
+        (s.document_id for s in answer.sources),
+        user_role=user_role,
+    )
+    kept_sources = _filter_sources(answer.sources, accessible_ids)
+    return answer.model_copy(update={"sources": kept_sources})
+
+
+def _to_message_schema(
+    msg: Message,
+    *,
+    accessible_ids: set[uuid.UUID] | None = None,
+) -> ConversationMessage:
     meta = unpack_message_metadata(msg.citations) if msg.role == "assistant" else unpack_message_metadata(None)
+    sources = meta["sources"]
+    if accessible_ids is not None and sources:
+        sources = _filter_sources(sources, accessible_ids)
     role = msg.role if msg.role in ("user", "assistant", "system") else "assistant"
     return ConversationMessage(
         id=msg.id,
         conversation_id=msg.conversation_id,
         role=role,
         content=msg.content,
-        sources=meta["sources"],
+        sources=sources,
         insufficient=meta["insufficient"],
         uncertain=meta["uncertain"],
         uncertain_reason=meta["uncertain_reason"],
-        claims=meta["claims"],
-        removed_claims=meta["removed_claims"],
         injection_detected=meta["injection_detected"],
         comparison=meta["comparison"],
+        intent=meta["intent"],
         created_at=msg.created_at,
     )
 
@@ -294,6 +399,15 @@ async def save_turn(
         )
         db.add(user_message)
         db.add(assistant_message)
+        await db.flush()
+        citation_rows = build_citation_rows(
+            assistant_message.id,
+            user_id,
+            answer,
+            created_at=assistant_ts,
+        )
+        if citation_rows:
+            db.add_all(citation_rows)
         await db.commit()
         return conversation, user_message, assistant_message
     except ConversationNotFoundError:
@@ -364,7 +478,20 @@ async def get_conversation_detail(
         )
         .order_by(Message.created_at.asc(), role_order.asc(), Message.id.asc())
     )
-    messages = [_to_message_schema(m) for m in msg_result.scalars().all()]
+    rows = msg_result.scalars().all()
+    cited_doc_ids = [
+        source.document_id
+        for m in rows
+        if m.role == "assistant"
+        for source in unpack_message_metadata(m.citations)["sources"]
+    ]
+    accessible_ids = await _accessible_document_ids(
+        db,
+        user_id,
+        cited_doc_ids,
+        user_role=user_role,
+    )
+    messages = [_to_message_schema(m, accessible_ids=accessible_ids) for m in rows]
     return ConversationDetail(
         id=conversation.id,
         title=conversation.title,

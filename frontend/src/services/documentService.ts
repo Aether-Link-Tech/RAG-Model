@@ -2,7 +2,7 @@
 import api from './api';
 import { USE_MOCK } from './config';
 import { mockDocuments, wait } from './mockData';
-import type { Document, DocumentVisibility } from '../types';
+import type { Document, DocumentVisibility, UploadCheckResponse } from '../types';
 
 export async function listDocuments(): Promise<Document[]> {
   if (USE_MOCK) {
@@ -23,10 +23,30 @@ export async function getDocument(id: string): Promise<Document> {
   return data;
 }
 
+export async function uploadCheck(files: { name: string; size: number }[] = []): Promise<UploadCheckResponse> {
+  if (USE_MOCK) {
+    const used = mockDocuments.reduce((sum, d) => sum + d.file_size, 0);
+    const limit = 1024 * 1024 * 1024;
+    return {
+      max_files_per_batch: 10,
+      max_file_size: 25 * 1024 * 1024,
+      storage_limit: limit,
+      storage_used: used,
+      storage_left: Math.max(0, limit - used),
+      uploads_left: 20,
+      upload_bytes_left: 2 * 1024 * 1024 * 1024,
+      files: files.map((f) => ({ name: f.name, size: f.size, ok: true, reason: null })),
+    };
+  }
+  const { data } = await api.post<UploadCheckResponse>('/documents/upload-check', { files });
+  return data;
+}
+
 export async function uploadDocument(
   file: File,
   visibility: DocumentVisibility,
   onProgress?: (percent: number) => void,
+  collectionId?: string | null,
 ): Promise<Document> {
   if (USE_MOCK) {
     for (let p = 0; p <= 100; p += 20) {
@@ -54,6 +74,7 @@ export async function uploadDocument(
   const form = new FormData();
   form.append('file', file);
   form.append('visibility', visibility);
+  if (collectionId) form.append('collection_id', collectionId);
   const { data } = await api.post<Document>('/documents', form, {
     onUploadProgress: (event) => {
       if (event.total) onProgress?.(Math.round((event.loaded / event.total) * 100));
@@ -128,6 +149,55 @@ export async function publishDocument(id: string): Promise<Document & { warning?
   }
   const { data } = await api.post<Document & { warning?: string | null }>(`/documents/${id}/publish`);
   return data;
+}
+
+export const VIEWABLE_MIME_TYPES = new Set([
+  'application/pdf',
+  'text/plain',
+  'image/png',
+  'image/jpeg',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
+export function isViewableDocument(doc: Pick<Document, 'mime_type' | 'filename'>): boolean {
+  if (VIEWABLE_MIME_TYPES.has(doc.mime_type)) return true;
+  const lower = doc.filename.toLowerCase();
+  return (
+    lower.endsWith('.pdf') ||
+    lower.endsWith('.txt') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.docx')
+  );
+}
+
+export interface DocumentContentPayload {
+  data: ArrayBuffer;
+  mimeType: string;
+}
+
+// Fetches owned PDF/TXT bytes inline via the authenticated Axios client (never exposes a public URL).
+export async function fetchDocumentContent(
+  id: string,
+  signal?: AbortSignal,
+): Promise<DocumentContentPayload> {
+  if (USE_MOCK) {
+    const doc = mockDocuments.find((d) => d.id === id);
+    const sample = `Demo content of ${doc?.filename ?? id}\n\nThis is mock plain-text content for the Document Viewer.`;
+    const encoded = new TextEncoder().encode(sample);
+    return {
+      data: encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+      mimeType: 'text/plain',
+    };
+  }
+  const response = await api.get<ArrayBuffer>(`/documents/${encodeURIComponent(id)}/content`, {
+    responseType: 'arraybuffer',
+    signal,
+  });
+  const rawHeader = String(response.headers['content-type'] ?? '');
+  const mimeType = rawHeader.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+  return { data: response.data, mimeType };
 }
 
 // Streams the original file and triggers a browser download (no public URL is exposed).

@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from backend.app.services.chunking import split_text
+from backend.app.services.text_chunking import split_text
 from backend.app.services.document_images import ImageOCR
 
 

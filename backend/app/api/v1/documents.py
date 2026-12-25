@@ -10,6 +10,7 @@ import logging
 import os
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -24,16 +25,29 @@ from backend.app.api.deps import CurrentUser, DbSession
 from backend.app.api.v1.collections import get_owned_collection
 from backend.app.core.config import settings
 from backend.app.core.roles import UserRole
-from backend.app.db.locks import require_active_user_for_mutation, user_advisory_lock
+from backend.app.db.locks import (
+    lock_user_storage,
+    require_active_user_for_mutation,
+    user_advisory_lock,
+)
 from backend.app.models.document import Document
-from backend.app.schemas.document import DocumentResponse, PublishResponse, Visibility
-from backend.app.services import audit_log
+from backend.app.schemas.document import (
+    DocumentResponse,
+    PublishResponse,
+    UploadCheckFileResult,
+    UploadCheckRequest,
+    UploadCheckResponse,
+    Visibility,
+)
+from backend.app.services import audit_log, quarantine, upload_limits
 from backend.app.services.document_ingest import (
+    IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
     document_error_message,
     index_document,
     reindex_document_in_background,
 )
 from backend.app.services.document_images import remove_image_files
+from backend.app.services.document_previews import remove_preview_files
 from backend.app.services.clamav import (
     ClamAVUnavailableError,
     InfectedFileError,
@@ -45,7 +59,9 @@ from backend.app.services.storage_paths import (
     UnsafeStoragePathError,
     build_document_staging_path,
     build_document_storage_path,
+    build_upload_staging_path,
     create_exclusive_document_staging_file,
+    is_staged_path,
     open_document_file_no_follow,
     resolve_document_file_path,
 )
@@ -53,6 +69,7 @@ from backend.app.services.hash_service import (
     FileSizeLimitExceededError,
     compute_sha256_and_size_stream,
 )
+from backend.app.services.processing_queue import fail_stuck_documents, start_processing
 from backend.app.services.vector_store import delete_document_chunks, rename_document_chunks
 
 logger = logging.getLogger(__name__)
@@ -72,6 +89,12 @@ async def log_security_event(
         reason=reason,
         ip_address=None if ip == "unknown" else ip,
     )
+
+
+async def _count_suspicious_rejection(user_id: uuid.UUID | str, ip: str) -> None:
+    """Suspicious rejections count toward automatic quarantine (FR-074 / AL-267)."""
+    await quarantine.record_suspicious_rejection(user_id, None if ip == "unknown" else ip)
+
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
@@ -98,7 +121,21 @@ ALLOWED_MIME_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".txt": "text/plain",
+    # FR-084 / AL-344: images are read with OCR inside the parser sandbox.
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
 }
+
+VIEWABLE_MIME_TYPES = frozenset(
+    {
+        "application/pdf",
+        "text/plain",
+        "image/png",
+        "image/jpeg",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+)
 
 STREAM_CHUNK_SIZE = 65536
 DANGEROUS_INTERMEDIATE_EXTENSIONS = {
@@ -124,6 +161,17 @@ def _max_size_message() -> str:
     return f"File size exceeds maximum limit of {label}."
 
 
+def _upload_size(file: UploadFile) -> int:
+    """Size of a received upload (Starlette sets ``file.size``; measured if it did not)."""
+    if file.size is not None:
+        return file.size
+    position = file.file.tell()
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(position)
+    return size
+
+
 def _resolve_mime(filename: str | None, declared: str | None) -> tuple[str, str]:
     if not filename or not Path(filename).name:
         raise HTTPException(
@@ -134,7 +182,7 @@ def _resolve_mime(filename: str | None, declared: str | None) -> tuple[str, str]
     if suffix not in ALLOWED_MIME_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Only PDF, DOCX, and TXT files are allowed.",
+            detail="Invalid file type. Only PDF, DOCX, TXT, PNG and JPG files are allowed.",
         )
     return suffix, ALLOWED_MIME_TYPES[suffix]
 
@@ -203,10 +251,16 @@ async def _validate_file_magic_bytes(file: UploadFile, suffix: str) -> None:
         # production installs use python-magic for fuller signature detection.
         if header.startswith(b"%PDF-"):
             detected_mime = "application/pdf"
+        elif header.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
+        elif header.startswith(b"\xff\xd8\xff"):
+            detected_mime = "image/jpeg"
         elif header.startswith(b"PK\x03\x04"):
             detected_mime = "application/zip"
         elif b"\x00" in header:
             detected_mime = "application/octet-stream"
+        elif header.startswith(b"\x89PNG\r\n\x1a\n"):
+            detected_mime = "image/png"
         else:
             try:
                 header.decode("utf-8")
@@ -281,6 +335,21 @@ def _best_effort_remove_user_file(
     _best_effort_remove(resolved)
 
 
+def _remove_refused_image_files(document: Document) -> None:
+    """AL-433: an image refused for too little text keeps nothing on disk.
+
+    Indexing moves the file out of staging and writes its preview copy before the text check,
+    so remove the file at its current path, the OCR images and every preview copy.
+    """
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    remove_image_files(document.user_id, document.id, visibility=visibility)
+    _best_effort_remove_user_file(document.user_id, document.file_path, visibility=visibility)
+    try:
+        remove_preview_files(document.user_id, document.id, visibility=visibility)
+    except Exception:
+        logger.exception("Refused image %s was removed but its preview copy could not be", document.id)
+
+
 async def _safe_rollback(db: DbSession) -> None:
     try:
         await db.rollback()
@@ -321,22 +390,30 @@ async def upload_document(
             detail=_max_size_message(),
         )
 
+    # FR-087: the rate limit runs before the file checks below, so a refused (429) upload
+    # never reaches the suspicious-rejection counter of automatic quarantine.
+    await upload_limits.count_upload(current_user.id, _upload_size(file))
+
     try:
         _validate_extension_chain(file.filename)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"Extension chain validation failed: {exc.detail}", client_ip)
+        await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
         suffix, mime_type = _resolve_mime(file.filename, file.content_type)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"MIME/Filename validation failed: {exc.detail}", client_ip)
+        await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
         await _validate_file_magic_bytes(file, suffix)
     except HTTPException as exc:
         await log_security_event(user_id_str, filename_str, f"Magic bytes validation failed: {exc.detail}", client_ip)
+        if file.size != 0:  # an empty file is an honest mistake, not an attack
+            await _count_suspicious_rejection(current_user.id, client_ip)
         raise
 
     try:
@@ -383,10 +460,18 @@ async def upload_document(
                 detail=_duplicate_conflict_detail(visibility),
             )
 
+        # FR-087: fail fast before the file is stored and scanned; checked again under the lock.
+        try:
+            await upload_limits.check_storage(db, current_user.id, file_size)
+        except HTTPException:
+            await log_security_event(user_id_str, filename_str, "Storage limit exceeded", client_ip)
+            raise
+
         document_id = uuid.uuid4()
         safe_filename = Path(file.filename or f"{document_id}{suffix}").name
         try:
-            file_path = build_document_storage_path(
+            # FR-091: the upload waits in staging until the worker has scanned and parsed it.
+            file_path = build_upload_staging_path(
                 current_user.id, document_id, safe_filename, visibility=visibility
             )
             tmp_path, buffer = create_exclusive_document_staging_file(
@@ -398,6 +483,7 @@ async def upload_document(
             )
         except UnsafeStoragePathError as exc:
             await log_security_event(user_id_str, filename_str, f"Upload rejected: {exc}", client_ip)
+            await _count_suspicious_rejection(current_user.id, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid filename.",
@@ -415,31 +501,17 @@ async def upload_document(
                     buffer.write(chunk)
                 buffer.flush()
 
+            # FR-087: final storage check under the per-user storage lock, which is held
+            # until the commit below, so a simultaneous upload cannot use the same free space.
+            await lock_user_storage(db, current_user.id)
             try:
-                await asyncio.to_thread(
-                    scan_and_quarantine,
-                    str(tmp_path),
-                    current_user.id,
-                    document_id,
-                    visibility=visibility,
-                )
-            except InfectedFileError as exc:
-                client_ip = request.client.host if request.client else "unknown"
-                await log_security_event(
-                    user_id_str,
-                    filename_str,
-                    f"Malware detected: {exc.signature}",
-                    client_ip,
-                )
-                logger.warning(
-                    "Quarantined infected upload: user_id=%s ip=%s filename=%r signature=%s",
-                    current_user.id,
-                    client_ip,
-                    safe_filename,
-                    exc.signature,
-                )
+                await upload_limits.check_storage(db, current_user.id, written_bytes)
+            except HTTPException:
+                await log_security_event(user_id_str, filename_str, "Storage limit exceeded", client_ip)
                 raise
 
+            # FR-091: no malware scan here any more. The request returns at once and the
+            # worker scans (ClamAV), parses (sandbox) and only then promotes the file.
             os.replace(tmp_path, file_path)
 
             document = Document(
@@ -450,9 +522,10 @@ async def upload_document(
                 mime_type=mime_type,
                 file_size=written_bytes,
                 file_hash=file_hash,
-                status="pending",
+                status="queued",  # FR-087: waits for one of the owner's processing slots
                 visibility=visibility,
                 collection_id=target_collection_id,
+                staged_at=datetime.now(timezone.utc),
             )
             db.add(document)
             await db.commit()
@@ -493,20 +566,6 @@ async def upload_document(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to persist uploaded document to storage.",
             ) from exc
-        except InfectedFileError as exc:
-            _best_effort_remove(tmp_path)
-            await _safe_rollback(db)
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Malware was detected. The file was quarantined and the upload was blocked.",
-            ) from exc
-        except ClamAVUnavailableError as exc:
-            _best_effort_remove(tmp_path)
-            await _safe_rollback(db)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Malware scanning is temporarily unavailable. Please retry the upload.",
-            ) from exc
         except BaseException:
             if not committed:
                 _best_effort_remove(tmp_path)
@@ -529,7 +588,84 @@ async def upload_document(
                 detail="Document was uploaded, but its indexing job could not be queued. Please retry.",
             ) from exc
         await db.refresh(document)
+        if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
+            _remove_refused_image_files(document)
+            await db.delete(document)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
+            )
         return _to_response(document, current_user.id)
+
+
+def _check_planned_file(name: str, size: int) -> str | None:
+    """Why a chosen file would be refused (name, type, size), or None if it may be sent."""
+    try:
+        _validate_extension_chain(name)
+        _resolve_mime(name, None)
+    except HTTPException as exc:
+        return str(exc.detail)
+    if size == 0:
+        return "Uploaded file is empty (0 bytes)."
+    if size > settings.MAX_UPLOAD_BYTES:
+        return _max_size_message()
+    return None
+
+
+@router.post("/upload-check", response_model=UploadCheckResponse)
+async def check_upload_batch(
+    payload: UploadCheckRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UploadCheckResponse:
+    """Check a planned batch before any file is sent (FR-087 / AL-357).
+
+    The whole batch is refused when it has too many files (400), does not fit into the
+    storage left (413) or into the current upload rate windows (429 with Retry-After).
+    Files with a bad name, type or size are reported one by one, so the others can still be
+    uploaded. Only names and sizes are checked here: every upload is checked again in full.
+    Nothing is counted, and an empty list just returns the limits and what is left.
+    """
+    max_files = settings.UPLOAD_BATCH_MAX_FILES
+    if len(payload.files) > max_files:
+        extra = len(payload.files) - max_files
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"You can upload up to {max_files} files at a time. "
+                f"Remove {extra} file{'' if extra == 1 else 's'} and try again."
+            ),
+        )
+
+    results = []
+    for planned in payload.files:
+        reason = _check_planned_file(planned.name, planned.size)
+        results.append(
+            UploadCheckFileResult(name=planned.name, size=planned.size, ok=reason is None, reason=reason)
+        )
+    accepted = [r for r in results if r.ok]
+    needed = sum(r.size for r in accepted)
+
+    used = await upload_limits.storage_used(db, current_user.id)
+    limit = await upload_limits.storage_limit(db, current_user.id)
+    left = upload_limits.storage_left(used, limit)
+    if left is not None and needed > left:
+        raise upload_limits.storage_refusal(needed, used, limit, files=len(accepted))
+
+    room = await upload_limits.rate_room(current_user.id)
+    upload_limits.check_batch_rate(room, len(accepted), needed)
+
+    return UploadCheckResponse(
+        max_files_per_batch=max_files,
+        max_file_size=settings.MAX_UPLOAD_BYTES,
+        storage_limit=max(0, limit),
+        storage_used=used,
+        storage_left=left,
+        uploads_left=room.uploads_left,
+        upload_bytes_left=room.bytes_left,
+        files=results,
+    )
 
 
 def _to_response(document: Document, caller_id: uuid.UUID) -> DocumentResponse:
@@ -574,6 +710,12 @@ async def _resolve_collection_field(
     return True, collection.id
 
 
+async def _fail_stuck_documents(db: DbSession, user_id: uuid.UUID) -> None:
+    """FR-087: the caller's documents stuck in processing past their deadline become failed."""
+    if await fail_stuck_documents(db, user_id):
+        await db.commit()
+
+
 @router.get("", response_model=list[DocumentResponse])
 async def list_documents(
     db: DbSession,
@@ -582,6 +724,7 @@ async def list_documents(
 ) -> list[DocumentResponse]:
     """List own and public documents. With `collection_id` (a UUID or
     "uncategorized"), list only the caller's own documents in that collection."""
+    await _fail_stuck_documents(db, current_user.id)
     query = select(Document).where(
         or_(
             Document.user_id == current_user.id,
@@ -604,6 +747,7 @@ async def get_document(
     db: DbSession,
     current_user: CurrentUser,
 ) -> DocumentResponse:
+    await _fail_stuck_documents(db, current_user.id)
     return _to_response(
         await _accessible_document(db, current_user.id, document_id), current_user.id
     )
@@ -622,6 +766,8 @@ async def retry_document(
     """Queue processing again for one of the caller's own failed documents."""
     async with user_advisory_lock(current_user.id, exclusive=False, bind=db.get_bind()):
         await require_active_user_for_mutation(db, current_user)
+        # FR-087: a document stuck in processing past its deadline can be retried at once.
+        await _fail_stuck_documents(db, current_user.id)
         document = await _accessible_document(db, current_user.id, document_id)
         if document.user_id != current_user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -631,7 +777,7 @@ async def retry_document(
                 detail="Only failed documents can be retried.",
             )
 
-        document.status = "processing"
+        document.status = "queued"
         document.error_message = None
         await db.commit()
         try:
@@ -650,18 +796,44 @@ async def retry_document(
             ) from exc
 
         await db.refresh(document)
+        if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
+            _remove_refused_image_files(document)
+            await db.delete(document)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=IMAGE_NOT_ENOUGH_TEXT_MESSAGE,
+            )
         return _to_response(document, current_user.id)
 
 
-def _content_disposition(filename: str) -> str:
-    """Build an attachment Content-Disposition header matching Starlette FileResponse."""
+def _content_disposition(filename: str, *, disposition: str = "attachment") -> str:
+    """Build an attachment or inline Content-Disposition header matching Starlette FileResponse."""
     clean = filename.replace("\r", "").replace("\n", "")
     try:
         clean.encode("latin-1")
     except UnicodeEncodeError:
-        return f"attachment; filename*=utf-8''{quote(clean)}"
+        return f"{disposition}; filename*=utf-8''{quote(clean)}"
     escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
-    return f'attachment; filename="{escaped}"'
+    return f'{disposition}; filename="{escaped}"'
+
+
+def _require_verified_file(document: Document) -> None:
+    """FR-091: never serve a file that has not passed the malware scan and the sandbox parse.
+
+    A staged file (still being checked, or failed and waiting for a retry) and a rejected one
+    (malware, moved to quarantine) are refused with 409, so the owner sees why.
+    """
+    if document.status == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file was rejected by the malware scan and cannot be opened.",
+        )
+    if is_staged_path(document.file_path):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This file is still being checked and cannot be opened yet.",
+        )
 
 
 async def _stream_user_file(file_obj):
@@ -694,6 +866,7 @@ async def download_document(
             request.client.host if request.client else "unknown", audit_log.DOWNLOAD_BLOCKED,
         )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    _require_verified_file(document)
 
     doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
     try:
@@ -731,6 +904,84 @@ async def download_document(
     return StreamingResponse(
         _stream_user_file(file_obj),
         media_type=document.mime_type,
+        headers=headers,
+        background=BackgroundTask(file_obj.close),
+    )
+
+
+@router.get("/{document_id}/content")
+async def stream_document_content(
+    request: Request,
+    document_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> StreamingResponse:
+    """Stream an owned PDF or TXT document inline for the authenticated Document Viewer.
+
+    Enforces the exact same owner-only rule as `/download` before checking the MIME type,
+    so non-owners (including admins and callers viewing public Ask-only documents) always
+    receive a uniform 404 and never learn whether the document exists or what type it is.
+    """
+    document = await _accessible_document(db, current_user.id, document_id)
+    if document.user_id != current_user.id:
+        await log_security_event(
+            str(current_user.id),
+            document.filename,
+            "Inline view blocked: only the owner can view",
+            request.client.host if request.client else "unknown",
+            audit_log.ACCESS_DENIED,
+        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    if document.mime_type not in VIEWABLE_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Inline viewing is supported for PDF, TXT, PNG, JPG, and DOCX files.",
+        )
+    _require_verified_file(document)
+
+    doc_visibility: Visibility = "public" if document.visibility == "public" else "private"
+    try:
+        file_obj = open_document_file_no_follow(
+            document.user_id, document.file_path, visibility=doc_visibility
+        )
+    except (UnsafeStoragePathError, FileNotFoundError) as exc:
+        reason = (
+            "Inline view blocked: stored path outside the owner's namespace"
+            if isinstance(exc, UnsafeStoragePathError)
+            else "Inline view blocked: file missing from storage"
+        )
+        await log_security_event(
+            str(current_user.id),
+            document.filename,
+            reason,
+            request.client.host if request.client else "unknown",
+            audit_log.ACCESS_DENIED,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="File not found on storage server.",
+        ) from exc
+
+    try:
+        file_size = os.fstat(file_obj.fileno()).st_size
+        headers = {
+            "Content-Disposition": _content_disposition(document.filename, disposition="inline"),
+            "Content-Length": str(file_size),
+            "Cache-Control": "private, no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        }
+    except BaseException:
+        file_obj.close()
+        raise
+
+    media_type = "text/plain; charset=utf-8" if document.mime_type == "text/plain" else document.mime_type
+    logger.info("Document %s streamed inline by user %s", document.id, current_user.id)
+
+    return StreamingResponse(
+        _stream_user_file(file_obj),
+        media_type=media_type,
         headers=headers,
         background=BackgroundTask(file_obj.close),
     )
@@ -859,6 +1110,17 @@ async def update_document(
 
         replacement_name = filename or Path(file.filename or document.filename).name
         replacement_name = Path(replacement_name).name
+        old_size = document.file_size
+        # FR-087: same size check and upload rate limit as a new upload, before the
+        # suspicious-file checks, so a refused (429) replacement never counts toward quarantine.
+        upload_size = _upload_size(file)
+        if upload_size > settings.MAX_UPLOAD_BYTES:
+            await log_security_event(
+                str(actor_id), replacement_name, "Replacement exceeds the size limit", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_max_size_message())
+        await upload_limits.count_upload(actor_id, upload_size)
         # A replacement goes through the same validation chain as a new upload.
         try:
             _validate_extension_chain(replacement_name)
@@ -869,6 +1131,8 @@ async def update_document(
                 str(current_user.id), replacement_name, f"Replacement rejected: {exc.detail}", client_ip,
                 audit_log.REPLACE_REJECTED,
             )
+            if file.size != 0:  # an empty file is an honest mistake, not an attack
+                await _count_suspicious_rejection(current_user.id, client_ip)
             raise
         try:
             file_hash, file_size = await compute_sha256_and_size_stream(
@@ -912,6 +1176,16 @@ async def update_document(
                 ),
             )
 
+        # FR-087: the replaced file's space is freed, so only the difference must fit.
+        try:
+            await upload_limits.check_storage(db, actor_id, file_size, replacing=old_size)
+        except HTTPException:
+            await log_security_event(
+                str(actor_id), replacement_name, "Storage limit exceeded", client_ip,
+                audit_log.REPLACE_REJECTED,
+            )
+            raise
+
         visibility: Visibility = "public" if document.visibility == "public" else "private"
         old_path = document.file_path
         try:
@@ -939,6 +1213,7 @@ async def update_document(
                 str(actor_id), replacement_name, f"Replacement rejected: {exc}", client_ip,
                 audit_log.REPLACE_REJECTED,
             )
+            await _count_suspicious_rejection(actor_id, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Document storage path is unsafe; replacement rejected.",
@@ -962,6 +1237,16 @@ async def update_document(
                 doc_id,
                 visibility=visibility,
             )
+            # FR-087: final storage check under the per-user lock, held until the commit below.
+            await lock_user_storage(db, actor_id)
+            try:
+                await upload_limits.check_storage(db, actor_id, written_bytes, replacing=old_size)
+            except HTTPException:
+                await log_security_event(
+                    str(actor_id), replacement_name, "Storage limit exceeded", client_ip,
+                    audit_log.REPLACE_REJECTED,
+                )
+                raise
             os.replace(temporary_path, replacement_path)
 
             document.filename = replacement_name
@@ -969,7 +1254,7 @@ async def update_document(
             document.mime_type = mime_type
             document.file_size = written_bytes
             document.file_hash = file_hash
-            document.status = "processing"
+            document.status = "queued"
             document.error_message = None
             if move_collection:
                 document.collection_id = target_collection_id
@@ -997,6 +1282,9 @@ async def update_document(
             await log_security_event(
                 str(actor_id), replacement_name, f"Malware detected in replacement: {exc.signature}", client_ip,
                 audit_log.REPLACE_REJECTED,
+            )
+            await quarantine.quarantine_for_malware(
+                actor_id, exc.signature, None if client_ip == "unknown" else client_ip
             )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1147,6 +1435,7 @@ async def delete_document(
             try:
                 restored_document = await db.get(Document, document_id)
                 if restored_document is not None:
+                    start_processing(restored_document)  # FR-087: a fresh deadline for this run
                     await index_document(db, restored_document)
             except Exception:
                 logger.exception("Could not restore document index after delete failure")
@@ -1156,6 +1445,10 @@ async def delete_document(
             ) from exc
 
         remove_image_files(owner_id, document_id, visibility=visibility)  # extracted images (FR-058); rows cascade
+        try:
+            remove_preview_files(owner_id, document_id, visibility=visibility)  # FR-091 / AL-376
+        except Exception:
+            logger.exception("Document was deleted but its preview copy could not be removed")
         if staged_file:
             try:
                 staged_path.unlink()

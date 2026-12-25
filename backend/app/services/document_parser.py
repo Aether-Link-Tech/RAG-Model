@@ -32,12 +32,21 @@ _UNSCOPED_PARSER_LOCAL_ENVS = frozenset({"development", "dev", "local"})
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx"}
+# Images (FR-084 / AL-344) have no text layer: their text comes from OCR in layout mode.
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+IMAGE_MIME_TYPES = {"image/png", "image/jpeg"}
+SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", *IMAGE_EXTENSIONS}
 SUPPORTED_MIME_TYPES = {
     "text/plain",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    *IMAGE_MIME_TYPES,
 }
+UNSUPPORTED_MESSAGE = "Only PDF, DOCX, TXT, PNG and JPG files can be indexed"
+
+
+def is_image_document(suffix: str, mime_type: str) -> bool:
+    return suffix.lower() in IMAGE_EXTENSIONS or mime_type in IMAGE_MIME_TYPES
 
 
 class DocumentParserError(Exception):
@@ -54,6 +63,10 @@ class ParserSandboxError(DocumentParserError, RuntimeError):
 
 class ParserTimeoutError(ParserSandboxError, TimeoutError):
     """Raised when sandboxed parsing exceeds the maximum execution timeout (60s)."""
+
+
+class ParserResourceLimitError(ParserSandboxError):
+    """The sandbox was killed for using too much memory (exit 137, OOM)."""
 
 
 class ParserOutputLimitExceededError(ParserSandboxError, ValueError):
@@ -83,6 +96,7 @@ def build_docker_run_command(
     cpu_limit: Optional[str] = None,
     input_mode: Optional[str] = None,
     parser_mode: str = "text",
+    ocr_fallback: bool = True,
 ) -> list[str]:
     """Construct hardened docker run invocation for document parsing (AL-163 & AL-164).
 
@@ -97,11 +111,12 @@ def build_docker_run_command(
     - input_mode "stdin": no host mount at all; the file is streamed through
       stdin (-i). Needed when the backend itself runs in a container, where
       its file paths don't exist on the Docker host.
-    - --tmpfs /tmp:rw,noexec,nosuid,size=64m: isolated in-memory scratch space.
+    - --tmpfs /tmp:rw,noexec,nosuid,size=<PARSER_TMPFS_SIZE>: isolated in-memory scratch
+      space, large enough to hold a streamed upload (FR-085).
     - --security-opt no-new-privileges:true: blocks setuid/setgid privilege escalation.
     - --cap-drop ALL: drops all Linux capabilities.
     - --user 10001:10001: runs as unprivileged non-root user.
-    - --memory / --memory-swap: enforces 512 MB memory boundary.
+    - --memory / --memory-swap: enforces the PARSER_MEMORY_LIMIT boundary (tmpfs included).
     - --cpus: limits execution to 1 CPU core.
     - --pids-limit 64: prevents process fork bombs.
     - --rm: automatic container cleanup on completion.
@@ -120,7 +135,7 @@ def build_docker_run_command(
         "none",
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=64m",
+        f"/tmp:rw,noexec,nosuid,size={settings.PARSER_TMPFS_SIZE}",
         "--security-opt",
         "no-new-privileges:true",
         "--cap-drop",
@@ -136,7 +151,7 @@ def build_docker_run_command(
         "--pids-limit",
         "64",
     ]
-    if parser_mode not in ("text", "layout", "structure"):
+    if parser_mode not in ("text", "layout", "structure", "preview"):
         raise ValueError(f"Unsupported parser mode: {parser_mode!r}")
     if parser_mode != "text":
         cmd += ["-e", f"PARSER_MODE={parser_mode}"]
@@ -157,6 +172,28 @@ def build_docker_run_command(
     if mime_type:
         cmd.append(mime_type)
     return cmd
+
+
+_REMOVAL_WAIT_SECONDS = 10.0
+
+
+def _wait_until_removed(container_name: str) -> bool:
+    """Poll until Docker no longer lists the container; True once it is gone."""
+    deadline = time.monotonic() + _REMOVAL_WAIT_SECONDS
+    while True:
+        res = subprocess.run(
+            ["docker", "ps", "-a", "--filter", f"name=^/{container_name}$", "--format", "{{.Names}}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode == 0 and not res.stdout.strip():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
 
 
 def _kill_and_remove_container(container_name: str, *, raise_on_failure: bool = False) -> bool:
@@ -182,6 +219,13 @@ def _kill_and_remove_container(container_name: str, *, raise_on_failure: bool = 
         # If already removed by --rm or prior call, that counts as clean
         if "no such container" in err.lower():
             return True
+        # Docker's --rm auto-removal can start at the same moment as this call (for example
+        # when the container stops right after an output-limit kill). That is not a failure:
+        # wait until the container is really gone instead of reporting a false one.
+        if "already in progress" in err.lower():
+            if _wait_until_removed(container_name):
+                return True
+            err = f"{err} (container still present after waiting {_REMOVAL_WAIT_SECONDS:g}s)"
 
         logger.critical(
             "OPERATIONAL FAILURE: Failed to force-remove container %s (exit %d): %s",
@@ -375,6 +419,7 @@ def extract_text_sandboxed(
     max_output_bytes: Optional[int] = None,
     cancel_event: Optional[threading.Event] = None,
     parser_mode: str = "text",
+    ocr_fallback: bool = True,
 ) -> str:
     """Execute text extraction inside an isolated Docker container with resource limits."""
     resolved_path, safe_name = _validate_parser_input_path(
@@ -398,6 +443,7 @@ def extract_text_sandboxed(
         memory_limit=memory_limit,
         cpu_limit=cpu_limit,
         parser_mode=parser_mode,
+        ocr_fallback=ocr_fallback,
     )
 
     if not use_stdin:
@@ -481,10 +527,10 @@ def extract_text_sandboxed(
         _kill_and_remove_container(container_name)
         if proc.returncode == 137:
             logger.error("Sandbox container %s terminated by OOM/SIGKILL", container_name)
-            raise ParserSandboxError("Parser container terminated due to resource limit (OOM)")
+            raise ParserResourceLimitError("Parser container terminated due to resource limit (OOM)")
         if proc.returncode == 2:
             raise UnsupportedDocumentError(
-                "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+                UNSUPPORTED_MESSAGE
             )
 
         meaningful_lines = [
@@ -508,6 +554,9 @@ def extract_text_in_process(path: Path, mime_type: str, filename: str) -> str:
     """In-process text extraction used strictly in isolated tests when sandbox is disabled."""
     suffix = path.suffix.lower() or Path(filename).suffix.lower()
 
+    if is_image_document(suffix, mime_type):
+        return ""
+
     if mime_type == "text/plain" or suffix == ".txt":
         return path.read_text(encoding="utf-8", errors="ignore")
 
@@ -522,7 +571,7 @@ def extract_text_in_process(path: Path, mime_type: str, filename: str) -> str:
         return _extract_docx(path)
 
     raise UnsupportedDocumentError(
-        "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+        UNSUPPORTED_MESSAGE
     )
 
 
@@ -552,7 +601,7 @@ def extract_text(
 
     if not _is_supported_suffix(suffix, mime_type):
         raise UnsupportedDocumentError(
-            "Only PDF, DOCX, and TXT files can be indexed in this sprint"
+            UNSUPPORTED_MESSAGE
         )
 
     if settings.PARSER_SANDBOX_ENABLED:
@@ -617,12 +666,14 @@ def extract_layout(
     visibility: StorageVisibility = "private",
     cancel_event: Optional[threading.Event] = None,
     include_images: bool = True,
+    ocr_fallback: bool = True,
 ) -> dict:
     """Text blocks and embedded images in reading order (see docker/parser/runner.py).
 
     Runs in the same hardened sandbox as extract_text. When requested, images come back
     base64-encoded in the JSON output, capped by the runner (40 images, 20 MB) and by
     PARSER_LAYOUT_MAX_OUTPUT_BYTES. Fails closed like extract_text.
+    ocr_fallback=False runs the sandbox OCR with Tesseract only (no RapidOCR at all).
     """
     import json
 
@@ -631,7 +682,7 @@ def extract_layout(
     )
     suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
     if not _is_supported_suffix(suffix, mime_type):
-        raise UnsupportedDocumentError("Only PDF, DOCX, and TXT files can be indexed in this sprint")
+        raise UnsupportedDocumentError(UNSUPPORTED_MESSAGE)
 
     if settings.PARSER_SANDBOX_ENABLED:
         raw = extract_text_sandboxed(
@@ -643,15 +694,120 @@ def extract_layout(
             cancel_event=cancel_event,
             max_output_bytes=settings.PARSER_LAYOUT_MAX_OUTPUT_BYTES,
             parser_mode="layout" if include_images else "structure",
+            ocr_fallback=ocr_fallback,
         )
         try:
             layout = json.loads(raw)
         except ValueError as exc:
             raise ParserSandboxError("Parser returned an invalid layout") from exc
     else:
-        layout = _load_runner_module().extract_layout(
-            resolved_path, mime_type, include_images=include_images
-        )
+        try:
+            layout = _load_runner_module().extract_layout(
+                resolved_path, mime_type, include_images=include_images
+            )
+        except ValueError as exc:  # e.g. an image bomb: fail like the sandbox does (exit 1)
+            raise ParserSandboxError(f"Failed to parse document: {exc}") from exc
     if not isinstance(layout, dict) or layout.get("version") != 1:
         raise ParserSandboxError("Parser returned an unsupported layout version")
     return layout
+
+
+# --- Safe preview copy (FR-091 / AL-376) -------------------------------------------------
+
+# What a preview may be, and the bytes each kind must start with.
+PREVIEW_KINDS = {
+    ("application/pdf", "pdf"): (b"%PDF-",),
+    ("image/png", "png"): (b"\x89PNG\r\n\x1a\n",),
+    ("image/jpeg", "jpg"): (b"\xff\xd8\xff",),
+    ("text/plain; charset=utf-8", "txt"): (),
+}
+
+
+class PreviewBuildError(ParserSandboxError):
+    """The sandbox could not build a safe preview copy, or returned one we do not trust."""
+
+
+class SafePreview:
+    __slots__ = ("data", "mime_type", "ext")
+
+    def __init__(self, data: bytes, mime_type: str, ext: str) -> None:
+        self.data = data
+        self.mime_type = mime_type
+        self.ext = ext
+
+
+def _parse_preview_payload(payload: object) -> SafePreview:
+    import base64
+    import binascii
+
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        raise PreviewBuildError("Parser returned an unsupported preview")
+    mime_type, ext, encoded = payload.get("mime_type"), payload.get("ext"), payload.get("data")
+    if (mime_type, ext) not in PREVIEW_KINDS or not isinstance(encoded, str):
+        raise PreviewBuildError("Parser returned an unexpected preview type")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise PreviewBuildError("Parser returned an unreadable preview") from exc
+    if not data:
+        raise PreviewBuildError("Parser returned an empty preview")
+    magic = PREVIEW_KINDS[(mime_type, ext)]
+    if magic and not data.startswith(magic):
+        raise PreviewBuildError("Preview content does not match its type")
+    if ext == "txt":
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise PreviewBuildError("Text preview is not valid UTF-8") from exc
+    return SafePreview(data, mime_type, ext)
+
+
+def build_preview(
+    file_path: str,
+    mime_type: str,
+    filename: str,
+    *,
+    owner_id: Optional[uuid.UUID | str] = None,
+    visibility: StorageVisibility = "private",
+    cancel_event: Optional[threading.Event] = None,
+) -> SafePreview:
+    """Build the safe preview copy of a document inside the parser sandbox.
+
+    Fails closed like extract_text: without the sandbox (outside tests) there is no preview.
+    The result is checked again here (allowed type, magic bytes, UTF-8) before it is used.
+    """
+    import json
+
+    resolved_path, _ = _validate_parser_input_path(
+        file_path, filename, owner_id=owner_id, visibility=visibility
+    )
+    suffix = resolved_path.suffix.lower() or Path(filename).suffix.lower()
+    if not _is_supported_suffix(suffix, mime_type):
+        raise UnsupportedDocumentError(UNSUPPORTED_MESSAGE)
+
+    if settings.PARSER_SANDBOX_ENABLED:
+        try:
+            raw = extract_text_sandboxed(
+                str(resolved_path),
+                mime_type,
+                filename,
+                owner_id=owner_id,
+                visibility=visibility,
+                cancel_event=cancel_event,
+                max_output_bytes=settings.PARSER_PREVIEW_MAX_OUTPUT_BYTES,
+                parser_mode="preview",
+            )
+        except ParserCancelledError:
+            raise
+        except ParserSandboxError as exc:
+            raise PreviewBuildError(str(exc)) from exc
+        try:
+            payload = json.loads(raw)
+        except ValueError as exc:
+            raise PreviewBuildError("Parser returned an invalid preview") from exc
+    else:
+        try:
+            payload = _load_runner_module().build_preview(resolved_path, mime_type)
+        except Exception as exc:  # PyMuPDF raises RuntimeError subclasses for broken files
+            raise PreviewBuildError(f"Failed to build preview: {exc}") from exc
+    return _parse_preview_payload(payload)

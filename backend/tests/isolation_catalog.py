@@ -27,6 +27,7 @@ CATALOG: dict[str, dict] = {
             "test_rls_per_table.py::test_other_user_cannot_insert_rows_owned_by_victim",
             "test_rls_per_table.py::test_admin_cannot_modify_private_rows",
             "test_collections.py::test_cannot_move_someone_elses_public_document",
+            "test_document_update.py::test_other_users_private_doc_is_404",
         ],
     },
     "TC-ISO-03": {
@@ -34,11 +35,18 @@ CATALOG: dict[str, dict] = {
         "tests": [
             "test_conversation_isolation.py::test_tc_iso_03_conversation_history_is_owner_only",
             "test_conversation_isolation.py::test_unauthenticated_connections_see_no_conversations",
+            "test_chat_qa.py::test_unknown_foreign_unauthenticated_and_admin_conversation_access_control",
         ],
     },
     "TC-ISO-04": {
         "title": "Citations and messages never cross users",
-        "tests": ["test_conversation_isolation.py::test_tc_iso_04_messages_and_citations_cannot_cross_users"],
+        "tests": [
+            "test_conversation_isolation.py::test_tc_iso_04_messages_and_citations_cannot_cross_users",
+            "test_conversation_isolation.py::test_tc_iso_04_stored_citation_dropped_when_document_deleted",
+            "test_conversation_isolation.py::test_tc_iso_04_stored_citation_dropped_when_other_user_unpublishes_document",
+            "test_conversation_isolation.py::test_tc_iso_04_live_answer_drops_foreign_private_citation",
+            "test_conversation_isolation.py::test_tc_iso_04_internal_fields_stripped_from_citations",
+        ],
     },
     "TC-ISO-05": {
         "title": "Chunk authorization discards foreign, stale and mis-stamped chunks",
@@ -54,6 +62,8 @@ CATALOG: dict[str, dict] = {
         "title": "Files stay in the owner's storage folder and are never served across users",
         "tests": [
             "test_document_download.py::test_stored_path_outside_upload_dir_is_never_served",
+            "test_document_download.py::test_other_users_public_document_is_not_downloadable",
+            "test_document_storage_isolation.py::test_download_blocks_tampered_cross_user_path",
             "test_collections.py::test_storage_path_is_inside_the_users_namespace",
             "test_collections.py::test_storage_path_ignores_traversal_in_filenames",
             "test_integrity_check.py::test_detects_missing_file_and_file_outside_owner_folder",
@@ -78,6 +88,8 @@ CATALOG: dict[str, dict] = {
             "test_private_kb_isolation.py::test_tc_iso_01_private_doc_searchable_only_by_owner",
             "test_private_kb_isolation.py::test_tc_iso_04_public_docs_visible_to_all_private_excluded",
             "test_keyword_search.py::test_other_users_private_chunks_never_returned",
+            "test_live_search.py::test_other_users_private_documents_never_appear",
+            "test_live_search.py::test_public_documents_are_shared_without_revealing_the_owner",
             "test_chat_qa.py::test_other_users_private_text_never_reaches_prompt_or_answer",
         ],
     },

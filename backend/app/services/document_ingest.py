@@ -19,22 +19,33 @@ from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services.chunk_context import build_chunk_metadata, build_embedding_text
 from backend.app.models.user import User
-from backend.app.services.chunking import split_text
+from backend.app.services.text_chunking import split_text
 from backend.app.services.document_parser import (
     DocumentParserError,
+    ParserCancelledError,
+    ParserResourceLimitError,
+    ParserSandboxError,
+    ParserTimeoutError,
+    PreviewBuildError,
+    SafePreview,
     UnsupportedDocumentError,
+    build_preview,
     extract_layout,
     extract_text,
+    is_image_document,
 )
+from backend.app.services.document_previews import write_preview
 from backend.app.services.embedding import EmbeddingError, embed_texts
 from backend.app.services import near_duplicate
 from backend.app.services.near_duplicate import NearDuplicateError
+from backend.app.services.document_state import ensure_document_exists
 from backend.app.services.document_images import (
     ImageOCR,
     clear_document_images,
     process_document_images,
 )
 from backend.app.services.ocr_merge import chunks_from_segments, merge_layout, merged_text
+from backend.app.services.processing_queue import start_processing
 from backend.app.services.vector_store import (
     Visibility,
     cleanup_stale_document_chunks,
@@ -46,6 +57,40 @@ logger = logging.getLogger(__name__)
 
 class IngestError(RuntimeError):
     pass
+
+
+IMAGE_NOT_ENOUGH_TEXT_MESSAGE = (
+    "This image doesn't contain enough readable text to search. "
+    "Try a clearer image or upload the document instead."
+)
+IMAGE_OCR_OFF_MESSAGE = "Text recognition (OCR) is turned off, so images cannot be read right now."
+IMAGE_OCR_FAILED_MESSAGE = "Text recognition could not read this image right now. Please retry."
+
+
+PREVIEW_FAILED_MESSAGE = (
+    "A safe preview copy (proof) of this document could not be created, so the document "
+    "was not stored or indexed. Please upload it again."
+)
+
+
+class PreviewError(IngestError):
+    """FR-091 / AL-376: no safe preview copy, so the document is not kept as proof."""
+
+    def __init__(self) -> None:
+        super().__init__(PREVIEW_FAILED_MESSAGE)
+
+
+class ImageTextError(IngestError):
+    """FR-084 / AL-344: an uploaded image has too little readable text to index."""
+
+    def __init__(self, message: str = IMAGE_NOT_ENOUGH_TEXT_MESSAGE) -> None:
+        super().__init__(message)
+        self.user_message = message
+
+
+def _readable_chars(text: str) -> int:
+    """Letters and digits only, so OCR noise such as stray punctuation does not count."""
+    return sum(1 for char in text if char.isalnum())
 
 
 class UserQuarantinedError(RuntimeError):
@@ -61,14 +106,23 @@ async def is_user_active_for_indexing(db: AsyncSession, user_id: uuid.UUID) -> b
     return await check_user_can_mutate(db, user_id)
 
 
-_OCR_SUFFIXES = (".pdf", ".docx")
+_OCR_SUFFIXES = (".pdf", ".docx", ".png", ".jpg", ".jpeg")
 
 
 def _may_contain_images(document: Document) -> bool:
     return Path(document.file_path or document.filename).suffix.lower() in _OCR_SUFFIXES
 
 
+def _is_image(document: Document) -> bool:
+    suffix = Path(document.file_path or document.filename).suffix.lower()
+    return is_image_document(suffix, document.mime_type or "")
+
+
 def document_error_message(exc: Exception) -> str:
+    if isinstance(exc, ImageTextError):
+        return exc.user_message
+    if isinstance(exc, PreviewError):
+        return PREVIEW_FAILED_MESSAGE
     if isinstance(exc, NearDuplicateError):
         return "A similar document already exists."
     if isinstance(exc, EmbeddingError):
@@ -94,7 +148,11 @@ async def _extract_document_content(
             must_exist=True,
         )
     )
-    text = await asyncio.to_thread(
+    image = _is_image(document)
+    if image and not settings.OCR_ENABLED:
+        raise ImageTextError(IMAGE_OCR_OFF_MESSAGE)
+    # An image has no text layer, so only the layout pass (which carries the picture) runs.
+    text = "" if image else await asyncio.to_thread(
         extract_text,
         safe_file_path,
         document.mime_type,
@@ -107,19 +165,57 @@ async def _extract_document_content(
     if _may_contain_images(document):  # PDF and DOCX: the formats with a layout
         if settings.OCR_ENABLED:
             await clear_document_images(db, document)
+        layout_args = (safe_file_path, document.mime_type, document.filename)
+        layout_kwargs = dict(owner_id=document.user_id, visibility=doc_visibility, cancel_event=cancel_event)
         try:
-            layout = await asyncio.to_thread(
-                extract_layout,
-                safe_file_path,
-                document.mime_type,
-                document.filename,
-                owner_id=document.user_id,
-                visibility=doc_visibility,
-                cancel_event=cancel_event,
-                include_images=settings.OCR_ENABLED,
-            )
+            try:
+                layout = await asyncio.to_thread(
+                    extract_layout, *layout_args, **layout_kwargs, include_images=settings.OCR_ENABLED
+                )
+            except ParserCancelledError:
+                raise
+            except ParserSandboxError as first_error:
+                if not settings.OCR_ENABLED:
+                    raise
+                layout = None
+                if isinstance(first_error, (ParserResourceLimitError, ParserTimeoutError)):
+                    # The OCR fallback engine (RapidOCR, ~300 MB of models) re-reads regions
+                    # Tesseract read poorly; on a hard picture that can pass the sandbox's
+                    # memory or time limit. Read the pictures again with Tesseract only.
+                    logger.warning(
+                        "Image OCR pass hit the sandbox limit for document %s; retrying with Tesseract only",
+                        document.id,
+                    )
+                    try:
+                        layout = await asyncio.to_thread(
+                            extract_layout,
+                            *layout_args,
+                            **layout_kwargs,
+                            include_images=True,
+                            ocr_fallback=False,
+                        )
+                    except ParserCancelledError:
+                        raise
+                    except ParserSandboxError:
+                        if image:
+                            raise
+                if layout is None:
+                    if image:
+                        raise first_error
+                    # A PDF/DOCX whose pictures cannot be OCR'd inside the sandbox keeps its
+                    # text: read the layout again without images.
+                    logger.warning(
+                        "Image OCR pass failed for document %s; indexing its text without image text",
+                        document.id,
+                        exc_info=True,
+                    )
+                    layout = await asyncio.to_thread(
+                        extract_layout, *layout_args, **layout_kwargs, include_images=False
+                    )
+        except ParserCancelledError:
+            raise
         except DocumentParserError:
-            if settings.OCR_ENABLED:
+            if image or (settings.OCR_ENABLED and not text.strip()):
                 raise
             # Page and section are extras: index the sandbox-extracted text without them.
             logger.warning("Layout extraction failed for document %s", document.id, exc_info=True)
@@ -130,8 +226,16 @@ async def _extract_document_content(
                 raise UserQuarantinedError("Owner account is quarantined or deleted")
             ocr_results = await process_document_images(db, document, layout)
             await db.flush()
+        if image and ocr_results and all(result.status != "done" for result in ocr_results.values()):
+            # The OCR engine failed (not "found no text"): say so, so the user can retry.
+            raise ImageTextError(IMAGE_OCR_FAILED_MESSAGE)
         segments = merge_layout(layout, ocr_results) or None
     return text, segments
+
+
+def _without_nul(value):
+    """Drop NUL characters: PostgreSQL rejects them in text columns ("invalid byte sequence")."""
+    return value.replace("\x00", "") if isinstance(value, str) else value
 
 
 def _document_text(text: str, segments: list | None) -> str:
@@ -176,6 +280,84 @@ async def index_document(db: AsyncSession, document: Document) -> Document:
         return await _index_document_locked(db, document, owner_id, document_id)
 
 
+async def build_safe_preview(document: Document, cancel_event: threading.Event) -> SafePreview:
+    """Build the safe preview copy in the sandbox (FR-091 / AL-376).
+
+    Runs before the file leaves staging. Any failure means the document is not kept: the
+    preview is the proof shown with answers, so a document without one is not indexed.
+    """
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    safe_file_path = str(
+        resolve_document_file_path(
+            document.user_id, document.file_path, visibility=visibility, must_exist=True
+        )
+    )
+    try:
+        return await asyncio.to_thread(
+            build_preview,
+            safe_file_path,
+            document.mime_type,
+            document.filename,
+            owner_id=document.user_id,
+            visibility=visibility,
+            cancel_event=cancel_event,
+        )
+    except ParserCancelledError:
+        raise
+    except (PreviewBuildError, UnsupportedDocumentError) as exc:
+        logger.warning("Safe preview could not be built for document %s: %s", document.id, exc)
+        raise PreviewError() from exc
+
+
+async def store_safe_preview(db: AsyncSession, document: Document, preview: SafePreview) -> None:
+    """Write the preview next to the verified original and record it (committed at once)."""
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    try:
+        path = await asyncio.to_thread(
+            write_preview, document.user_id, document.id, preview, visibility=visibility
+        )
+    except (OSError, UnsafeStoragePathError) as exc:
+        logger.exception("Safe preview could not be stored for document %s", document.id)
+        raise PreviewError() from exc
+    document.preview_path = path
+    document.preview_mime_type = preview.mime_type
+    await db.commit()
+
+
+async def promote_if_staged(db: AsyncSession, document: Document) -> None:
+    """Move a staged upload into permanent storage and record the new path (FR-091).
+
+    The new path is committed at once, so a later failure (near duplicate, embedding error)
+    still points at the real file. If the commit fails the file is moved back.
+    """
+    staged_path = document.file_path
+    if not is_staged_path(staged_path):
+        return
+    owner_id = document.user_id
+    visibility = "public" if document.visibility == "public" else "private"
+    final_path = await asyncio.to_thread(
+        promote_staged_file,
+        owner_id,
+        document.id,
+        staged_path,
+        document.filename,
+        visibility=visibility,
+    )
+    document.file_path = final_path
+    document.staged_at = None
+    try:
+        await db.commit()
+    except BaseException:
+        try:
+            os.replace(final_path, resolve_document_file_path(
+                owner_id, staged_path, visibility=visibility, must_exist=False
+            ))
+        except Exception:
+            logger.exception("Could not move document %s back to staging", document.id)
+        raise
+    logger.info("Document %s moved from staging to permanent storage", document.id)
+
+
 async def _index_document_locked(
     db: AsyncSession,
     document: Document,
@@ -190,11 +372,21 @@ async def _index_document_locked(
     cancel_event = threading.Event()
     try:
         text, segments = await _extract_document_content(db, document, cancel_event)
-        full_text = _document_text(text, segments)
+        await ensure_document_exists(db, document_id)  # AL-422
+        # FR-091 / AL-376: the sandbox also builds the safe preview copy shown as proof.
+        preview = await build_safe_preview(document, cancel_event)
+        # FR-091: the file passed the malware scan and the sandbox parse; only now does it
+        # leave staging for permanent storage, followed by its preview copy.
+        await promote_if_staged(db, document)
+        await store_safe_preview(db, document, preview)
+        full_text = _without_nul(_document_text(text, segments))
 
         # FR-081: compare with the caller's own and public documents. Documents without any
         # text (e.g. a scan whose images could not be read) are not fingerprinted, otherwise
         # every such document would look identical.
+        if _is_image(document) and _readable_chars(full_text) < settings.IMAGE_MIN_TEXT_CHARS:
+            raise ImageTextError()
+
         fingerprint = await near_duplicate.check_text_for_near_duplicate(
             db, document, full_text
         )
@@ -206,6 +398,12 @@ async def _index_document_locked(
                 (piece, {"source_type": "text", "page": 0, "section": ""})
                 for piece in split_text(text)
             ]
+        # PostgreSQL text cannot hold NUL characters, which some PDFs carry in their text layer.
+        chunk_items = [
+            (_without_nul(piece), {k: _without_nul(v) for k, v in extra.items()})
+            for piece, extra in chunk_items
+        ]
+        chunk_items = [(piece, extra) for piece, extra in chunk_items if piece.strip()]
         if not chunk_items:
             raise IngestError("No extractable text found in document")
         chunks = [piece for piece, _ in chunk_items]
@@ -222,10 +420,14 @@ async def _index_document_locked(
                 )
             )
         embedding_texts = [
-            build_embedding_text(chunk, document.filename, metadata["section"])
-            for chunk, metadata in zip(chunks, chunk_metadata)
+            build_embedding_text(
+                chunk, document.filename, metadata["section"], source_type=extra.get("source_type", "text")
+            )
+            for (chunk, extra), metadata in zip(chunk_items, chunk_metadata)
         ]
+        await ensure_document_exists(db, document_id)  # AL-422: deleted while chunking?
         embeddings = await embed_texts(embedding_texts)
+        await ensure_document_exists(db, document_id)  # nothing goes to Chroma for a deleted document
         # Chroma rejects NULL metadata values; PostgreSQL keeps the nullable section below.
         metadatas = []
         for index, ((_, extra), metadata) in enumerate(zip(chunk_items, chunk_metadata)):
@@ -338,6 +540,8 @@ from backend.app.services.storage_paths import (
     build_public_storage_path,
     build_staging_path,
     build_storage_path,
+    is_staged_path,
+    promote_staged_file,
     public_storage_dir,
     resolve_document_file_path,
     resolve_public_file_path,
@@ -366,6 +570,8 @@ async def reindex_document_in_background(
             if document is None:
                 logger.warning("Re-index skipped: document %s not visible to user %s", document_id, user_id)
                 return
+            # FR-087: a fresh deadline, so the stuck-document sweep leaves this run alone.
+            start_processing(document)
             try:
                 await index_document(db, document)
             except NearDuplicateError:

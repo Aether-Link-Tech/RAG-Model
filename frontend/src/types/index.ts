@@ -3,6 +3,7 @@ export interface User {
   id: string;
   email: string;
   full_name?: string | null;
+  avatar_url?: string | null;
   role: 'admin' | 'user' | string;
   is_verified?: boolean; // FR-001: false until the email link is used
   created_at: string;
@@ -16,15 +17,6 @@ export interface TokenResponse {
   token_type: string;
   expires_in: number;
   user: User;
-}
-
-// Mirrors CaptchaChallenge in backend/app/schemas/auth.py (proof-of-work captcha)
-export interface CaptchaChallenge {
-  algorithm: 'SHA-256';
-  challenge: string;
-  maxnumber: number;
-  salt: string;
-  signature: string;
 }
 
 // Mirrors CollectionResponse in backend/app/api/v1/collections.py
@@ -73,6 +65,9 @@ export interface UserHealth {
   quarantined: boolean;
   document_count: number | null;
   storage_bytes: number | null;
+  // FR-085 / AL-351: limit that applies to the user (0 = none) and whether it is the default.
+  storage_limit_bytes: number | null;
+  storage_limit_is_default: boolean | null;
   last_activity: string | null;
 }
 
@@ -82,7 +77,7 @@ export interface UserHealthReport {
 }
 
 // AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
-export type AdminUserAction = 'wipe' | 'unquarantine';
+export type AdminUserAction = 'wipe' | 'unquarantine' | 'storage-limit';
 
 // Result of POST /api/v1/admin/users/{id}/wipe (mirrors UserWipeResponse in backend/app/schemas/user.py).
 export interface WipeSummary {
@@ -98,5 +93,117 @@ export interface WipeSummary {
   is_retry: boolean;
 }
 
+// ---------- Admin ChromaDB dashboard (/api/v1/admin/chromadb) ----------
+export type ChromaConnectionStatus = 'connected' | 'unhealthy' | 'not_reachable';
+export type ChromaCollectionKind = 'public' | 'private' | 'unknown';
+
+export interface ChromaStatus {
+  status: ChromaConnectionStatus;
+  host: string;
+  port: number;
+  latency_ms: number | null;
+  heartbeat: string | number | null;
+  version: string | null;
+  public_collection: string;
+  private_collection_template: string;
+  embedding_model: string;
+  embedding_model_version: string;
+  embedding_dim: number;
+  embedding_batch_size: number;
+  collection_count: number;
+  total_vectors: number;
+  public_vectors: number;
+  private_vectors: number;
+  unknown_collections: number;
+  error: string | null;
+  checked_at: string;
+}
+
+export interface ChromaCollectionSummary {
+  name: string;
+  kind: ChromaCollectionKind;
+  owner_user_id: string | null;
+  owner_email?: string | null;
+  owner_name?: string | null;
+  vector_count: number;
+  metadata: Record<string, unknown>;
+  is_expected: boolean;
+}
+
+export interface ChromaCollectionsResponse {
+  items: ChromaCollectionSummary[];
+  total: number;
+}
+
+export interface ChromaSampleChunk {
+  chunk_id: string;
+  document_id: string | null;
+  filename: string | null;
+  chunk_index: number | null;
+  visibility: string | null;
+  user_id: string | null;
+  owner_email?: string | null;
+  owner_name?: string | null;
+  created_at?: string | null;
+  preview: string | null;
+  content?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ChromaCollectionDetail extends ChromaCollectionSummary {
+  text_redacted: boolean;
+  sample_chunks: ChromaSampleChunk[];
+}
+
+export interface ChromaDocumentItem {
+  document_id: string;
+  filename: string | null;
+  collection_name: string;
+  kind: ChromaCollectionKind;
+  owner_user_id: string | null;
+  owner_email: string | null;
+  owner_name: string | null;
+  owner_role: string | null;
+  chunk_count: number;
+  created_at: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ChromaDocumentsResponse {
+  items: ChromaDocumentItem[];
+  total: number;
+  public_total: number;
+  private_total: number;
+}
+
+export interface ChromaDocumentDetail extends ChromaDocumentItem {
+  chunks: ChromaSampleChunk[];
+}
+
+export interface ChromaDocumentTarget {
+  collection_name: string;
+  document_id: string;
+}
+
+export interface ChromaActionResponse {
+  action: string;
+  target: string;
+  success: boolean;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface ChromaIntegrityReport {
+  available: boolean;
+  generated_at: string | null;
+  source: string | null;
+  issues_count: number;
+  critical_count: number;
+  summary: Record<string, unknown> | null;
+  issues: Array<Record<string, unknown>>;
+}
+
 export * from './document';
 export * from './chat';
+export * from './search';
+export * from './ocr';

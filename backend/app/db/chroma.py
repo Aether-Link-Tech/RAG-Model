@@ -48,6 +48,12 @@ def get_chroma_client() -> ClientAPI:
     )
 
 
+def reset_chroma_client() -> ClientAPI:
+    """Clear the cached ChromaDB HttpClient and return a fresh instance."""
+    get_chroma_client.cache_clear()
+    return get_chroma_client()
+
+
 def get_public_collection() -> Any:
     """Shared collection for documents that every authenticated user may retrieve."""
     return get_chroma_client().get_or_create_collection(

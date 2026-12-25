@@ -10,15 +10,15 @@ On the project's evaluation set (53 questions over 12 policy documents) the pipe
 
 ## Models
 
-Four models run today, all locally on CPU; a fifth (the re-ranker) is planned. The two Ollama models run on the host; the OCR models run inside the backend container.
+Four models run today, all locally on CPU; a fifth (the re-ranker) is planned. The two Ollama models run on the host; the adaptive OCR pipeline (Tesseract + RapidOCR, no Florence-2) runs inside the `rag_whisper` container.
 
 | Model | Role | Size | Runs in | Why this one |
 | --- | --- | --- | --- | --- |
 | `nomic-embed-text` v1.5 | Embeddings: turns chunks and questions into 768-number meaning-vectors | ~137M parameters | Ollama (host) | Strong retrieval quality for its size; fast on CPU |
 | `qwen2.5:3b` | Answer model: writes grounded answers with [n] citations | 3B parameters | Ollama (host) | Answers in 1-8 s on CPU. `qwen3:4b` reasoned for ~1,200 tokens and ignored the no-thinking switch: ~5 minutes per answer |
-| Florence-2-base | Primary OCR: reads text inside images in PDF/DOCX | 0.23B parameters | Backend container (transformers) | MIT licence; 99.6% / 99.9% character accuracy (clean / low quality); cached in `hf_cache`, works offline |
-| RapidOCR (PaddleOCR detection + recognition, ONNX) | Fallback OCR (AL-283) | ~15 MB of models | Backend container (onnxruntime) | Models ship in the package, no run-time download; loads in 0.5 s; 97.9% / 96.7% accuracy |
-| `bge-reranker-v2-m3` | Re-ranker (planned, FR-026) | 568M parameters | Not built yet | Configured for the hybrid search work |
+| Tesseract OCR (`eng` + `ara`) | Primary OCR in the adaptive pipeline: reads text inside extracted images | Lightweight native binary | `rag_whisper` container | Fast CPU execution (~0.3–0.4 s median); handles printed text, tables, and multi-column layouts after adaptive preprocessing |
+| RapidOCR (PaddleOCR detection + recognition, ONNX) | Adaptive OCR fallback | ~15 MB of models | `rag_whisper` container (onnxruntime) | Models ship in the package, no run-time download; loads in 0.5 s; improves low-confidence regions |
+| `bge-reranker-v2-m3` | Re-ranker (planned, FR-026) | 568M parameters | Backend container (planned) | Configured for the hybrid search work |
 
 Changing the embedding model requires re-indexing every document; each chunk records its `embedding_model`.
 
@@ -32,9 +32,9 @@ Ingestion runs once per uploaded document; answering runs for every question and
 
 Any failed step marks the document `failed` with a readable reason; nothing half-processed becomes searchable.
 
-1. **Upload checks.** PDF, DOCX and TXT up to 25 MB; double extensions and spoofed types rejected; SHA-256 blocks exact duplicates (per user for private, global for public); ClamAV scans every file and quarantines infected ones.
-2. **Sandbox parsing** (`document_parser.py`, image `rag-parser-sandbox`). Throwaway Docker container: no network, read-only, unprivileged, no capabilities, 512 MB, 1 CPU, 64 processes, 60 s. Layout mode returns text per page plus every image with page and position. Never parsed outside the sandbox.
-3. **OCR** (`ocr_engines.py`, `document_images.py`). Florence-2 reads images in batches of 4. An image it cannot read, reads empty, or reads with confidence below 0.5 goes to RapidOCR; the better result is kept. 30 s OCR budget per document; leftover images are skipped and logged (`ocr_image_skipped`).
+1. **Upload checks.** PDF, DOCX and TXT up to 1 GB (FR-085, `docs/LARGE_UPLOADS.md`); double extensions and spoofed types rejected; SHA-256 blocks exact duplicates (per user for private, global for public); ClamAV scans every file and quarantines infected ones.
+2. **Sandbox parsing** (`document_parser.py`, image `rag-parser-sandbox`). Throwaway Docker container: no network, read-only, unprivileged, no capabilities, 2 GB, 1 CPU, 64 processes, 600 s. Layout mode extracts text per page plus embedded/standalone images only (no OCR inside the sandbox). Never parsed outside the sandbox.
+3. **OCR** (`ocr.py`, `document_images.py`). Extracted images are sent over HTTP to `rag_whisper` (`POST /ocr`), which runs the adaptive OCR pipeline (Tesseract primary + RapidOCR fallback, no Florence-2). 300 s OCR budget per document (FR-085); leftover or failing images are skipped and logged (`ocr_image_skipped`).
 4. **Merge** (`ocr_merge.py`). Image text is placed where the image sat on the page.
 5. **Near-duplicate check** (`near_duplicate.py`). 3-word shingles, 128-value MinHash, LSH with 42 bands of 3; at least 50% similar to the user's own or a public document is rejected; other users' private documents are never compared.
 6. **Chunking** (`chunking.py`). About 1,000 characters with 200 overlap (a token-based, section-aware chunker is merged but not yet wired in).
@@ -65,7 +65,7 @@ Any failed step marks the document `failed` with a readable reason; nothing half
 | PostgreSQL chunks | Forced RLS mirroring `documents`; insert only for your own document with the same visibility; no updates |
 | Prompt | `<context>` data block; instruction-like sentences removed; breakout tags neutralised |
 | Output | Citations only to authorised passages; system-prompt leaks withheld; no `user_id` in responses |
-| Files | Parsing only in the sandbox; backend (OCR) container limited to 4 CPUs / 4 GB |
+| Files | Parsing only in the sandbox (`rag-parser-sandbox`); OCR runs in the dedicated `rag_whisper` container |
 
 ## Configuration (`backend/app/core/config.py`)
 
@@ -81,12 +81,11 @@ Any failed step marks the document `failed` with a readable reason; nothing half
 | `QA_MIN_EVIDENCE_CHUNKS` / `QA_STRONG_EVIDENCE_DISTANCE` | 2 / 0.5 | FR-048 |
 | `QA_CLAIM_MIN_SUPPORT` | 0.78 | Faithful 0.88-0.90; plausible-unsupported 0.71 |
 | `QA_SAME_TOPIC_SIMILARITY` / `QA_AGREE_SIMILARITY` | 0.68 / 0.83 | Opposite rule 0.72; reworded fact 0.86; other point 0.62 |
-| `QA_QUOTE_FALLBACK_MIN` | 0.65 | Answerable ≥ 0.636; unanswerable ≤ 0.612 |
 | `QA_UNCERTAIN_MAX_DISTANCE` | 0.5 | Correct single-passage answers 0.64-0.72 |
-| `OCR_ENABLED` / `OCR_FALLBACK_ENABLED` | true / true | |
-| `OCR_FALLBACK_MIN_CONFIDENCE` | 0.5 | |
-| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | 30 / 4 | Florence-2 ~4 s per document |
-| `BACKEND_CPUS` / `BACKEND_MEMORY` | 4 / 4g | Peak 1.55 GB during OCR |
+| `OCR_ENABLED` / `WHISPER_OCR_URL` | true / `http://whisper:9000` | Adaptive OCR runs in `rag_whisper` |
+| `OCR_ADAPTIVE_LANG` / `OCR_ADAPTIVE_FORMAT` | `eng` / `markdown` | Passed to `rag_whisper` `/ocr` |
+| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | 30 / 4 | Per-document OCR timeout budget |
+| `BACKEND_CPUS` / `BACKEND_MEMORY` | 4 / 4g | Resource cap on backend/worker containers |
 
 ## Evaluation results
 
@@ -98,7 +97,7 @@ Any failed step marks the document `failed` with a readable reason; nothing half
 | Unanswerable refused / hallucinated | 100% / 0% | 100% / 0% |
 | Answer time median / P95 (CPU) | 6.4 s / 8.5 s | 2.8 s / 6.7 s |
 
-Retrieval: Hit@1 0.91, MRR 0.94, R@5 1.00, 45 ms. Comparisons 5/5. Follow-ups 8/10 alone, 9/10 with history. OCR: Florence-2 99.6% / 99.9%, RapidOCR 97.9% / 96.7% (clean / low quality). Details: `docs/EVALUATION.md`, `docs/OCR_ACCURACY.md`.
+Retrieval: Hit@1 0.91, MRR 0.94, R@5 1.00, 45 ms. Comparisons 5/5. Follow-ups 8/10 alone, 9/10 with history. Adaptive OCR (Tesseract + RapidOCR in `rag_whisper`): dev CER 0.035 / unseen CER 0.038 (p50 0.27–0.42 s). Details: `docs/EVALUATION.md`, `docs/OCR_ACCURACY_ADAPTIVE.md` (historical baseline in `docs/OCR_ACCURACY.md`).
 
 ## How to use it
 
@@ -113,8 +112,7 @@ curl -s https://localhost/api/v1/chat/ask -H "Authorization: Bearer $TOKEN" \
   -d '{"question": "How quickly must a data incident be reported?"}'
 
 python -m backend.evaluation.run                        # full evaluation -> docs/EVALUATION.md
-python backend/tests/fixtures/ocr/evaluate.py           # Florence-2 OCR accuracy
-python backend/tests/fixtures/ocr/evaluate_fallback.py  # RapidOCR accuracy
+python backend/tests/fixtures/ocr/evaluate_adaptive.py  # Adaptive OCR (Tesseract + RapidOCR) accuracy
 ```
 
 ## Known limitations and next steps

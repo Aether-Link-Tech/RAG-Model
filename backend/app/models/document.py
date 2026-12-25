@@ -45,9 +45,11 @@ class Document(Base):
         index=True,
         nullable=False
     )
+    # FR-087: 'queued' waits for one of the owner's processing slots ('pending' is the
+    # older name, kept for existing rows).
     status: Mapped[str] = mapped_column(
         String(30),
-        default="pending",
+        default="queued",
         nullable=False
     )
     visibility: Mapped[str] = mapped_column(
@@ -72,6 +74,27 @@ class Document(Base):
     )
     error_message: Mapped[Optional[str]] = mapped_column(
         Text,
+        nullable=True
+    )
+    # FR-087: when processing started, plus its size-based time limit and a grace period.
+    # A document still 'processing' after it is stuck and becomes 'failed' (retryable).
+    processing_deadline: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+    # FR-091: when the file entered staging; NULL once it is verified and in permanent storage.
+    staged_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+    # FR-091 / AL-376: safe preview copy built in the sandbox; the viewer serves this, never
+    # the original. NULL until the document has been processed with the preview step.
+    preview_path: Mapped[Optional[str]] = mapped_column(
+        String(1024),
+        nullable=True
+    )
+    preview_mime_type: Mapped[Optional[str]] = mapped_column(
+        String(100),
         nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -99,7 +122,7 @@ class Document(Base):
             ondelete="SET NULL (collection_id)",
         ),
         CheckConstraint(
-            "status IN ('pending', 'processing', 'indexed', 'failed')",
+            "status IN ('pending', 'queued', 'scanning', 'processing', 'indexed', 'failed', 'rejected')",
             name="check_document_status"
         ),
         CheckConstraint(
@@ -120,6 +143,11 @@ class Document(Base):
             postgresql_where=text("visibility = 'public'"),
         ),
     )
+
+    @property
+    def has_preview(self) -> bool:
+        """A safe preview copy exists and the document is indexed (FR-091 / AL-376)."""
+        return bool(self.preview_path) and self.status == "indexed"
 
     def __repr__(self) -> str:
         return f"<Document id={self.id} filename={self.filename} hash={self.file_hash[:8]} status={self.status}>"

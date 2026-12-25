@@ -26,16 +26,17 @@ export function relativeTime(iso: string, now = Date.now()): string {
   const seconds = Math.round((now - new Date(iso).getTime()) / 1000);
   if (seconds < 45) return 'just now';
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return `${hours}h ago`;
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days} d ago`;
+  if (days < 30) return `${days}d ago`;
   return formatDate(iso);
 }
 
-export function fileKind(filename: string): 'pdf' | 'docx' | 'txt' | 'file' {
+export function fileKind(filename: string): 'pdf' | 'docx' | 'txt' | 'img' | 'file' {
   const ext = filename.split('.').pop()?.toLowerCase();
+  if (ext === 'png' || ext === 'jpg' || ext === 'jpeg') return 'img';
   return ext === 'pdf' || ext === 'docx' || ext === 'txt' ? ext : 'file';
 }
 

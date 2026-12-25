@@ -52,7 +52,7 @@ async def seeded(test_user: User):
     """One row of user A's data in every per-user table, written as A through RLS."""
     a = test_user.id
     ids = {"doc": uuid.uuid4(), "collection": uuid.uuid4(), "conversation": uuid.uuid4(),
-           "message": uuid.uuid4(), "audit": uuid.uuid4()}
+           "message": uuid.uuid4(), "citation": uuid.uuid4(), "audit": uuid.uuid4()}
     async with test_engine.connect() as conn:
         async with conn.begin():
             await conn.execute(
@@ -75,6 +75,10 @@ async def seeded(test_user: User):
                 "VALUES (:id, :c, :u, 'user', 'A secret question')"),
                 {"id": ids["message"], "c": ids["conversation"], "u": a})
             await conn.execute(text(
+                "INSERT INTO citations (id, message_id, user_id, marker, document_id, chunk_id, page, section) "
+                "VALUES (:id, :m, :u, 1, :d, 'doc:0', 2, 'Leave')"),
+                {"id": ids["citation"], "m": ids["message"], "u": a, "d": ids["doc"]})
+            await conn.execute(text(
                 "INSERT INTO security_audit_log (id, user_id, event_type, filename, reason) "
                 "VALUES (:id, :u, 'upload_rejected', 'a.exe', 'test')"),
                 {"id": ids["audit"], "u": a})
@@ -89,6 +93,7 @@ COUNT_A = {
     "collections": "SELECT count(*) FROM collections WHERE user_id = :a",
     "conversations": "SELECT count(*) FROM conversations WHERE user_id = :a",
     "messages": "SELECT count(*) FROM messages WHERE user_id = :a",
+    "citations": "SELECT count(*) FROM citations WHERE user_id = :a",
     "user_roles": "SELECT count(*) FROM user_roles WHERE user_id = :a",
     "security_audit_log": "SELECT count(*) FROM security_audit_log WHERE user_id = :a",
 }
@@ -98,6 +103,7 @@ EXPECTED_VISIBLE = {
     "collections": (True, False, False),
     "conversations": (True, False, False),
     "messages": (True, False, False),
+    "citations": (True, False, False),
     "user_roles": (True, False, True),          # admins manage roles
     "security_audit_log": (False, False, True),  # audit log is admin-only, even for its subject
 }
@@ -121,7 +127,8 @@ async def test_unauthenticated_sees_nothing_at_all(table, seeded):
 
 
 @pytest.mark.parametrize("table,column", [
-    ("documents", "filename"), ("collections", "name"), ("conversations", "title"), ("messages", "content"),
+    ("documents", "filename"), ("collections", "name"), ("conversations", "title"),
+    ("messages", "content"), ("citations", "section"),
 ])
 async def test_other_user_cannot_update_or_delete(table, column, seeded, test_user, test_user_2):
     a, b = test_user.id, test_user_2.id
@@ -145,10 +152,18 @@ async def test_admin_cannot_modify_private_rows(seeded, test_user, admin_user):
     "INSERT INTO collections (id, user_id, name) VALUES (gen_random_uuid(), :a, 'planted')",
     "INSERT INTO conversations (id, user_id, title) VALUES (gen_random_uuid(), :a, 'planted')",
     "INSERT INTO messages (id, conversation_id, user_id, role, content) VALUES (gen_random_uuid(), :conv, :a, 'user', 'planted')",
-], ids=["documents", "collections", "conversations", "messages"])
+    "INSERT INTO citations (id, message_id, user_id, marker, document_id, chunk_id, page, section) "
+    "VALUES (gen_random_uuid(), :msg, :a, 2, :doc, 'doc:1', 1, 'planted')",
+], ids=["documents", "collections", "conversations", "messages", "citations"])
 async def test_other_user_cannot_insert_rows_owned_by_victim(sql, seeded, test_user, test_user_2):
     with pytest.raises(DBAPIError):
-        await _as(test_user_2.id, "user", sql, {"a": test_user.id, "conv": seeded["conversation"]}, result="rowcount")
+        await _as(
+            test_user_2.id,
+            "user",
+            sql,
+            {"a": test_user.id, "conv": seeded["conversation"], "msg": seeded["message"], "doc": seeded["doc"]},
+            result="rowcount",
+        )
 
 
 async def test_role_assignments_are_read_only_for_the_app(seeded, test_user, admin_user):

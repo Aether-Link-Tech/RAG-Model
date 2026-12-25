@@ -71,7 +71,6 @@ async def test_guest_answers_from_showcase_with_highlighted_excerpt(async_client
     assert source["highlight"] and source["highlight"][:60] in source["text"]
     dumped = json.dumps(body)
     assert "user_id" not in dumped and "file_path" not in dumped
-    assert all(c["chunk_id"] is None for c in body["claims"])
 
 
 async def test_guest_sees_nothing_without_showcase_documents(async_client, test_user, qa_env):

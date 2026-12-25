@@ -244,12 +244,6 @@
   font-weight: var(--weight-medium);
 }
 
-.field-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-3);
-}
-
 .field__control {
   min-height: 42px;
   display: flex;
@@ -431,13 +425,6 @@
   font-weight: var(--weight-semibold);
 }
 
-@media (max-width: 600px) {
-  .field-row {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
-}
-
 /* ---------- AL-274 admin actions on the user health page ---------- */
 
 /* Confirmation dialog */
@@ -504,4 +491,13 @@ td.is-actions {
   margin: 0.35rem 0 0;
   padding-left: 1.1rem;
   font-size: 0.875rem;
+}
+
+/* AL-351: "Use the default limit" checkbox in the storage limit dialog */
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 0.9rem;
 }

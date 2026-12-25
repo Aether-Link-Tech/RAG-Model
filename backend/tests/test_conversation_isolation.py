@@ -11,6 +11,9 @@ from sqlalchemy.exc import DBAPIError
 
 from backend.app.db.rls import configure_rls_context
 from backend.app.models.conversation import Conversation, Message
+from backend.app.models.document import Document
+from backend.app.schemas.chat import ChatAnswer, ChatSource
+from backend.app.services import conversation_store
 from backend.tests.conftest import TestingSessionLocal
 
 
@@ -80,6 +83,189 @@ async def test_tc_iso_04_messages_and_citations_cannot_cross_users(test_user, te
                     other.add(Message(conversation_id=conversation_id, user_id=owner, role="user", content="hi"))
                     await other.flush()
         await other.rollback()
+
+
+async def _seed_document(owner_id, *, filename: str = "doc.pdf", visibility: str = "private") -> uuid.UUID:
+    doc_id = uuid.uuid4()
+    async with TestingSessionLocal() as session:
+        await configure_rls_context(session, owner_id, "user")
+        session.add(
+            Document(
+                id=doc_id,
+                user_id=owner_id,
+                filename=filename,
+                file_path=f"/tmp/{doc_id}.pdf",
+                mime_type="application/pdf",
+                file_size=128,
+                file_hash=uuid.uuid4().hex + uuid.uuid4().hex,
+                status="indexed",
+                visibility=visibility,
+            )
+        )
+        await session.commit()
+    return doc_id
+
+
+async def _seed_conversation_with_sources(
+    owner_id,
+    *,
+    sources: list[dict],
+    claims: list[dict] | None = None,
+    content: str = "Answer citing [1].",
+) -> uuid.UUID:
+    async with TestingSessionLocal() as session:
+        await configure_rls_context(session, owner_id, "user")
+        conv = Conversation(user_id=owner_id, title="Citation privacy test")
+        session.add(conv)
+        await session.flush()
+        session.add(
+            Message(
+                conversation_id=conv.id,
+                user_id=owner_id,
+                role="assistant",
+                content=content,
+                citations={"sources": sources},
+            )
+        )
+        await session.commit()
+        return conv.id
+
+
+@pytest.mark.asyncio
+async def test_tc_iso_04_stored_citation_dropped_when_document_deleted(test_user):
+    doc_id = await _seed_document(test_user.id, filename="deleted.pdf", visibility="private")
+    conv_id = await _seed_conversation_with_sources(
+        test_user.id,
+        sources=[
+            {
+                "marker": 1,
+                "document_id": str(doc_id),
+                "document_name": "deleted.pdf",
+                "text": "Sensitive excerpt",
+                "score": 0.91,
+            }
+        ],
+        claims=[{"text": "Claim from deleted doc [1].", "markers": [1], "supported": True, "score": 0.9}],
+    )
+
+    async with TestingSessionLocal() as session:
+        await configure_rls_context(session, test_user.id, "user")
+        doc = await session.get(Document, doc_id)
+        await session.delete(doc)
+        await session.commit()
+
+    async with TestingSessionLocal() as session:
+        detail = await conversation_store.get_conversation_detail(session, test_user.id, conv_id)
+        assert len(detail.messages) == 1
+        assert detail.messages[0].content == "Answer citing [1]."
+        assert detail.messages[0].sources == []
+
+
+@pytest.mark.asyncio
+async def test_tc_iso_04_stored_citation_dropped_when_other_user_unpublishes_document(test_user, test_user_2):
+    pub_doc_id = await _seed_document(test_user_2.id, filename="shared.pdf", visibility="public")
+    conv_id = await _seed_conversation_with_sources(
+        test_user.id,
+        sources=[
+            {
+                "marker": 1,
+                "document_id": str(pub_doc_id),
+                "document_name": "shared.pdf",
+                "text": "Previously public excerpt",
+                "score": 0.88,
+            }
+        ],
+        claims=[{"text": "Supported while public [1].", "markers": [1], "supported": True, "score": 0.88}],
+    )
+
+    # User A can see the citation while User B's document is public
+    async with TestingSessionLocal() as session:
+        detail = await conversation_store.get_conversation_detail(session, test_user.id, conv_id)
+        assert [s.document_id for s in detail.messages[0].sources] == [str(pub_doc_id)]
+
+    # Replace the public doc with a private doc under the same ID owned by test_user_2
+    # (visibility is immutable in-place via DB trigger, so delete + re-insert simulates unpublishing).
+    async with TestingSessionLocal() as session:
+        await configure_rls_context(session, test_user_2.id, "user")
+        doc = await session.get(Document, pub_doc_id)
+        await session.delete(doc)
+        await session.flush()
+        session.add(
+            Document(
+                id=pub_doc_id,
+                user_id=test_user_2.id,
+                filename="shared.pdf",
+                file_path=f"/tmp/{pub_doc_id}.pdf",
+                mime_type="application/pdf",
+                file_size=128,
+                file_hash=uuid.uuid4().hex + uuid.uuid4().hex,
+                status="indexed",
+                visibility="private",
+            )
+        )
+        await session.commit()
+
+    # User A's conversation detail now drops the unpublished citation and its claim
+    async with TestingSessionLocal() as session:
+        detail = await conversation_store.get_conversation_detail(session, test_user.id, conv_id)
+        assert detail.messages[0].sources == []
+
+
+@pytest.mark.asyncio
+async def test_tc_iso_04_live_answer_drops_foreign_private_citation(test_user, test_user_2):
+    own_doc_id = await _seed_document(test_user.id, filename="mine.pdf", visibility="private")
+    foreign_doc_id = await _seed_document(test_user_2.id, filename="theirs.pdf", visibility="private")
+
+    answer = ChatAnswer(
+        conversation_id=uuid.uuid4(),
+        message_id=uuid.uuid4(),
+        answer="Combined [1] and [2].",
+        sources=[
+            ChatSource(marker=1, document_id=str(own_doc_id), document_name="mine.pdf", text="Mine", score=0.9),
+            ChatSource(marker=2, document_id=str(foreign_doc_id), document_name="theirs.pdf", text="Theirs", score=0.9),
+        ],
+    )
+
+    async with TestingSessionLocal() as session:
+        filtered = await conversation_store.sanitize_answer_citations(session, test_user.id, answer)
+        assert [s.document_id for s in filtered.sources] == [str(own_doc_id)]
+
+
+@pytest.mark.asyncio
+async def test_tc_iso_04_internal_fields_stripped_from_citations(test_user):
+    doc_id = await _seed_document(test_user.id, filename="clean.pdf", visibility="private")
+    conv_id = await _seed_conversation_with_sources(
+        test_user.id,
+        sources=[
+            {
+                "marker": 1,
+                "document_id": str(doc_id),
+                "document_name": "clean.pdf",
+                "text": "Clean excerpt",
+                "score": 0.95,
+                "user_id": str(test_user.id),
+                "owner_id": str(test_user.id),
+                "storage_path": "/secret/path/clean.pdf",
+                "collection_name": "private_user_x",
+            }
+        ],
+    )
+
+    async with TestingSessionLocal() as session:
+        detail = await conversation_store.get_conversation_detail(session, test_user.id, conv_id)
+        dumped = detail.messages[0].sources[0].model_dump(mode="json")
+        for forbidden in ("user_id", "owner_id", "storage_path", "collection_name"):
+            assert forbidden not in dumped
+
+        live_answer = ChatAnswer(
+            conversation_id=conv_id,
+            message_id=uuid.uuid4(),
+            answer="Clean [1].",
+            sources=[ChatSource(marker=1, document_id=str(doc_id), document_name="clean.pdf", text="Clean", score=0.95)],
+        )
+        filtered = await conversation_store.sanitize_answer_citations(session, test_user.id, live_answer)
+        rows = conversation_store.build_citation_rows(live_answer.message_id, test_user.id, filtered)
+        assert str(rows[0].document_id) == str(doc_id)
 
 
 @pytest.mark.asyncio

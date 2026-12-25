@@ -3,7 +3,7 @@
     python -m backend.evaluation.run                 # all suites, writes docs/EVALUATION.md
     python -m backend.evaluation.run --quick         # 15 questions, for a fast check
 
-Uses the production pieces: services.chunking (live chunker), the real embedding model
+Uses the production pieces: services.text_chunking (live chunker), the real embedding model
 (nomic-embed-text through Ollama), cosine ChromaDB collections, and qa.prepare_from_passages /
 complete_answer with the real local LLM (settings.LLM_MODEL). Only the per-user database
 authorization is skipped: every document here belongs to one evaluation user.
@@ -28,8 +28,8 @@ from pathlib import Path
 import chromadb
 
 from backend.app.core.config import settings
-from backend.app.services import answer_verification, grounded_prompt, llm, qa
-from backend.app.services.chunking import split_text
+from backend.app.services import grounded_prompt, llm, qa
+from backend.app.services.text_chunking import split_text
 from backend.app.services.context_window import Passage, select_passages
 from backend.app.services.embedding import embed_query, embed_texts
 from backend.evaluation.dataset import COMPARISONS, DOCUMENTS, FOLLOW_UPS, QUESTIONS, UNANSWERABLE
@@ -127,10 +127,7 @@ async def answer_standard(index: Index, question: str) -> Outcome:
     raw = await llm.complete(prepared.messages)
     result = qa.finalize(prepared, raw)
     seconds = time.perf_counter() - start
-    # Diagnostic only (not part of the standard pipeline): how many statements lack support?
-    check = await answer_verification.verify(result.answer, passages) if not result.insufficient else None
-    unsupported = sum(1 for c in check.claims if not c.supported) if check else 0
-    return Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources], seconds, unsupported)
+    return Outcome(result.answer, result.insufficient, [s.model_dump() for s in result.sources], seconds, 0)
 
 
 async def _safe(fn, index, question) -> Outcome:

@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import WorkspaceSidebar from '../components/WorkspaceSidebar';
 import AccountModal from '../components/AccountModal';
 import { useToast } from '../components/Toast';
@@ -78,7 +78,6 @@ function readSnowSetting(): boolean {
 export default function AppLayout() {
   const { user } = useSession();
   const navigate = useNavigate();
-  const location = useLocation();
   const [searchParams] = useSearchParams();
   const toast = useToast();
 
@@ -354,10 +353,9 @@ export default function AppLayout() {
             <Outlet context={outletContext} />
           </div>
           {/* Flakes fall behind the page; only the snow cap and snowballs are in front.
-              Neither takes clicks. The snow is calmer everywhere except a new chat. */}
+              Neither takes clicks. Around text the flakes are blurry and faint. */}
           {snowOn && (
             <Snowfall
-              calm={location.pathname !== '/chat' || Boolean(activeConversationId)}
               backClassName="pointer-events-none absolute inset-0 z-0"
               className="pointer-events-none absolute inset-0 z-30"
             />

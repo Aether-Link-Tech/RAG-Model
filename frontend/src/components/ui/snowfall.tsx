@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 
 // Soft falling snow for the workspace pages, drawn on two canvases:
 // - the back one holds the falling flakes. It sits behind the page, so flakes
-//   never cover text, cards or buttons.
+//   never cover text, cards or buttons. Around text (`softSelector`) they are
+//   also blurry and faint, so reading stays easy.
 // - the front one holds the snow cap on the chat input and the snowballs.
 // - Falling flakes settle on top of the chat input box (`pileSelector`) and
 //   slowly build up a cap of snow, like real snow.
@@ -25,8 +26,8 @@ export interface SnowfallProps {
   pileSelector?: string;
   /** Allow rolling, making and throwing snowballs with the mouse. */
   snowballs?: boolean;
-  /** Fewer and fainter flakes, for pages where people read. */
-  calm?: boolean;
+  /** CSS selector of the parts people read: flakes there are blurry and faint. */
+  softSelector?: string;
   /** Class of the front canvas (snow cap and snowballs). */
   className?: string;
   /** Class of the back canvas (falling flakes). */
@@ -42,8 +43,6 @@ interface Flake {
   phase: number;
   alpha: number;
   sticks: boolean;
-  /** 0 to 1: flakes with a high rank fade away on calm pages. */
-  rank: number;
 }
 
 type BallState = 'resting' | 'held' | 'flying';
@@ -58,6 +57,17 @@ interface Ball {
   state: BallState;
   bounces: number;
   spin: number;
+  /** Uneven outline: how far each point sits from a true circle (1 = on it). */
+  shape: number[];
+  /** Small dents on the surface: angle, distance from the center, size. */
+  dents: { angle: number; distance: number; size: number }[];
+}
+
+interface Zone {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 interface Bit {
@@ -130,6 +140,63 @@ export function ballRadius(volume: number): number {
   return Math.min(BALL_MAX_R, Math.sqrt(Math.max(0, volume) / Math.PI));
 }
 
+const BALL_POINTS = 34;
+
+/** A random, uneven snowball surface: wide lumps, small bumps and a few dents. */
+export function ballSurface(): Pick<Ball, 'shape' | 'dents'> {
+  const waves = [2, 3, 5].map((count) => ({
+    count,
+    phase: Math.random() * Math.PI * 2,
+    size: (0.03 + Math.random() * 0.03) / Math.sqrt(count),
+  }));
+  const shape = Array.from({ length: BALL_POINTS }, (_, i) => {
+    const angle = (i / BALL_POINTS) * Math.PI * 2;
+    const lumps = waves.reduce((sum, w) => sum + Math.sin(angle * w.count + w.phase) * w.size, 0);
+    return 1 + lumps + (Math.random() - 0.5) * 0.1;
+  });
+  const dents = Array.from({ length: 11 }, () => ({
+    angle: Math.random() * Math.PI * 2,
+    distance: Math.sqrt(Math.random()) * 0.85,
+    size: 0.1 + Math.random() * 0.14,
+  }));
+  return { shape, dents };
+}
+
+/** Draw the uneven outline of a ball as one smooth closed line. */
+function traceBall(ctx: CanvasRenderingContext2D, b: Pick<Ball, 'x' | 'y' | 'spin' | 'shape'>, r: number) {
+  const count = b.shape.length;
+  const point = (i: number) => {
+    const angle = ((i % count) / count) * Math.PI * 2 + b.spin;
+    const distance = r * b.shape[i % count];
+    return { x: b.x + Math.cos(angle) * distance, y: b.y + Math.sin(angle) * distance };
+  };
+  ctx.beginPath();
+  for (let i = 0; i < count; i += 1) {
+    const from = point(i);
+    const to = point(i + 1);
+    const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    if (i === 0) {
+      const before = point(count - 1);
+      ctx.moveTo((before.x + from.x) / 2, (before.y + from.y) / 2);
+    }
+    ctx.quadraticCurveTo(from.x, from.y, middle.x, middle.y);
+  }
+  ctx.closePath();
+}
+
+const SOFT_EDGE = 70; // px over which the snow turns from normal to blurry
+
+/** 0 in the open, 1 inside a text area, and in between close to its edge. */
+export function softnessAt(zones: Zone[], x: number, y: number): number {
+  let soft = 0;
+  for (const z of zones) {
+    const dx = Math.max(z.left - x, 0, x - z.right);
+    const dy = Math.max(z.top - y, 0, y - z.bottom);
+    soft = Math.max(soft, 1 - Math.hypot(dx, dy) / SOFT_EDGE);
+  }
+  return soft;
+}
+
 /** Colors for the current theme: white snow on dark, white snow with an outline on light. */
 function paletteFor(dark: boolean) {
   return dark
@@ -140,6 +207,7 @@ function paletteFor(dark: boolean) {
         grain: 'rgba(0, 0, 0, 0.09)',
         outline: null as string | null,
         shadow: 'rgba(0, 0, 0, 0.35)',
+        dent: 'rgba(0, 0, 0, 0.13)',
       }
     : {
         flake: '120, 136, 160',
@@ -148,6 +216,7 @@ function paletteFor(dark: boolean) {
         grain: 'rgba(100, 116, 139, 0.10)',
         outline: 'rgba(100, 116, 139, 0.45)',
         shadow: 'rgba(15, 23, 42, 0.16)',
+        dent: 'rgba(71, 85, 105, 0.18)',
       };
 }
 
@@ -165,8 +234,8 @@ function makeFlakeSprite(color: string): HTMLCanvasElement | null {
   const half = SPRITE / 2;
   const soft = g.createRadialGradient(half, half, 0, half, half, half);
   soft.addColorStop(0, `rgba(${color}, 1)`);
-  soft.addColorStop(0.3, `rgba(${color}, 0.7)`);
-  soft.addColorStop(0.65, `rgba(${color}, 0.2)`);
+  soft.addColorStop(0.45, `rgba(${color}, 0.85)`);
+  soft.addColorStop(0.75, `rgba(${color}, 0.3)`);
   soft.addColorStop(1, `rgba(${color}, 0)`);
   g.fillStyle = soft;
   g.fillRect(0, 0, SPRITE, SPRITE);
@@ -179,20 +248,19 @@ function makeFlake(width: number, height: number, anywhere: boolean): Flake {
   const depth = Math.random();
   const near = depth > 0.92;
   const middle = !near && depth > 0.6;
-  const r = near ? 5 + Math.random() * 3 : middle ? 2.6 + Math.random() * 1.4 : 1.5 + Math.random() * 1.1;
-  const alpha = near ? 0.13 + Math.random() * 0.09 : middle ? 0.45 + Math.random() * 0.25 : 0.32 + Math.random() * 0.25;
+  const r = near ? 4.5 + Math.random() * 2.5 : middle ? 2.6 + Math.random() * 1.4 : 1.4 + Math.random() * 1;
+  const alpha = near ? 0.3 + Math.random() * 0.15 : middle ? 0.7 + Math.random() * 0.25 : 0.5 + Math.random() * 0.3;
   return {
     x: Math.random() * width,
     y: anywhere ? Math.random() * height : -r * 2,
     r,
     // Bigger flakes fall a little faster, like real snow seen up close.
-    vy: 14 + r * 6 + Math.random() * 8,
+    vy: 22 + r * 9 + Math.random() * 12,
     sway: 8 + Math.random() * 16,
     phase: Math.random() * Math.PI * 2,
     alpha,
     // Some flakes settle on the chat input, the rest drift behind it.
     sticks: !near && Math.random() < 0.7,
-    rank: Math.random(),
   };
 }
 
@@ -213,20 +281,17 @@ function makeGrain(color: string): HTMLCanvasElement | null {
 }
 
 export function Snowfall({
-  density = 0.9,
-  maxFlakes = 140,
+  density = 2.2,
+  maxFlakes = 280,
   speed = 1,
   pileSelector = '.ws-composer',
   snowballs = true,
-  calm = false,
+  softSelector = '.ws-chat__col, .ws-allchats, [data-snow-soft]',
   className,
   backClassName,
 }: SnowfallProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const backRef = useRef<HTMLCanvasElement | null>(null);
-  // Read by the drawing loop, so changing page never restarts the snow.
-  const calmRef = useRef(calm);
-  calmRef.current = calm;
   const [enabled, setEnabled] = useState(() => !prefersReducedMotion());
 
   // Follow the reduce-motion setting if the user changes it while the page is open.
@@ -258,7 +323,7 @@ export function Snowfall({
     let tick = 0;
     let colors = paletteFor(isDarkTheme());
     let sprite = makeFlakeSprite(colors.flake);
-    let calmness = calmRef.current ? 1 : 0;
+    let zones: Zone[] = [];
     let grain = makeGrain(colors.grain);
     let grainPattern: CanvasPattern | null = grain ? ctx.createPattern(grain, 'repeat') : null;
 
@@ -305,6 +370,23 @@ export function Snowfall({
       if (flakes.length > target) flakes = flakes.slice(0, target);
       while (flakes.length < target) flakes.push(makeFlake(width, height, true));
       updatePile();
+    };
+
+    // Where the text is right now. Scrolling moves it, so this is asked often.
+    const updateZones = () => {
+      zones = [];
+      if (!area || !softSelector) return;
+      const origin = canvas.getBoundingClientRect();
+      area.querySelectorAll(softSelector).forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 1 || rect.height < 1) return;
+        zones.push({
+          left: rect.left - origin.left,
+          top: rect.top - origin.top,
+          right: rect.right - origin.left,
+          bottom: rect.bottom - origin.top,
+        });
+      });
     };
 
     // ---- the snow cap on the chat input -------------------------------------
@@ -485,10 +567,7 @@ export function Snowfall({
     const drawBall = (b: Ball) => {
       const r = ballRadius(b.volume);
       if (r < BALL_MIN_R) return;
-      const path = () => {
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-      };
+      const path = () => traceBall(ctx, b, r);
       ctx.save();
       ctx.shadowColor = colors.shadow;
       ctx.shadowBlur = 8;
@@ -505,12 +584,27 @@ export function Snowfall({
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(b.spin);
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        traceBall(ctx, { x: 0, y: 0, spin: 0, shape: b.shape }, r);
         ctx.fillStyle = grainPattern;
         ctx.fill();
         ctx.restore();
       }
+      // Soft dents that turn with the ball, so it looks packed by hand.
+      ctx.save();
+      path();
+      ctx.clip();
+      for (const dent of b.dents) {
+        const angle = dent.angle + b.spin;
+        const x = b.x + Math.cos(angle) * dent.distance * r;
+        const y = b.y + Math.sin(angle) * dent.distance * r;
+        const size = dent.size * r;
+        const hollow = ctx.createRadialGradient(x, y, 0, x, y, size);
+        hollow.addColorStop(0, colors.dent);
+        hollow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = hollow;
+        ctx.fillRect(x - size, y - size, size * 2, size * 2);
+      }
+      ctx.restore();
       if (colors.outline) {
         path();
         ctx.strokeStyle = colors.outline;
@@ -593,7 +687,7 @@ export function Snowfall({
       // One snowball at a time near the mouse.
       if (balls.some((b) => b.state === 'resting' && Math.abs(b.x - x) < ballRadius(b.volume) + 160)) return;
       const side = Math.sign(mvx);
-      addBall({ x: x + side * 4, y, vx: side * Math.min(600, Math.abs(mvx)), vy: 0, volume: 40, state: 'resting', bounces: 0, spin: 0 });
+      addBall({ x: x + side * 4, y, vx: side * Math.min(600, Math.abs(mvx)), vy: 0, volume: 40, state: 'resting', bounces: 0, spin: 0, ...ballSurface() });
     };
 
     // A ball on the snow: roll on, slow down, pick up snow, fall off at the ends.
@@ -641,8 +735,7 @@ export function Snowfall({
       if (pile && tick % 6 === 0) smoothPile(pile);
       ctx.clearRect(0, 0, bufferW, bufferH);
       backCtx.clearRect(0, 0, bufferW, bufferH);
-      // Fade slowly between the normal and the calm snowfall.
-      calmness += ((calmRef.current ? 1 : 0) - calmness) * Math.min(1, dt * 2);
+      if (tick % 10 === 1) updateZones();
 
       // Falling flakes, behind the page.
       for (const f of flakes) {
@@ -652,7 +745,7 @@ export function Snowfall({
         if (pile && f.sticks) {
           const top = surfaceAt(pile, x);
           if (top !== null && f.y + f.r >= top && f.y - f.vy * speed * dt <= top + 2) {
-            addToPile(pile, x, f.r * FLAKE_SNOW * 0.55, 6);
+            addToPile(pile, x, f.r * FLAKE_SNOW * 0.4, 6);
             Object.assign(f, makeFlake(width, height, false));
             continue;
           }
@@ -661,10 +754,12 @@ export function Snowfall({
           Object.assign(f, makeFlake(width, height, false));
           continue;
         }
-        const fade = f.rank > 0.6 ? 1 - calmness : 1 - calmness * 0.5;
-        if (!sprite || fade <= 0.01) continue;
-        backCtx.globalAlpha = f.alpha * fade;
-        backCtx.drawImage(sprite, x - f.r, f.y - f.r, f.r * 2, f.r * 2);
+        if (!sprite) continue;
+        // Near text the same flake is bigger and fainter, which reads as blur.
+        const soft = softnessAt(zones, x, f.y);
+        const size = f.r * (1 + soft * 0.8);
+        backCtx.globalAlpha = f.alpha * (1 - soft * 0.8);
+        backCtx.drawImage(sprite, x - size, f.y - size, size * 2, size * 2);
       }
 
       if (pile) drawPile(pile);
@@ -761,7 +856,7 @@ export function Snowfall({
         held = hit;
         holdingNew = false;
       } else if (canStartSnowball(target, area)) {
-        held = { x, y, vx: 0, vy: 0, volume: BALL_NEW_VOLUME, state: 'held', bounces: 0, spin: 0 };
+        held = { x, y, vx: 0, vy: 0, volume: BALL_NEW_VOLUME, state: 'held', bounces: 0, spin: 0, ...ballSurface() };
         holdingNew = true;
         addBall(held);
       } else {
@@ -843,7 +938,7 @@ export function Snowfall({
       window.removeEventListener('pointercancel', onPointerUp);
       document.documentElement.removeEventListener('pointerleave', onPointerLeave);
     };
-  }, [enabled, density, maxFlakes, speed, pileSelector, snowballs]);
+  }, [enabled, density, maxFlakes, speed, pileSelector, softSelector, snowballs]);
 
   if (!enabled) return null;
   return (

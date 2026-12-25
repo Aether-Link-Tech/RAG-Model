@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Snowfall, ballRadius, canStartSnowball } from './snowfall';
+import { Snowfall, ballRadius, ballSurface, canStartSnowball, softnessAt } from './snowfall';
 
 function mockReducedMotion(reduce: boolean) {
   vi.stubGlobal(
@@ -82,5 +82,26 @@ describe('ballRadius', () => {
     expect(ballRadius(0)).toBe(0);
     expect(ballRadius(Math.PI * 100)).toBeCloseTo(10);
     expect(ballRadius(1e9)).toBe(30);
+  });
+});
+
+describe('ballSurface', () => {
+  it('makes a rough ball that is still close to round, and different every time', () => {
+    const { shape } = ballSurface();
+    expect(Math.min(...shape)).toBeGreaterThan(0.7);
+    expect(Math.max(...shape)).toBeLessThan(1.3);
+    expect(Math.max(...shape) - Math.min(...shape)).toBeGreaterThan(0.03);
+    expect(ballSurface().shape).not.toEqual(shape);
+  });
+});
+
+describe('softnessAt', () => {
+  const zones = [{ left: 100, top: 100, right: 300, bottom: 200 }];
+
+  it('is soft over text, normal in the open and in between near the edge', () => {
+    expect(softnessAt(zones, 200, 150)).toBe(1);
+    expect(softnessAt(zones, 600, 150)).toBe(0);
+    expect(softnessAt(zones, 335, 150)).toBeCloseTo(0.5);
+    expect(softnessAt([], 200, 150)).toBe(0);
   });
 });

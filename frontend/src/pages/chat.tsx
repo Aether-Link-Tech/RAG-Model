@@ -21,6 +21,7 @@ import {
   Snowflake,
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
+import ChatMenu from '../components/ChatMenu';
 import ChatWelcome from '../components/ChatWelcome';
 import ThemeToggle from '../components/ThemeToggle';
 import { useChatOrganizer } from '../hooks/useChatOrganizer';
@@ -374,6 +375,7 @@ export default function ChatPage() {
   }
 
   const isStreaming = turns.some((t) => t.pending);
+  const openChat = conversationId ? outlet?.conversations?.find((c) => c.id === conversationId) : undefined;
 
   return (
     <div className="ws-chat" style={previewWidth ? { paddingRight: previewWidth } : undefined}>
@@ -390,6 +392,15 @@ export default function ChatPage() {
             <PanelLeft size={16} />
           </button>
           <span className="ws-topbar__title">{(conversationId && titles[conversationId]) || title}</span>
+          {openChat && (
+            <ChatMenu
+              key={openChat.id}
+              inTitle
+              chat={openChat}
+              userId={user?.id}
+              onDelete={(id) => outlet?.requestDeleteConversation?.(id)}
+            />
+          )}
         </div>
         <div className="ws-topbar__actions">
           {outlet?.toggleSnow && (

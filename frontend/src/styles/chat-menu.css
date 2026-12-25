@@ -37,6 +37,25 @@
   }
 }
 
+.chat-menu__trigger--title {
+  width: 30px;
+  height: 30px;
+  opacity: 1;
+}
+
+/* With an icon in front, the text fills the middle. */
+.chat-menu--icons .chat-menu__item {
+  gap: 11px;
+}
+
+.chat-menu--icons .chat-menu__item > span {
+  flex: 1;
+}
+
+.chat-menu--icons .chat-menu__item:not(.chat-menu__item--danger) > svg:first-child {
+  color: var(--ws-text-secondary);
+}
+
 .ws-thread-row.is-menu-open {
   background: var(--ws-hover);
 }

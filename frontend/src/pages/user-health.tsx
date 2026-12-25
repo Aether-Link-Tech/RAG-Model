@@ -292,7 +292,7 @@ export default function UserHealthPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
         <p className="text-sm text-muted-foreground fade-up">
           Account status, documents, and storage for every user. Quarantined accounts are highlighted.
         </p>

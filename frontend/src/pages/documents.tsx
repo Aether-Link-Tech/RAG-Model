@@ -467,7 +467,7 @@ export default function DocumentsPage() {
           }
         />
 
-      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 pb-12 sm:px-6 lg:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 pb-12 sm:px-6 lg:px-8">
 
         {/* Workspace overview strip */}
         <section className="space-y-3" aria-label="Document summary">

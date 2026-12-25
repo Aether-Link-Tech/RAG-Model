@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { DropdownMenu } from 'radix-ui';
-import { Check, ChevronRight, Delete, MoreHorizontal, Plus } from 'lucide-react';
+import { Check, ChevronRight, Delete, Eye, EyeOff, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import NameDialog from './NameDialog';
 import { usePinnedChats } from '../hooks/usePinnedChats';
 import { CHAT_NAME_MAX, SECTION_NAME_MAX, useChatOrganizer } from '../hooks/useChatOrganizer';
@@ -12,10 +12,12 @@ interface ChatMenuProps {
   onDelete: (id: string) => void;
   /** True while the menu or one of its pop-ups is open. */
   onBusyChange?: (busy: boolean) => void;
+  /** Beside the open chat's name: always visible, with an icon on every option. */
+  inTitle?: boolean;
 }
 
 /** The "..." button of a chat: pin, unread, rename, move to section and delete. */
-export default function ChatMenu({ chat, userId, onDelete, onBusyChange }: ChatMenuProps) {
+export default function ChatMenu({ chat, userId, onDelete, onBusyChange, inTitle = false }: ChatMenuProps) {
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<'rename' | 'section' | null>(null);
   const { pinned, togglePin } = usePinnedChats(userId);
@@ -59,14 +61,14 @@ export default function ChatMenu({ chat, userId, onDelete, onBusyChange }: ChatM
     <>
       <DropdownMenu.Root open={open} onOpenChange={setOpen} modal={false}>
         <DropdownMenu.Trigger asChild>
-          <button type="button" className="chat-menu__trigger" aria-label={`Options for ${title}`}>
+          <button type="button" className={`chat-menu__trigger${inTitle ? ' chat-menu__trigger--title' : ''}`} aria-label={`Options for ${title}`}>
             <MoreHorizontal size={15} aria-hidden="true" />
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
-            className="chat-menu"
-            align="end"
+            className={`chat-menu${inTitle ? ' chat-menu--icons' : ''}`}
+            align={inTitle ? 'start' : 'end'}
             sideOffset={6}
             collisionPadding={10}
             onKeyDown={onKeyDown}
@@ -76,20 +78,24 @@ export default function ChatMenu({ chat, userId, onDelete, onBusyChange }: ChatM
             }}
           >
             <DropdownMenu.Item className="chat-menu__item" onSelect={pin}>
+              {inTitle && (isPinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />)}
               <span>{isPinned ? 'Unpin' : 'Pin'}</span>
               <kbd>P</kbd>
             </DropdownMenu.Item>
             <DropdownMenu.Item className="chat-menu__item" onSelect={toggleUnread}>
+              {inTitle && (isUnread ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />)}
               <span>{isUnread ? 'Mark as read' : 'Mark as unread'}</span>
               <kbd>U</kbd>
             </DropdownMenu.Item>
             <DropdownMenu.Item className="chat-menu__item" onSelect={rename}>
+              {inTitle && <Pencil size={15} aria-hidden="true" />}
               <span>Rename</span>
               <kbd>R</kbd>
             </DropdownMenu.Item>
             <DropdownMenu.Separator className="chat-menu__line" />
             <DropdownMenu.Sub>
               <DropdownMenu.SubTrigger className="chat-menu__item">
+                {inTitle && <FolderInput size={15} aria-hidden="true" />}
                 <span>Move to section</span>
                 <ChevronRight size={14} aria-hidden="true" />
               </DropdownMenu.SubTrigger>
@@ -120,6 +126,7 @@ export default function ChatMenu({ chat, userId, onDelete, onBusyChange }: ChatM
             </DropdownMenu.Sub>
             <DropdownMenu.Separator className="chat-menu__line" />
             <DropdownMenu.Item className="chat-menu__item chat-menu__item--danger" onSelect={remove}>
+              {inTitle && <Trash2 size={15} aria-hidden="true" />}
               <span>Delete</span>
               <Delete size={14} aria-hidden="true" />
             </DropdownMenu.Item>

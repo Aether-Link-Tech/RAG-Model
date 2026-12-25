@@ -405,7 +405,7 @@ export default function ChromaDbAdminPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
         <p className="text-sm text-muted-foreground fade-up">
           Browse, inspect, filter, export, and manage public and private vector documents.
         </p>

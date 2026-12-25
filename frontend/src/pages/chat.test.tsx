@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -231,6 +231,12 @@ describe('redesigned chat workspace', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Saved Thread' }));
     expect(await screen.findByText('Saved question')).toBeInTheDocument();
     expect(screen.getByText('Saved answer')).toBeInTheDocument();
+
+    // The open chat has its own menu beside its name at the top.
+    const topBar = within(document.querySelector<HTMLElement>('.ws-topbar')!);
+    await userEvent.click(topBar.getByRole('button', { name: 'Options for Saved Thread' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /delete/i }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Saved Thread');
   });
 
   it('shows Open document (p. 2) for owned PDF citations and keeps non-owner public citations passage-only', async () => {

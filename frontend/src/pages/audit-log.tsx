@@ -200,7 +200,7 @@ export default function AuditLogPage() {
         }
       />
 
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
         <p className="text-sm text-muted-foreground fade-up">
           Rejected uploads, blocked downloads, sign-ins, and denied actions. Entries are kept for 90 days.
         </p>

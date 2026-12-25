@@ -9,6 +9,7 @@ const ragUrlEl = document.getElementById("ragUrl");
 const ragTokenEl = document.getElementById("ragToken");
 const connectRagBtn = document.getElementById("connectRagBtn");
 const signInRagBtn = document.getElementById("signInRagBtn");
+const signOutRagBtn = document.getElementById("signOutRagBtn");
 const toggleTokenBtn = document.getElementById("toggleTokenBtn");
 const tokenBox = document.getElementById("tokenBox");
 const collectionSelect = document.getElementById("collectionSelect");
@@ -28,6 +29,13 @@ signInRagBtn.addEventListener("click", () => {
   const frontendUrl = ragFrontendUrlEl.value.trim().replace(/\/+$/, "");
   chrome.storage.local.set({ ragFrontendUrl: frontendUrl });
   chrome.tabs.create({ url: `${frontendUrl}/login` });
+});
+
+signOutRagBtn.addEventListener("click", async () => {
+  await chrome.storage.local.remove(["ragToken", "ragRefreshToken", "ragCollectionId"]);
+  ragTokenEl.value = "";
+  collectionSelect.innerHTML = '<option value="">Default (No collection)</option>';
+  ragStatusEl.textContent = "Signed out of RAG.";
 });
 
 // Priority 1: Check saved RAG session; Priority 2: Prompt Sign in to RAG

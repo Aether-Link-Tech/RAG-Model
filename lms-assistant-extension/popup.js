@@ -175,8 +175,22 @@ askBtn.addEventListener("click", async () => {
 });
 
 async function uploadPdfItem(item, collectionId) {
-  const pdfRes = await fetch(item.url, { credentials: "include" });
+  let pdfRes = await fetch(item.url, { credentials: "include" });
   if (!pdfRes.ok) throw new Error(`Moodle fetch failed (${pdfRes.status})`);
+
+  const contentType = pdfRes.headers.get("content-type") || "";
+  if (contentType.includes("text/html")) {
+    const html = await pdfRes.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const pluginLink = doc.querySelector('a[href*="pluginfile.php"], iframe[src*="pluginfile.php"], object[data*="pluginfile.php"]');
+    const directUrl = pluginLink?.href || pluginLink?.src || pluginLink?.data;
+    if (!directUrl) {
+      throw new Error("Could not find a direct PDF link on the Moodle resource page.");
+    }
+    pdfRes = await fetch(directUrl, { credentials: "include" });
+    if (!pdfRes.ok) throw new Error(`Moodle PDF fetch failed (${pdfRes.status})`);
+  }
+
   const blob = await pdfRes.blob();
   const filename = `${item.title.replace(/[\\/:*?"<>|]/g, "_")}.pdf`;
 

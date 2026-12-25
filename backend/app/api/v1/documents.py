@@ -121,6 +121,11 @@ ALLOWED_MIME_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".xml": "application/xml",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     # FR-084 / AL-344: images are read with OCR inside the parser sandbox.
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -131,6 +136,9 @@ VIEWABLE_MIME_TYPES = frozenset(
     {
         "application/pdf",
         "text/plain",
+        "text/markdown",
+        "text/csv",
+        "application/xml",
         "image/png",
         "image/jpeg",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

@@ -18,7 +18,7 @@ reach the app only through Caddy on HTTPS.
 
 | Service (container) | Tech | Host port | Role |
 |---|---|---|---|
-| `caddy` (`rag_caddy`) | Caddy 2.8 | 80 / 443 | HTTPS entry point (TLS 1.3, local certificate), forwards to the frontend; trusts `CF-Connecting-IP` only from local peers |
+| `caddy` (`rag_caddy`) | Caddy 2.8 | 80 / 443 | HTTPS entry point (TLS 1.3, local certificate), forwards to the frontend |
 | `frontend` (`rag_frontend`) | React 19 + Vite 8 + Tailwind 4, served by nginx | not published | Single-page app; nginx proxies `/api` to the backend |
 | `backend` (`rag_backend`) | FastAPI + Uvicorn, Python 3.11 | 8000 | REST API under `/api/v1`, runs migrations at start |
 | `worker` (`rag_worker`) | Celery (same image as backend) | – | Background document processing (scan, parse, OCR, chunk, embed) |
@@ -39,9 +39,7 @@ reach the app only through Caddy on HTTPS.
 
 ```mermaid
 flowchart LR
-    U([Browser]) -->|HTTPS| CF{{Cloudflare Tunnel<br/>optional, demos}}
-    CF --> CA[Caddy :443]
-    U -->|https://localhost| CA
+    U([Browser]) -->|https://localhost| CA[Caddy :443]
     CA --> FE[nginx + React SPA]
     FE -->|/api, Bearer JWT| API[FastAPI backend]
     U -.->|Google popup| FB[[Firebase Auth]]

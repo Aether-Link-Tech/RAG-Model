@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 
-// Soft falling snow drawn on a canvas over the workspace pages.
+// Soft falling snow for the workspace pages, drawn on two canvases:
+// - the back one holds the falling flakes. It sits behind the page, so flakes
+//   never cover text, cards or buttons.
+// - the front one holds the snow cap on the chat input and the snowballs.
 // - Falling flakes settle on top of the chat input box (`pileSelector`) and
 //   slowly build up a cap of snow, like real snow.
 // - Move the mouse along the snow to push it into a ball. Push it from either
@@ -22,7 +25,12 @@ export interface SnowfallProps {
   pileSelector?: string;
   /** Allow rolling, making and throwing snowballs with the mouse. */
   snowballs?: boolean;
+  /** Fewer and fainter flakes, for pages where people read. */
+  calm?: boolean;
+  /** Class of the front canvas (snow cap and snowballs). */
   className?: string;
+  /** Class of the back canvas (falling flakes). */
+  backClassName?: string;
 }
 
 interface Flake {
@@ -34,6 +42,8 @@ interface Flake {
   phase: number;
   alpha: number;
   sticks: boolean;
+  /** 0 to 1: flakes with a high rank fade away on calm pages. */
+  rank: number;
 }
 
 type BallState = 'resting' | 'held' | 'flying';
@@ -141,19 +151,48 @@ function paletteFor(dark: boolean) {
       };
 }
 
+/** Size of the soft flake picture that is scaled for every flake. */
+const SPRITE = 32;
+
+/** One soft, blurry flake. Drawing a picture is much cheaper than a live blur. */
+function makeFlakeSprite(color: string): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const sprite = document.createElement('canvas');
+  sprite.width = SPRITE;
+  sprite.height = SPRITE;
+  const g = sprite.getContext('2d');
+  if (!g) return null;
+  const half = SPRITE / 2;
+  const soft = g.createRadialGradient(half, half, 0, half, half, half);
+  soft.addColorStop(0, `rgba(${color}, 1)`);
+  soft.addColorStop(0.3, `rgba(${color}, 0.7)`);
+  soft.addColorStop(0.65, `rgba(${color}, 0.2)`);
+  soft.addColorStop(1, `rgba(${color}, 0)`);
+  g.fillStyle = soft;
+  g.fillRect(0, 0, SPRITE, SPRITE);
+  return sprite;
+}
+
 function makeFlake(width: number, height: number, anywhere: boolean): Flake {
-  const r = 0.8 + Math.random() * 2.2;
+  // Like real snow: many small far flakes, some in the middle, and a few close
+  // ones that are bigger but out of focus, so they are the faintest.
+  const depth = Math.random();
+  const near = depth > 0.92;
+  const middle = !near && depth > 0.6;
+  const r = near ? 5 + Math.random() * 3 : middle ? 2.6 + Math.random() * 1.4 : 1.5 + Math.random() * 1.1;
+  const alpha = near ? 0.13 + Math.random() * 0.09 : middle ? 0.45 + Math.random() * 0.25 : 0.32 + Math.random() * 0.25;
   return {
     x: Math.random() * width,
     y: anywhere ? Math.random() * height : -r * 2,
     r,
     // Bigger flakes fall a little faster, like real snow seen up close.
-    vy: 18 + r * 14 + Math.random() * 10,
-    sway: 6 + Math.random() * 14,
+    vy: 14 + r * 6 + Math.random() * 8,
+    sway: 8 + Math.random() * 16,
     phase: Math.random() * Math.PI * 2,
-    alpha: 0.35 + Math.random() * 0.5,
-    // Some flakes settle on the chat input, the rest drift over it.
-    sticks: Math.random() < 0.7,
+    alpha,
+    // Some flakes settle on the chat input, the rest drift behind it.
+    sticks: !near && Math.random() < 0.7,
+    rank: Math.random(),
   };
 }
 
@@ -179,9 +218,15 @@ export function Snowfall({
   speed = 1,
   pileSelector = '.ws-composer',
   snowballs = true,
+  calm = false,
   className,
+  backClassName,
 }: SnowfallProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backRef = useRef<HTMLCanvasElement | null>(null);
+  // Read by the drawing loop, so changing page never restarts the snow.
+  const calmRef = useRef(calm);
+  calmRef.current = calm;
   const [enabled, setEnabled] = useState(() => !prefersReducedMotion());
 
   // Follow the reduce-motion setting if the user changes it while the page is open.
@@ -197,7 +242,9 @@ export function Snowfall({
     if (!enabled) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
+    const back = backRef.current;
+    const backCtx = back?.getContext('2d');
+    if (!canvas || !ctx || !back || !backCtx) return;
     const area = canvas.parentElement;
 
     let width = 0;
@@ -210,6 +257,8 @@ export function Snowfall({
     let last = 0;
     let tick = 0;
     let colors = paletteFor(isDarkTheme());
+    let sprite = makeFlakeSprite(colors.flake);
+    let calmness = calmRef.current ? 1 : 0;
     let grain = makeGrain(colors.grain);
     let grainPattern: CanvasPattern | null = grain ? ctx.createPattern(grain, 'repeat') : null;
 
@@ -240,11 +289,14 @@ export function Snowfall({
         bufferW = needW;
         bufferH = needH;
         bufferDpr = dpr;
-        canvas.width = Math.floor(bufferW * dpr);
-        canvas.height = Math.floor(bufferH * dpr);
-        canvas.style.width = `${bufferW}px`;
-        canvas.style.height = `${bufferH}px`;
+        for (const layer of [canvas, back]) {
+          layer.width = Math.floor(bufferW * dpr);
+          layer.height = Math.floor(bufferH * dpr);
+          layer.style.width = `${bufferW}px`;
+          layer.style.height = `${bufferH}px`;
+        }
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        backCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       // Flakes outside a narrower area move back inside it.
       for (const f of flakes) if (f.x > width) f.x = Math.random() * width;
@@ -588,8 +640,11 @@ export function Snowfall({
       updatePile();
       if (pile && tick % 6 === 0) smoothPile(pile);
       ctx.clearRect(0, 0, bufferW, bufferH);
+      backCtx.clearRect(0, 0, bufferW, bufferH);
+      // Fade slowly between the normal and the calm snowfall.
+      calmness += ((calmRef.current ? 1 : 0) - calmness) * Math.min(1, dt * 2);
 
-      // Falling flakes.
+      // Falling flakes, behind the page.
       for (const f of flakes) {
         f.y += f.vy * speed * dt;
         f.phase += dt * 0.8;
@@ -597,7 +652,7 @@ export function Snowfall({
         if (pile && f.sticks) {
           const top = surfaceAt(pile, x);
           if (top !== null && f.y + f.r >= top && f.y - f.vy * speed * dt <= top + 2) {
-            addToPile(pile, x, f.r * FLAKE_SNOW * 0.75, 6);
+            addToPile(pile, x, f.r * FLAKE_SNOW * 0.55, 6);
             Object.assign(f, makeFlake(width, height, false));
             continue;
           }
@@ -606,10 +661,10 @@ export function Snowfall({
           Object.assign(f, makeFlake(width, height, false));
           continue;
         }
-        ctx.beginPath();
-        ctx.arc(x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${colors.flake}, ${f.alpha})`;
-        ctx.fill();
+        const fade = f.rank > 0.6 ? 1 - calmness : 1 - calmness * 0.5;
+        if (!sprite || fade <= 0.01) continue;
+        backCtx.globalAlpha = f.alpha * fade;
+        backCtx.drawImage(sprite, x - f.r, f.y - f.r, f.r * 2, f.r * 2);
       }
 
       if (pile) drawPile(pile);
@@ -757,6 +812,7 @@ export function Snowfall({
     // Switch colors with the light and dark theme.
     const themeObserver = new MutationObserver(() => {
       colors = paletteFor(isDarkTheme());
+      sprite = makeFlakeSprite(colors.flake);
       grain = makeGrain(colors.grain);
       grainPattern = grain ? ctx.createPattern(grain, 'repeat') : null;
     });
@@ -790,7 +846,12 @@ export function Snowfall({
   }, [enabled, density, maxFlakes, speed, pileSelector, snowballs]);
 
   if (!enabled) return null;
-  return <canvas ref={canvasRef} aria-hidden="true" data-testid="snowfall" className={className} />;
+  return (
+    <>
+      <canvas ref={backRef} aria-hidden="true" data-testid="snowfall-back" className={backClassName} />
+      <canvas ref={canvasRef} aria-hidden="true" data-testid="snowfall" className={className} />
+    </>
+  );
 }
 
 export default Snowfall;

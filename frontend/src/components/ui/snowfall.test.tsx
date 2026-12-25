@@ -29,6 +29,15 @@ describe('Snowfall', () => {
     expect(canvas).toHaveClass('pointer-events-none');
   });
 
+  it('keeps the falling flakes on their own canvas behind the page', () => {
+    mockReducedMotion(false);
+    render(<Snowfall className="z-30" backClassName="z-0" />);
+    const back = screen.getByTestId('snowfall-back');
+    expect(back).toHaveClass('z-0');
+    expect(back).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByTestId('snowfall')).not.toHaveClass('z-0');
+  });
+
   it('shows no snow when the user asks to reduce motion', () => {
     mockReducedMotion(true);
     render(<Snowfall />);

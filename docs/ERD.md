@@ -4,8 +4,8 @@ Aether Link stores relational data in **PostgreSQL 17**: 14 application tables p
 
 | Checked against | Value |
 |---|---|
-| Branch | `develop` (commit `6036313`, 24 Dec 2026) |
-| Migration head | `e7f3b1c9a2d4` (wipe keeps a security quarantine, FR-073 / AL-263) |
+| Branch | `develop` (commit `7609ed2`, 25 Dec 2026) |
+| Migration head | `a6c2e9f4b8d1` (per-user storage limit, FR-085 / AL-351) |
 | Sources | SQLAlchemy models in `backend/app/models/`, the migrations in `backend/alembic/versions/`, and the live database's foreign keys and CHECK constraints (read 25 Dec 2026) |
 | Last updated | 25 Dec 2026 |
 
@@ -45,6 +45,7 @@ erDiagram
         varchar status "active / quarantined"
         int wipe_epoch "bumped by every wipe"
         bool wipe_in_progress "wipe holds its own quarantine"
+        bigint storage_limit_bytes "nullable, admin-set storage limit"
         bool is_deleted "soft delete"
         timestamptz created_at
     }
@@ -200,6 +201,7 @@ erDiagram
 |---|---|---|
 | users | `ix_users_email`, `firebase_uid` unique | One account per email and per Google account |
 | users | `check_user_role`, `check_user_status` | role ∈ admin/user; status ∈ active/quarantined |
+| users | `ck_users_storage_limit_positive` | `storage_limit_bytes` is NULL (default limit) or > 0 |
 | documents | `uq_documents_private_user_hash` | UNIQUE (user_id, file_hash) WHERE private: per-user duplicate check |
 | documents | `uq_documents_public_hash` | UNIQUE (file_hash) WHERE public: global duplicate check |
 | documents | `ck_documents_showcase_public` | showcase only on public documents |
@@ -272,6 +274,7 @@ narrow job that RLS would otherwise block; each checks the caller's `app.user_id
 | 23 | `c4d8e2f1a903` | 16 Dec | `users.firebase_uid`, nullable `hashed_password` (Google sign-in) |
 | 24 | `d5e1a7c3b9f2` | 19 Dec | `scanning` / `rejected` statuses, `staged_at` (FR-091) |
 | 25 | `e8b4c2d6f1a7` | 20 Dec | safe preview copy columns (FR-091 / AL-376) |
-| 26 | `e7f3b1c9a2d4` | 21 Dec | `users.wipe_in_progress`; wipe keeps a security quarantine (AL-263) — **head** |
+| 26 | `e7f3b1c9a2d4` | 21 Dec | `users.wipe_in_progress`; wipe keeps a security quarantine (AL-263) |
+| 27 | `a6c2e9f4b8d1` | 22 Dec | `users.storage_limit_bytes`, admin-set storage limit (FR-085 / AL-351) — **head** |
 
 CI checks there is exactly one head (`backend/tests/test_alembic_single_head.py`).

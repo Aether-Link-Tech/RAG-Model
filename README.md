@@ -1,6 +1,6 @@
 # Aether Link — Secure Document Intelligence & Context-Aware RAG
 
-> **Team:** Aether Link (Jira project `AL`) · **Branch documented:** `develop` (`6036313`, 24 Dec 2026, end of Sprint 4)
+> **Team:** Aether Link (Jira project `AL`) · **Branch documented:** `develop` (`7609ed2`, 25 Dec 2026, end of Sprint 4)
 > **Repository:** `Aether-Nova-Dev/RAG-Model`
 
 Aether Link lets each user upload their own documents and ask questions about them. Answers cite the
@@ -17,7 +17,7 @@ enforced by PostgreSQL row-level security as well as by the API.
 | Area | Features |
 |---|---|
 | **Accounts** | Google Sign-In (Firebase) exchanged for our own JWT session; roles `user` / `admin`; guests on the landing page |
-| **Documents** | Upload PDF, DOCX, TXT, PNG, JPG (≤ 25 MB, batches of 10); private or public; collections; re-index, retry, publish, delete; safe in-browser viewer; owner-only download |
+| **Documents** | Upload PDF, DOCX, TXT, PNG, JPG (≤ 1 GB each, batches of 10); private or public; collections; re-index, retry, publish, delete; safe in-browser viewer; owner-only download |
 | **Processing** | Staged upload → ClamAV scan → sandboxed parsing → OCR of images → near-duplicate check → 400-token chunks → embeddings → ChromaDB + PostgreSQL |
 | **Search** | Semantic, keyword (BM25) and hybrid search with filters, relevance threshold, optional re-ranking, search-as-you-type |
 | **Chat** | Streamed answers with `[n]` citations, highlighted evidence, follow-ups with conversation memory, `@file` targeting, document comparisons, voice dictation |
@@ -134,7 +134,7 @@ pull request to `develop` and `main`.
 
 ## Database
 
-PostgreSQL 17, 14 tables, Alembic head **`e7f3b1c9a2d4`**. The app connects as the non-superuser
+PostgreSQL 17, 14 tables, Alembic head **`a6c2e9f4b8d1`**. The app connects as the non-superuser
 `rag_app` role; migrations run as `postgres`.
 
 ![ERD](docs/erd/01_ERD_database.png)
@@ -160,7 +160,7 @@ RAG-Model/
 ├── backend/
 │   ├── Dockerfile
 │   ├── requirements.txt
-│   ├── alembic.ini, alembic/versions/       # 26 migrations
+│   ├── alembic.ini, alembic/versions/       # 27 migrations
 │   ├── app/
 │   │   ├── main.py                          # FastAPI app, /api/health
 │   │   ├── api/deps.py                      # CurrentUser, AdminUser, DbSession (JWT + RLS binding)

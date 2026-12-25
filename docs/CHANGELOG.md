@@ -91,7 +91,7 @@ git log develop --merges --first-parent --format='%cs %s%n%b'
 | 2026-11-28 | #59 | Retry for failed documents |
 | 2026-11-26 | #58 | Presentation slides |
 | 2026-11-26 | #57 | Per-user health dashboard (FR-076 / AL-273) |
-| 2026-11-26 | #56 | Cloudflare Tunnel: real visitor IP, local-only ports, per-browser guest limits |
+| 2026-11-26 | #56 | Local-only ports and per-browser guest limits |
 | 2026-11-26 | #44 | Document indexing as a Celery job |
 | 2026-11-24 | #55 | Guest free-question allowance with sign-in prompt |
 | 2026-11-24 | #54 | Landing page with guest Q&A over showcase documents |

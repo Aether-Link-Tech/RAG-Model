@@ -54,11 +54,17 @@ class _ProviderLog(logging.Handler):
 
     _ANSWER = re.compile(r"^LLM answer from (\S+) \((.+?)\) in")
     _FAILED = re.compile(r"^LLM provider (\S+) \((.+?)\) failed")
+    # Only the kind of failure is kept: provider messages can name the account (organization id).
+    _REASONS = (("daily limit", re.compile(r"per day|\bTPD\b|\bRPD\b", re.I)),
+                ("per-minute limit", re.compile(r"per minute|\bRPM\b|\bTPM\b|\bITPM\b|429", re.I)),
+                ("timeout", re.compile(r"timeout|timed out", re.I)),
+                ("server error", re.compile(r"HTTP 5\d\d", re.I)))
 
     def __init__(self) -> None:
         super().__init__(level=logging.INFO)
         self.answered: Counter[str] = Counter()
         self.failed: Counter[str] = Counter()
+        self.reasons: Counter[str] = Counter()
 
     def emit(self, record: logging.LogRecord) -> None:
         message = record.getMessage()
@@ -66,6 +72,7 @@ class _ProviderLog(logging.Handler):
             self.answered[f"{m.group(1)} {m.group(2)}"] += 1
         elif m := self._FAILED.match(message):
             self.failed[f"{m.group(1)} {m.group(2)}"] += 1
+            self.reasons[next((name for name, rx in self._REASONS if rx.search(message)), "other error")] += 1
 
 
 @contextmanager
@@ -225,20 +232,26 @@ async def answer_quality(index: Index, questions, mode: str) -> dict:
         out = await _safe(fn, index, question)
         failures += out.error is not None
         times.append(out.seconds)
-        unanswerable.append({"question": question, "refused": out.insufficient, "answer": out.answer[:200]})
-    n = len(rows)
-    answered = [r for r in rows if not r["refused"]]
+        unanswerable.append({"question": question, "refused": out.insufficient, "answer": out.answer[:200],
+                             "error": out.error})
+    # A question that got no answer (provider error) is a failure, not a wrong answer, a refusal or a
+    # hallucination: quality rates are over the questions that were answered.
+    scored = [r for r in rows if not r["error"]]
+    scored_un = [u for u in unanswerable if not u["error"]]
+    n, n_un = max(1, len(scored)), max(1, len(scored_un))
+    answered = [r for r in scored if not r["refused"]]
     return {
         "mode": mode,
-        "accuracy": sum(r["correct"] for r in rows) / n,
-        "citation_accuracy": sum(r["cited_correct"] for r in rows) / n,
-        "false_refusals": sum(r["refused"] for r in rows) / n,
-        "unsupported_statements_in_answers": sum(r["unsupported_left"] for r in rows),
+        "scored_answerable": len(scored), "scored_unanswerable": len(scored_un),
+        "accuracy": sum(r["correct"] for r in scored) / n,
+        "citation_accuracy": sum(r["cited_correct"] for r in scored) / n,
+        "false_refusals": sum(r["refused"] for r in scored) / n,
+        "unsupported_statements_in_answers": sum(r["unsupported_left"] for r in scored),
         "answers_with_unsupported": sum(1 for r in answered if r["unsupported_left"]) / max(1, len(answered)),
-        "correct_refusal_unanswerable": sum(u["refused"] for u in unanswerable) / len(unanswerable),
-        "hallucinated_unanswerable": sum(not u["refused"] for u in unanswerable) / len(unanswerable),
-        "answer_p50_s": _pct(times, 0.5), "answer_p95_s": _pct(times, 0.95),
-        "failures": failures, "failure_rate": failures / (n + len(unanswerable)),
+        "correct_refusal_unanswerable": sum(u["refused"] for u in scored_un) / n_un,
+        "hallucinated_unanswerable": sum(not u["refused"] for u in scored_un) / n_un,
+        "answer_p50_s": _pct([t for t in times if t], 0.5), "answer_p95_s": _pct([t for t in times if t], 0.95),
+        "failures": failures, "failure_rate": failures / (len(rows) + len(unanswerable)),
         "rows": rows, "unanswerable": unanswerable,
     }
 
@@ -333,8 +346,9 @@ def write_report(res: dict) -> None:
         behaviour = f"LLM calls answered per model: {by_model}."
         if total_failed:
             by_fail = ", ".join(f"`{m}` {c}" for m, c in sorted(failed.items(), key=lambda x: -x[1]))
-            behaviour += (f" Calls that hit a rate limit or error and moved to the next model: {by_fail}. "
-                          "Latency below includes those retries.")
+            reasons = ", ".join(f"{k} {v}" for k, v in sorted(calls.get("reasons", {}).items(), key=lambda x: -x[1]))
+            behaviour += (f" Calls that hit a rate limit or error and moved to the next model: {by_fail}"
+                          + (f" (by kind: {reasons})" if reasons else "") + ". Latency below includes those retries.")
     else:
         behaviour = "Not recorded for this run."
 
@@ -345,6 +359,19 @@ def write_report(res: dict) -> None:
         + (f", in {minutes:.0f} minutes" if minutes else "") + ".",
         "Raw results: [`evaluation_results.json`](evaluation_results.json).",
         "",
+    ]
+    errors = ca["failures"] + st["failures"] + sum(1 for x in md["rows"] if x.get("error")) \
+        + sum(1 for x in fu["rows"] if x.get("error"))
+    if ca["failure_rate"] > 0.02 or st["failure_rate"] > 0.02:
+        lines += [
+            f"> **Not a valid quality run.** {errors} questions got no answer because no LLM provider answered "
+            "(see Provider behaviour). Percentages below cover only the questions that were answered, and the "
+            "multi-document and follow-up rows count failures as misses. Re-run when the provider quota resets.",
+            "",
+        ]
+    elif errors:
+        lines += [f"> {errors} questions got no answer (provider errors); they are left out of the percentages.", ""]
+    lines += [
         "## Setup",
         "",
         "| Item | Value |", "| --- | --- |",
@@ -419,7 +446,7 @@ def write_report(res: dict) -> None:
         f"| Query latency P50 / P95 (full answer, context-aware) | {ca['answer_p50_s']:.1f} s / {ca['answer_p95_s']:.1f} s | P95 < {LATENCY_TARGET_S:.0f} s |",
         f"| Retrieval latency P50 / P95 (query embedding + search) | {r['retrieval_p50_s'] * 1000:,.0f} ms / {r['retrieval_p95_s'] * 1000:,.0f} ms | |",
         f"| Document processing (chunk + embed), mean / max | {perf['processing_mean_s']:.2f} s / {perf['processing_max_s']:.2f} s | < 2 min per document |",
-        f"| Failure rate, context-aware | {_p(ca['failure_rate'])} ({ca['failures']} of {n_ans + n_unans} questions) | < 2% |",
+        f"| Failure rate, context-aware (no answer from any provider) | {_p(ca['failure_rate'])} ({ca['failures']} of {n_ans + n_unans} questions) | < 2% |",
         f"| Failure rate, standard | {_p(st['failure_rate'])} ({st['failures']} of {n_ans + n_unans} questions) | |",
         "",
         p95_note,
@@ -490,7 +517,7 @@ async def main(quick: bool) -> dict:
         res["multi_doc"] = await multi_doc_eval()
         print("follow-ups...", flush=True)
         res["follow_up"] = await follow_up_eval(index)
-    res["llm_calls"] = {"answered": dict(calls.answered), "failed": dict(calls.failed)}
+    res["llm_calls"] = {"answered": dict(calls.answered), "failed": dict(calls.failed), "reasons": dict(calls.reasons)}
     res["duration_s"] = round(time.perf_counter() - started)
     RESULTS.write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
     write_report(res)

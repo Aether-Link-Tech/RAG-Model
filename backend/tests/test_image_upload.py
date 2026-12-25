@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import uuid
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -17,10 +18,12 @@ from backend.app.api.v1 import documents as documents_api
 from backend.app.core.config import settings
 from backend.app.db.chroma import get_private_collection
 from backend.app.db.rls import configure_rls_context
+from backend.app.models.document import Document
 from backend.app.models.document_chunk import DocumentChunk
 from backend.app.services import document_ingest, ocr
 from backend.app.services.document_parser import _load_runner_module, extract_layout
 from backend.app.services.ocr import OCRFailure, OCRText
+from backend.app.services.storage_paths import resolve_document_file_path
 from backend.tests.conftest import TestingSessionLocal, bearer
 
 PNG = "image/png"
@@ -210,6 +213,46 @@ async def test_ocr_engine_failure_asks_the_user_to_retry(async_client, test_user
     res = await upload(async_client, test_user, "scan.png", picture(seed=5), PNG)
     assert res.json()["status"] == "failed"
     assert res.json()["error_message"] == document_ingest.IMAGE_OCR_FAILED_MESSAGE
+
+
+def files_of_document(doc_id: str) -> list[Path]:
+    """Every file on disk that belongs to a document: original, OCR images, preview copies."""
+    return [path for path in Path(settings.UPLOAD_DIR).rglob("*") if path.is_file() and doc_id in str(path)]
+
+
+async def test_refused_image_upload_leaves_no_files(async_client, test_user, image_pipeline):
+    """AL-433: indexing moves the file out of staging and writes a preview copy before the text
+    check, so a refused image must not leave its original or its preview on disk."""
+    image_pipeline.text = ""
+    res = await upload(async_client, test_user, "blank.png", picture(seed=9), PNG)
+    assert res.status_code == 422, res.text
+    async with TestingSessionLocal() as db:
+        await configure_rls_context(db, test_user.id, "user")
+        left = (await db.execute(select(Document).where(Document.user_id == test_user.id))).scalars().all()
+    assert left == []
+    assert [path for path in Path(settings.UPLOAD_DIR).rglob("*")
+            if path.is_file() and str(test_user.id) in str(path)] == []
+
+
+async def test_retry_of_image_still_without_text_is_refused_and_removed(async_client, test_user, image_pipeline):
+    """AL-433: retrying a failed image that still has too little text returns 422 (no NameError)
+    and removes the document and every file of it (original, OCR images, preview copy)."""
+    image_pipeline.fail = "OCR model unavailable"
+    failed = (await upload(async_client, test_user, "scan.png", picture(seed=8), PNG)).json()
+    assert failed["status"] == "failed"
+    async with TestingSessionLocal() as db:
+        await configure_rls_context(db, test_user.id, "user")
+        stored = (await db.execute(select(Document).where(Document.id == uuid.UUID(failed["id"])))).scalar_one()
+        stored_path = resolve_document_file_path(test_user.id, stored.file_path, visibility="private")
+    assert stored_path.exists() and files_of_document(failed["id"])
+
+    image_pipeline.fail = None
+    image_pipeline.text = ""
+    res = await async_client.post(f"/api/v1/documents/{failed['id']}/retry", headers=bearer(test_user))
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == document_ingest.IMAGE_NOT_ENOUGH_TEXT_MESSAGE
+    assert (await async_client.get(f"/api/v1/documents/{failed['id']}", headers=bearer(test_user))).status_code == 404
+    assert files_of_document(failed["id"]) == []
 
 
 async def test_images_fail_clearly_when_ocr_is_turned_off(async_client, test_user, image_pipeline, monkeypatch):

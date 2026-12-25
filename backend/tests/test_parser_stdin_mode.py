@@ -15,7 +15,7 @@ from backend.app.services.document_parser import build_docker_run_command, extra
 
 HARDENING = [
     ("--network", "none"),
-    ("--tmpfs", "/tmp:rw,noexec,nosuid,size=64m"),
+    ("--tmpfs", f"/tmp:rw,noexec,nosuid,size={settings.PARSER_TMPFS_SIZE}"),
     ("--security-opt", "no-new-privileges:true"),
     ("--cap-drop", "ALL"),
     ("--user", "10001:10001"),

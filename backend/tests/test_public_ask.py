@@ -223,7 +223,7 @@ def test_excerpt_is_capped_and_centred_on_the_highlight():
     assert source_highlight.excerpt("Short text.", None, 120) == "Short text."
 
 
-# ---------------------------------------------------------------- shared networks (Cloudflare Tunnel / campus Wi-Fi)
+# ---------------------------------------------------------------- shared networks (campus Wi-Fi / NAT)
 def _browser():
     """A separate browser (own cookie jar) on the same network: the test client always has one IP."""
     import httpx

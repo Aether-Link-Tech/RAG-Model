@@ -1,6 +1,7 @@
 """Authenticated Speech-to-Text endpoint backed by the internal rag_whisper service.
 
 POST /api/v1/speech/transcribe -> TranscriptionResponse
+POST /api/v1/speech/synthesize -> audio/wav (live voice replies)
 """
 from __future__ import annotations
 
@@ -8,16 +9,19 @@ import logging
 import os
 import re
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from redis.exceptions import RedisError
 
 from backend.app.api.deps import CurrentUser
 from backend.app.core.config import settings
-from backend.app.schemas.speech import TranscriptionResponse
+from backend.app.core.redis import get_redis
+from backend.app.schemas.speech import SynthesisRequest, TranscriptionResponse
 from backend.app.services.speech import (
     SpeechTimeoutError,
     SpeechUnavailableError,
     SpeechUpstreamError,
     get_stt_client,
+    get_tts_client,
 )
 
 logger = logging.getLogger(__name__)
@@ -175,3 +179,78 @@ async def transcribe_speech(
         )
 
     return TranscriptionResponse(text=result.text, language=result.language)
+
+
+async def _enforce_tts_rate_limit(user_id) -> None:
+    """Per-user 60 s Redis limit on synthesis; fails open (with a warning) if Redis is down."""
+    limit = settings.TTS_RATE_LIMIT_PER_MINUTE
+    if limit <= 0:
+        return
+    key = f"tts:rate:{user_id}"
+    try:
+        redis = get_redis()
+        count = await redis.incr(key)
+        if count == 1:
+            await redis.expire(key, 60)
+        if count > limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many voice replies. Please wait a moment.",
+                headers={"Retry-After": "60"},
+            )
+    except HTTPException:
+        raise
+    except (RedisError, OSError) as exc:
+        logger.warning("TTS rate limit unavailable; failing open: %s", exc)
+
+
+@router.post(
+    "/synthesize",
+    response_class=Response,
+    responses={200: {"content": {"audio/wav": {}}, "description": "Spoken reply as 16-bit WAV"}},
+)
+async def synthesize_speech(payload: SynthesisRequest, current_user: CurrentUser) -> Response:
+    """Turn one sentence of an answer into speech for live voice (whisper-voice / Kokoro)."""
+    if not settings.TTS_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice replies are currently disabled.",
+        )
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Text is empty.")
+    if len(text) > settings.TTS_MAX_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Text is longer than {settings.TTS_MAX_CHARS} characters.",
+        )
+
+    await _enforce_tts_rate_limit(current_user.id)
+
+    try:
+        audio = await get_tts_client().synthesize(
+            text,
+            voice=payload.voice,
+            speed=payload.speed,
+            timeout=settings.TTS_TIMEOUT_SECONDS,
+        )
+    except SpeechTimeoutError:
+        logger.warning("Speech synthesis timed out for user %s", current_user.id)
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Voice reply timed out.",
+        )
+    except SpeechUnavailableError:
+        logger.warning("TTS service unavailable for user %s", current_user.id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice reply service is currently unavailable.",
+        )
+    except SpeechUpstreamError as exc:
+        logger.warning("TTS upstream failure for user %s: %s", current_user.id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Voice reply failed. Please try again.",
+        )
+
+    return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})

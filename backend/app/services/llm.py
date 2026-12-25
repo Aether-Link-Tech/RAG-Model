@@ -35,6 +35,20 @@ from backend.app.core.config import settings
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "The answer service is unavailable right now. Please try again in a moment."
+# Shown when every provider refused because of usage limits, so users know waiting will help.
+DAILY_LIMIT = (
+    "The AI assistant has reached its daily usage limit, so it cannot answer right now. "
+    "Please try again later."
+)
+BUSY = "The AI assistant is busy right now. Please wait a minute and try again."
+
+
+def _failure_message(reasons: Sequence[str]) -> str:
+    """User-safe message for 'every provider failed', telling limits apart from outages."""
+    if reasons and all(r.startswith("HTTP 429") for r in reasons):
+        lowered = " ".join(reasons).lower()
+        return DAILY_LIMIT if ("per day" in lowered or "(rpd)" in lowered) else BUSY
+    return UNAVAILABLE
 
 
 class LLMError(RuntimeError):
@@ -184,22 +198,29 @@ def _openai_payload(
 ) -> dict:
     """OpenAI-compatible /chat/completions body. Ollama-style `num_predict` maps to max_tokens."""
     opts = options or {}
+    used_model = model or provider.model
+    # Settings follow the model actually sent, not the provider slot: an extra Groq model,
+    # or another Groq model named by an override such as ROUTER_LLM_MODEL=openai/gpt-oss-20b,
+    # gets the extra-model settings (gpt-oss rejects reasoning_effort "none" with a 400).
+    other_groq_model = provider.name == "groq" and (
+        provider.fallback or used_model != settings.GROQ_MODEL
+    )
     payload = {
-        "model": model or provider.model,
+        "model": used_model,
         "messages": list(messages),
         "stream": stream,
         "temperature": opts.get("temperature", settings.LLM_TEMPERATURE),
     }
     if "num_predict" in opts:
         payload["max_tokens"] = opts["num_predict"]
-        if provider.fallback:
+        if other_groq_model:
             # Reasoning tokens count toward max_tokens: a short router or rewrite budget
             # would be spent on gpt-oss's hidden reasoning and come back cut off.
             payload["max_tokens"] = max(opts["num_predict"], settings.GROQ_FALLBACK_MIN_TOKENS)
     if provider.name == "groq":
         # Reasoning tokens count toward max_tokens: a short rewrite budget would come back empty.
         effort = (
-            settings.GROQ_FALLBACK_REASONING_EFFORT if provider.fallback
+            settings.GROQ_FALLBACK_REASONING_EFFORT if other_groq_model
             else settings.GROQ_REASONING_EFFORT
         )
         if effort:
@@ -351,6 +372,7 @@ async def complete(
     """
     chain = _chain_or_fail()
     primary_name = _primary_provider_name()
+    reasons: list[str] = []
     for index, provider in enumerate(chain):
         # The override names a model of the primary provider: the extra Groq models keep theirs.
         provider_model = (
@@ -369,6 +391,7 @@ async def complete(
                 model=provider_model,
             )
         except _ProviderFailed as exc:
+            reasons.append(str(exc))
             more = index + 1 < len(chain)
             logger.warning("LLM provider %s (%s) failed: %s%s", provider.name, used_model,
                            exc, "; trying the next provider" if more else "")
@@ -376,7 +399,7 @@ async def complete(
         logger.info("LLM answer from %s (%s) in %.0f ms%s", provider.name, used_model,
                     (time.perf_counter() - started) * 1000, " (fallback)" if index else "")
         return text
-    raise LLMError(UNAVAILABLE)
+    raise LLMError(_failure_message(reasons))
 
 
 # ------------------------------------------------------------------ streaming
@@ -450,6 +473,7 @@ async def _stream_with(
 async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
     """Answer text piece by piece from the first provider that starts answering."""
     chain = _chain_or_fail()
+    reasons: list[str] = []
     for index, provider in enumerate(chain):
         started_output = False
         try:
@@ -464,6 +488,7 @@ async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
             if started_output:
                 logger.warning("LLM stream from %s interrupted: %s", provider.name, exc)
                 raise LLMError(UNAVAILABLE) from exc
+            reasons.append(str(exc))
             more = index + 1 < len(chain)
             logger.warning("LLM provider %s (%s) failed to stream: %s%s", provider.name,
                            provider.model, exc, "; trying the next provider" if more else "")
@@ -472,4 +497,4 @@ async def stream(messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
             logger.info("LLM stream answered by fallback provider %s (%s)",
                         provider.name, provider.model)
         return
-    raise LLMError(UNAVAILABLE)
+    raise LLMError(_failure_message(reasons))

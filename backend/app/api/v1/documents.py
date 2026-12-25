@@ -335,6 +335,21 @@ def _best_effort_remove_user_file(
     _best_effort_remove(resolved)
 
 
+def _remove_refused_image_files(document: Document) -> None:
+    """AL-433: an image refused for too little text keeps nothing on disk.
+
+    Indexing moves the file out of staging and writes its preview copy before the text check,
+    so remove the file at its current path, the OCR images and every preview copy.
+    """
+    visibility: Visibility = "public" if document.visibility == "public" else "private"
+    remove_image_files(document.user_id, document.id, visibility=visibility)
+    _best_effort_remove_user_file(document.user_id, document.file_path, visibility=visibility)
+    try:
+        remove_preview_files(document.user_id, document.id, visibility=visibility)
+    except Exception:
+        logger.exception("Refused image %s was removed but its preview copy could not be", document.id)
+
+
 async def _safe_rollback(db: DbSession) -> None:
     try:
         await db.rollback()
@@ -574,8 +589,7 @@ async def upload_document(
             ) from exc
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document.user_id, document.id, visibility=document.visibility)
-            _best_effort_remove(file_path)
+            _remove_refused_image_files(document)
             await db.delete(document)
             await db.commit()
             raise HTTPException(
@@ -634,9 +648,10 @@ async def check_upload_batch(
     needed = sum(r.size for r in accepted)
 
     used = await upload_limits.storage_used(db, current_user.id)
-    left = upload_limits.storage_left(used)
+    limit = await upload_limits.storage_limit(db, current_user.id)
+    left = upload_limits.storage_left(used, limit)
     if left is not None and needed > left:
-        raise upload_limits.storage_refusal(needed, used, files=len(accepted))
+        raise upload_limits.storage_refusal(needed, used, limit, files=len(accepted))
 
     room = await upload_limits.rate_room(current_user.id)
     upload_limits.check_batch_rate(room, len(accepted), needed)
@@ -644,7 +659,7 @@ async def check_upload_batch(
     return UploadCheckResponse(
         max_files_per_batch=max_files,
         max_file_size=settings.MAX_UPLOAD_BYTES,
-        storage_limit=max(0, settings.MAX_USER_STORAGE_BYTES),
+        storage_limit=max(0, limit),
         storage_used=used,
         storage_left=left,
         uploads_left=room.uploads_left,
@@ -782,8 +797,7 @@ async def retry_document(
 
         await db.refresh(document)
         if document.status == "failed" and document.error_message == IMAGE_NOT_ENOUGH_TEXT_MESSAGE:
-            remove_image_files(document.user_id, document.id, visibility=document.visibility)
-            _best_effort_remove(file_path)
+            _remove_refused_image_files(document)
             await db.delete(document)
             await db.commit()
             raise HTTPException(

@@ -1,0 +1,13 @@
+flowchart LR
+    Qn([Question]) --> A0[4.0 Rate limit<br/>load history]
+    A0 --> A1[4.1 Intent router<br/>hosted LLM]
+    A1 -- "chat / general / refusal" --> Dir([Direct reply, no documents])
+    A1 -- "document question" --> A2[4.2 Hybrid search<br/>own private + public]
+    A2 --> A3[4.3 Re-check every passage<br/>against PostgreSQL RLS]
+    A3 --> A4[4.4 Relevance cut-off<br/>enough evidence?]
+    A4 -- "no" --> N([Not enough information])
+    A4 -- "yes" --> A5[4.5 Remove injected instructions,<br/>fit context window]
+    A5 --> A6[4.6 Generate answer<br/>Groq → Alibaba, temperature 0.1]
+    A6 --> A7[4.7 Check citation markers,<br/>highlights, confidence]
+    A7 --> Ans([Answer + highlighted sources])
+    A7 --> H[(D1 messages + citations)]

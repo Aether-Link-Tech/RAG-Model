@@ -287,7 +287,8 @@ class Settings(BaseConfig):
 
     # Uploads
     UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
-    MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+    # FR-085 / AL-352: up to 1 GB per file for the testing phase (production can lower it in .env).
+    MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(1024 * 1024 * 1024)))
     # Multi-file uploads (FR-087 / AL-357). Files allowed in one batch pre-check, and the
     # total size of a user's documents (0 = no storage limit).
     UPLOAD_BATCH_MAX_FILES: int = int(os.getenv("UPLOAD_BATCH_MAX_FILES", "10"))
@@ -299,7 +300,8 @@ class Settings(BaseConfig):
     UPLOAD_RATE_BYTES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_BYTES_WINDOW_MINUTES", "60"))
     CLAMAV_HOST: str = os.getenv("CLAMAV_HOST", "localhost")
     CLAMAV_PORT: int = int(os.getenv("CLAMAV_PORT", "3310"))
-    CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "25"))
+    # FR-085 / AL-352: streaming and scanning a 1 GB file takes minutes, not seconds.
+    CLAMAV_TIMEOUT_SECONDS: int = int(os.getenv("CLAMAV_TIMEOUT_SECONDS", "600"))
     CLAMAV_QUARANTINE_DIR: str = os.getenv(
         "CLAMAV_QUARANTINE_DIR", "quarantine"
     )
@@ -310,15 +312,19 @@ class Settings(BaseConfig):
     # Parser Sandbox (FR-067 / AL-163 / AL-164)
     PARSER_SANDBOX_ENABLED: bool = os.getenv("PARSER_SANDBOX_ENABLED", "True").lower() in ("true", "1")
     PARSER_DOCKER_IMAGE: str = os.getenv("PARSER_DOCKER_IMAGE", "rag-parser-sandbox:latest")
-    PARSER_MEMORY_LIMIT: str = os.getenv("PARSER_MEMORY_LIMIT", "512m")
+    # FR-085 / AL-352: limits sized for a 1 GB upload. In stdin mode the whole file sits in the
+    # /tmp tmpfs, and tmpfs pages count against the container's memory, so the memory limit has
+    # to cover the tmpfs plus the parser's own memory.
+    PARSER_MEMORY_LIMIT: str = os.getenv("PARSER_MEMORY_LIMIT", "2g")
+    PARSER_TMPFS_SIZE: str = os.getenv("PARSER_TMPFS_SIZE", "1200m")
     PARSER_CPU_LIMIT: str = os.getenv("PARSER_CPU_LIMIT", "1.0")
-    PARSER_TIMEOUT_SECONDS: int = int(os.getenv("PARSER_TIMEOUT_SECONDS", "60"))
-    PARSER_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_MAX_OUTPUT_BYTES", str(10 * 1024 * 1024)))
+    PARSER_TIMEOUT_SECONDS: int = int(os.getenv("PARSER_TIMEOUT_SECONDS", "600"))
+    PARSER_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_MAX_OUTPUT_BYTES", str(200 * 1024 * 1024)))
     # "stdin" (default): stream the file through stdin (-i) with no host bind-mount.
     # "mount": bind-mount the file read-only (requires container UID 10001 read access).
     PARSER_INPUT_MODE: str = os.getenv("PARSER_INPUT_MODE", "stdin")
     # Layout mode returns embedded images as base64 (FR-058), so it needs a larger cap.
-    PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(40 * 1024 * 1024)))
+    PARSER_LAYOUT_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_LAYOUT_MAX_OUTPUT_BYTES", str(400 * 1024 * 1024)))
     # Safe preview copy (FR-091 / AL-376): up to 30 MB, base64 in JSON (about 40 MB).
     PARSER_PREVIEW_MAX_OUTPUT_BYTES: int = int(os.getenv("PARSER_PREVIEW_MAX_OUTPUT_BYTES", str(48 * 1024 * 1024)))
 
@@ -328,7 +334,8 @@ class Settings(BaseConfig):
     OCR_PIPELINE: str = os.getenv("OCR_PIPELINE", "adaptive")
     OCR_ADAPTIVE_LANG: str = os.getenv("OCR_ADAPTIVE_LANG", "eng")
     OCR_ADAPTIVE_FORMAT: str = os.getenv("OCR_ADAPTIVE_FORMAT", "markdown")
-    OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "30"))
+    # FR-085 / AL-352: total OCR time per document; a large PDF can hold hundreds of images.
+    OCR_DOCUMENT_BUDGET_SECONDS: float = float(os.getenv("OCR_DOCUMENT_BUDGET_SECONDS", "300"))
     # AL-421: one image per batch, so the budget is checked before every image. A running
     # batch cannot be interrupted, and a 4-image batch takes minutes on CPU.
     OCR_BATCH_SIZE: int = int(os.getenv("OCR_BATCH_SIZE", "1"))
@@ -342,10 +349,24 @@ class Settings(BaseConfig):
     STT_TIMEOUT_SECONDS: float = float(os.getenv("STT_TIMEOUT_SECONDS", "60"))
     STT_MAX_UPLOAD_BYTES: int = int(os.getenv("STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 
+    # Text-to-Speech for live voice (Kokoro in the rag_whisper_voice container). When the TTS
+    # service is missing or fails, the frontend falls back to the browser's built-in voice.
+    TTS_ENABLED: bool = os.getenv("TTS_ENABLED", "True").lower() in ("true", "1")
+    WHISPER_TTS_URL: str = ""
+    TTS_TIMEOUT_SECONDS: float = float(os.getenv("TTS_TIMEOUT_SECONDS", "30"))
+    TTS_MAX_CHARS: int = int(os.getenv("TTS_MAX_CHARS", "600"))
+    # Live voice speaks an answer sentence by sentence, so one answer is several requests.
+    TTS_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("TTS_RATE_LIMIT_PER_MINUTE", "120"))
+
     @property
     def whisper_stt_url(self) -> str:
         """Resolved Whisper STT base URL, falling back to WHISPER_OCR_URL."""
         return (self.WHISPER_STT_URL.strip() or self.WHISPER_OCR_URL).rstrip("/")
+
+    @property
+    def whisper_tts_url(self) -> str:
+        """Resolved TTS base URL, falling back to the STT URL (both live in whisper-voice)."""
+        return (self.WHISPER_TTS_URL.strip() or self.whisper_stt_url).rstrip("/")
 
     @property
     def migration_database_url(self) -> str:

@@ -65,6 +65,9 @@ export interface UserHealth {
   quarantined: boolean;
   document_count: number | null;
   storage_bytes: number | null;
+  // FR-085 / AL-351: limit that applies to the user (0 = none) and whether it is the default.
+  storage_limit_bytes: number | null;
+  storage_limit_is_default: boolean | null;
   last_activity: string | null;
 }
 
@@ -74,7 +77,7 @@ export interface UserHealthReport {
 }
 
 // AL-274 admin actions on one user (FR-073 wipe, FR-074 un-quarantine).
-export type AdminUserAction = 'wipe' | 'unquarantine';
+export type AdminUserAction = 'wipe' | 'unquarantine' | 'storage-limit';
 
 // Result of POST /api/v1/admin/users/{id}/wipe (mirrors UserWipeResponse in backend/app/schemas/user.py).
 export interface WipeSummary {

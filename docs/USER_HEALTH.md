@@ -27,6 +27,8 @@ Response, newest accounts first, deleted accounts left out:
       "quarantined": false,
       "document_count": 3,
       "storage_bytes": 3500,
+      "storage_limit_bytes": 1073741824,
+      "storage_limit_is_default": true,
       "last_activity": "2026-12-09T10:15:00Z"
     }
   ],
@@ -40,6 +42,9 @@ Response, newest accounts first, deleted accounts left out:
   Admins cannot read those documents (RLS hides them), so the numbers come from the
   `admin_user_health_stats(uuid[])` database function. It runs as its owner, returns
   only numbers per user, and refuses any session that is not bound to an admin.
+- `storage_limit_bytes` is the limit that applies to the user (0 = no limit) and `storage_limit_is_default`
+  says whether it is the default (`MAX_USER_STORAGE_BYTES`) or one an admin set with
+  `PUT /api/v1/admin/users/{id}/storage-limit` (FR-085 / AL-351).
 - `last_activity` is the newest document or conversation activity, or `null` if the
   user has done neither.
 

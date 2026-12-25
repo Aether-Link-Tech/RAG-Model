@@ -11,6 +11,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { Lens } from './al-edrisy/lens';
 import {
   GlobalWorkerOptions,
   TextLayer,
@@ -145,6 +146,8 @@ export default function PdfViewer({
   const [page, setPage] = useState(() => Math.max(1, Math.trunc(initialPage) || 1));
   const [pageInput, setPageInput] = useState(() => String(Math.max(1, Math.trunc(initialPage) || 1)));
   const [scale, setScale] = useState(1.1);
+  const [lensEnabled, setLensEnabled] = useState(false);
+  const [lensSnapshot, setLensSnapshot] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [renderError, setRenderError] = useState<string | null>(null);
 
@@ -249,6 +252,11 @@ export default function PdfViewer({
         });
         await renderTask.promise;
         if (cancelled) return;
+        try {
+          setLensSnapshot(canvas.toDataURL('image/png'));
+        } catch {
+          setLensSnapshot(null);
+        }
 
         const textContainer = textLayerRef.current;
         if (textContainer && typeof TextLayer === 'function') {
@@ -504,6 +512,22 @@ export default function PdfViewer({
           >
             <RotateCcw size={14} />
           </button>
+          <button
+            type="button"
+            aria-label="Toggle magnifier lens"
+            aria-pressed={lensEnabled}
+            title={lensEnabled ? 'Disable magnifier lens' : 'Enable magnifier lens'}
+            disabled={loading}
+            onClick={() => setLensEnabled((v) => !v)}
+            className={`ml-2 inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+              lensEnabled
+                ? 'border-brand bg-brand text-brand-foreground'
+                : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
+            }`}
+          >
+            <Search size={13} aria-hidden="true" />
+            <span>Lens</span>
+          </button>
         </div>
 
         {/* Text search */}
@@ -575,10 +599,28 @@ export default function PdfViewer({
           </div>
         )}
         {!loading && !renderError && (
-          <div className="doc-viewer__pdf-stage">
-            <canvas ref={canvasRef} className="doc-viewer__pdf-canvas" />
-            <div ref={textLayerRef} className="doc-viewer__pdf-text-layer textLayer" />
-          </div>
+          <Lens
+            enabled={lensEnabled}
+            zoomFactor={2}
+            lensSize={190}
+            className="shrink-0"
+            ariaLabel={`Magnifier lens for ${filename}`}
+            overlayContent={
+              lensSnapshot ? (
+                <img
+                  src={lensSnapshot}
+                  alt=""
+                  aria-hidden="true"
+                  className="block h-full w-full select-none object-contain"
+                />
+              ) : undefined
+            }
+          >
+            <div className="doc-viewer__pdf-stage">
+              <canvas ref={canvasRef} className="doc-viewer__pdf-canvas" />
+              <div ref={textLayerRef} className="doc-viewer__pdf-text-layer textLayer" />
+            </div>
+          </Lens>
         )}
       </div>
     </div>

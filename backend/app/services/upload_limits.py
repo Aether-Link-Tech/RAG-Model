@@ -2,7 +2,8 @@
 
 Three limits stop one user from overloading the server:
 
-* storage: the total size of a user's documents may not pass MAX_USER_STORAGE_BYTES. The
+* storage: the total size of a user's documents may not pass their storage limit: the one an
+  admin set for them (AL-351), else MAX_USER_STORAGE_BYTES. The
   final check runs under the per-user storage lock (``db.locks.lock_user_storage``), so two
   uploads at the same moment cannot both pass it;
 * rate: UPLOAD_RATE_MAX_FILES files per UPLOAD_RATE_FILES_WINDOW_MINUTES and
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.config import settings
 from backend.app.core.redis import get_redis
 from backend.app.models.document import Document
+from backend.app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -107,15 +109,26 @@ async def storage_used(db: AsyncSession, user_id: uuid.UUID) -> int:
     return int(total or 0)
 
 
-def storage_left(used: int) -> int | None:
+async def storage_limit(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """The user's storage limit in bytes (FR-085 / AL-351); 0 or less means no limit.
+
+    An admin can set a limit for one user (``users.storage_limit_bytes``); users without one
+    get the default MAX_USER_STORAGE_BYTES.
+    """
+    custom = await db.scalar(select(User.storage_limit_bytes).where(User.id == user_id))
+    # Only a real positive number counts; anything else (no row, NULL) means the default.
+    if isinstance(custom, int) and not isinstance(custom, bool) and custom > 0:
+        return custom
+    return settings.MAX_USER_STORAGE_BYTES
+
+
+def storage_left(used: int, limit: int) -> int | None:
     """Bytes the user can still store, or None when there is no storage limit."""
-    limit = settings.MAX_USER_STORAGE_BYTES
     return None if limit <= 0 else max(0, limit - used)
 
 
-def storage_refusal(needed: int, used: int, *, files: int = 1) -> HTTPException:
+def storage_refusal(needed: int, used: int, limit: int, *, files: int = 1) -> HTTPException:
     """413 with the space still left, e.g. 'you have 120 MB left of your 1 GB'."""
-    limit = settings.MAX_USER_STORAGE_BYTES
     subject = "This file needs" if files == 1 else "These files need"
     return HTTPException(
         status_code=413,
@@ -134,11 +147,12 @@ async def check_storage(
     Call it once early to fail fast, and again under ``lock_user_storage`` right before the
     new size is committed.
     """
-    if settings.MAX_USER_STORAGE_BYTES <= 0:
+    limit = await storage_limit(db, user_id)
+    if limit <= 0:
         return
     used = await storage_used(db, user_id) - replacing
-    if used + needed > settings.MAX_USER_STORAGE_BYTES:
-        raise storage_refusal(needed, used)
+    if used + needed > limit:
+        raise storage_refusal(needed, used, limit)
 
 
 # --- rate --------------------------------------------------------------------------------

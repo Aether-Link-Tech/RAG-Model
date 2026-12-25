@@ -648,9 +648,10 @@ async def check_upload_batch(
     needed = sum(r.size for r in accepted)
 
     used = await upload_limits.storage_used(db, current_user.id)
-    left = upload_limits.storage_left(used)
+    limit = await upload_limits.storage_limit(db, current_user.id)
+    left = upload_limits.storage_left(used, limit)
     if left is not None and needed > left:
-        raise upload_limits.storage_refusal(needed, used, files=len(accepted))
+        raise upload_limits.storage_refusal(needed, used, limit, files=len(accepted))
 
     room = await upload_limits.rate_room(current_user.id)
     upload_limits.check_batch_rate(room, len(accepted), needed)
@@ -658,7 +659,7 @@ async def check_upload_batch(
     return UploadCheckResponse(
         max_files_per_batch=max_files,
         max_file_size=settings.MAX_UPLOAD_BYTES,
-        storage_limit=max(0, settings.MAX_USER_STORAGE_BYTES),
+        storage_limit=max(0, limit),
         storage_used=used,
         storage_left=left,
         uploads_left=room.uploads_left,

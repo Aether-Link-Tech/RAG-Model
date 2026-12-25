@@ -1,0 +1,361 @@
+/* Live voice overlay (AL-428), after the Dawn AI orb screen.
+   Glass look: a 30% tint and a light blur keep the app about 70% visible behind the orb;
+   text and buttons sit on small frosted panels so they stay readable on any page. */
+
+.lv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px 20px;
+  --lv-glass: rgb(10 14 32 / 0.5);
+  --lv-glass-border: rgb(255 255 255 / 0.16);
+  background: radial-gradient(ellipse at center, rgb(10 14 32 / 0.22) 0%, rgb(3 4 10 / 0.34) 75%);
+  -webkit-backdrop-filter: blur(3px) saturate(115%);
+  backdrop-filter: blur(3px) saturate(115%);
+  color: #e2e8f0;
+  user-select: none;
+  animation: lv-fade-in 0.35s ease both;
+}
+
+@keyframes lv-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.lv-stage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  animation: lv-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
+}
+
+@keyframes lv-rise {
+  from { opacity: 0; transform: translateY(60px) scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+
+.lv-orb-wrap {
+  position: relative;
+  width: min(110vh, 96vw);
+  height: min(52vh, 70vw);
+  display: grid;
+  place-items: center;
+}
+
+.lv-orb {
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* No WebGL: a simple glowing sphere that pulses with the level. */
+.lv-orb-fallback {
+  width: min(28vh, 40vw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  cursor: pointer;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(140 230 255 / 0.95) 0%, rgb(60 120 255 / 0.55) 28%, transparent 60%),
+    conic-gradient(from 0deg, #00f3ff, #9478ff, #f25bd0, #ff9a3c, #00f3ff);
+  box-shadow: 0 0 60px rgb(0 243 255 / 0.35), inset 0 0 40px rgb(0 0 0 / 0.5);
+  transition: transform 60ms linear;
+}
+
+.lv-label {
+  font: 600 13px/1 'Segoe UI', system-ui, sans-serif;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+  text-shadow: 0 0 12px rgb(0 243 255 / 0.6), 0 1px 3px rgb(0 0 0 / 0.9);
+  transition: color 0.3s, text-shadow 0.3s;
+  min-height: 1em;
+  padding: 7px 14px 7px calc(14px + 0.35em);
+  border-radius: 999px;
+  background: var(--lv-glass);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.lv-label--thinking,
+.lv-label--transcribing {
+  color: #c4b5fd;
+  text-shadow: 0 0 12px rgb(168 85 247 / 0.7);
+}
+
+.lv-label--speaking {
+  color: #f9a8d4;
+  text-shadow: 0 0 12px rgb(242 91 208 / 0.7);
+}
+
+.lv-label--error {
+  color: #fca5a5;
+  text-shadow: none;
+}
+
+.lv-you {
+  min-height: 1.4em;
+  max-width: min(760px, 88vw);
+  margin: 0;
+  text-align: center;
+  font-size: 16px;
+  color: #e2e8f0;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.8);
+}
+
+.lv-reply {
+  max-width: min(760px, 88vw);
+  max-height: 22vh;
+  margin: 0;
+  overflow-y: auto;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #e0f2fe;
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.8);
+  white-space: pre-wrap;
+  scrollbar-width: none;
+}
+
+/* Frosted panel behind the transcript and the reply, only when there is text */
+.lv-you:not(:empty),
+.lv-reply:not(:empty),
+.lv-error:not(:empty) {
+  padding: 10px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--lv-glass-border);
+  background: var(--lv-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(14px) saturate(120%);
+}
+
+.lv-reply::-webkit-scrollbar {
+  display: none;
+}
+
+.lv-error {
+  max-width: min(560px, 88vw);
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: #fecaca;
+}
+
+.lv-controls {
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.lv-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  border: 1px solid var(--lv-glass-border);
+  background: var(--lv-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #f1f5f9;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, transform 120ms ease, opacity 140ms ease;
+}
+
+.lv-btn:hover:not(:disabled) {
+  background: rgb(30 41 59 / 0.7);
+}
+
+.lv-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.lv-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.lv-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 3px;
+}
+
+.lv-btn--on {
+  background: rgb(113 63 18 / 0.6);
+  border-color: rgb(250 204 21 / 0.5);
+  color: #fde68a;
+}
+
+.lv-btn--end {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.lv-btn--end:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.lv-hint {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #e2e8f0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(10 14 32 / 0.4);
+}
+
+/* "Live" button in the chat composer */
+.ws-live-btn {
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-border-strong);
+  background: transparent;
+  color: var(--ws-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ws-live-btn:hover:not(:disabled) {
+  background: var(--ws-violet-soft);
+  border-color: var(--ws-violet);
+  color: var(--ws-text);
+}
+
+.ws-live-btn:focus-visible {
+  outline: 2px solid var(--ws-violet);
+  outline-offset: 2px;
+}
+
+.ws-live-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ws-live-btn--active {
+  background: var(--ws-violet);
+  border-color: var(--ws-violet);
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lv-overlay,
+  .lv-stage {
+    animation: none;
+  }
+}
+
+/* ?voicedebug readout: live mic / echo numbers for tuning */
+.lv-debug {
+  position: fixed;
+  left: 12px;
+  bottom: 10px;
+  margin: 0;
+  font: 11px/1.4 ui-monospace, Consolas, monospace;
+  color: #e2e8f0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(10 14 32 / 0.6);
+  white-space: pre-wrap;
+  max-width: 60vw;
+}
+
+/* Plain-language problem notices */
+.lv-notice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  max-width: min(560px, 90vw);
+  margin-top: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: rgb(15 23 42 / 0.72);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  backdrop-filter: blur(16px) saturate(120%);
+  text-align: left;
+  user-select: text;
+}
+
+.lv-notice--fatal {
+  padding: 18px 20px;
+}
+
+.lv-notice--error { border-color: rgb(248 113 113 / 0.5); }
+.lv-notice--warning { border-color: rgb(251 191 36 / 0.5); }
+.lv-notice--info { border-color: rgb(125 211 252 / 0.4); }
+
+.lv-notice__icon { flex: none; margin-top: 2px; }
+.lv-notice--error .lv-notice__icon { color: #f87171; }
+.lv-notice--warning .lv-notice__icon { color: #fbbf24; }
+.lv-notice--info .lv-notice__icon { color: #7dd3fc; }
+
+.lv-notice__title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.lv-notice__message {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.lv-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lv-notice__btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lv-notice__btn:hover { background: rgb(255 255 255 / 0.1); }
+
+.lv-notice__btn--primary {
+  background: #f8fafc;
+  border-color: #f8fafc;
+  color: #0f172a;
+}
+
+.lv-notice__btn--primary:hover { background: #e2e8f0; }
+
+.lv-notice__btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
+/* People who ask their system for more contrast or less transparency get the solid dark screen. */
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .lv-overlay {
+    background: rgb(3 4 10 / 0.92);
+  }
+}

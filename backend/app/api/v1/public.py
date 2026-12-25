@@ -67,8 +67,8 @@ class PublicAnswer(ChatAnswer):
 
 
 def _client_ip(request: Request) -> str:
-    # Behind Cloudflare Tunnel -> Caddy -> nginx, Caddy passes the real visitor IP (CF-Connecting-IP)
-    # in X-Forwarded-For and uvicorn --proxy-headers resolves it.
+    # Caddy -> nginx pass the connecting client's IP in X-Forwarded-For and uvicorn --proxy-headers
+    # resolves it.
     return request.client.host if request.client else "unknown"
 
 

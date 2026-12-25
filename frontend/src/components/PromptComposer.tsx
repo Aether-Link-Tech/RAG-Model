@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowUp, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 
 export type PromptComposerStatus = 'ready' | 'submitted' | 'streaming' | 'error';
@@ -48,6 +48,11 @@ export interface PromptComposerProps {
   errorMessage?: React.ReactNode;
   voiceEnabled?: boolean;
   voiceLanguage?: string | null;
+  /** Show the "Live" button (full-screen live voice conversation). */
+  liveEnabled?: boolean;
+  /** A live voice session is open: dictation is disabled meanwhile. */
+  liveActive?: boolean;
+  onLiveStart?: () => void;
   className?: string;
 }
 
@@ -122,6 +127,9 @@ export function PromptComposer({
   errorMessage = 'Something went wrong. Send it again.',
   voiceEnabled = false,
   voiceLanguage = 'en',
+  liveEnabled = false,
+  liveActive = false,
+  onLiveStart,
   className,
 }: PromptComposerProps) {
   const [uncontrolled, setUncontrolled] = React.useState('');
@@ -465,8 +473,8 @@ export function PromptComposer({
                 type="button"
                 className="ws-icon-btn"
                 aria-label="Record voice message"
-                title="Record voice message"
-                disabled={disabled || status === 'submitted' || status === 'streaming'}
+                title="Dictate: speak, then edit and send"
+                disabled={disabled || liveActive || status === 'submitted' || status === 'streaming'}
                 onClick={() => {
                   void voice.startRecording();
                 }}
@@ -474,6 +482,24 @@ export function PromptComposer({
                 <Mic size={15} />
               </button>
             )
+          ) : null}
+
+          {liveEnabled ? (
+            <button
+              type="button"
+              className={cn('ws-live-btn', liveActive && 'ws-live-btn--active')}
+              aria-label="Start live voice conversation"
+              title="Live: talk with the assistant, it answers out loud"
+              disabled={disabled || liveActive || status === 'submitted' || status === 'streaming'}
+              onClick={() => {
+                // only one voice mode at a time: drop any dictation in progress
+                if (voice.status === 'recording' || voice.status === 'transcribing') voice.cancelRecording();
+                onLiveStart?.();
+              }}
+            >
+              <AudioLines size={14} aria-hidden="true" />
+              <span>Live</span>
+            </button>
           ) : null}
 
           {status === 'streaming' ? (

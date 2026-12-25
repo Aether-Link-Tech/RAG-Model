@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style>
+  .cols { display: grid; grid-template-columns: 1.12fr 1fr; gap: 34px; margin-top: 26px; }
+  table { margin-top: 0; font-size: 19px; }
+  td { padding: 9px 14px; }
+  .where { color: #9fbbe6; font-size: 17px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); margin-top: 0; gap: 16px; }
+  .g3 .card { padding: 16px 18px; }
+  .metric { font-size: 40px; }
+  .vs { font-size: 17px; color: #9fbbe6; margin-top: 4px; }
+  h2 { font-size: 24px; font-weight: 800; color: #fff; margin: 0 0 12px; }
+  .note { margin-top: 16px; font-size: 17px; color: #9fbbe6; line-height: 1.45; }
+</style></head><body>
+<div class="eyebrow">Models and measured results</div><div class="brand">AETHER LINK</div>
+<h1>AI models &amp; evaluation</h1>
+<p class="sub">Answers from hosted models with automatic fallback; embeddings, OCR and speech-to-text run in our own containers.</p>
+<div class="cols">
+  <div>
+    <h2>Models</h2>
+    <table>
+      <tr><th style="width:42%">Model</th><th>Job</th></tr>
+      <tr><td><b>qwen3.8-27b</b><div class="where">Groq</div></td><td>Answers, intent router, follow-up rewriting</td></tr>
+      <tr><td><b>gpt-oss-120b</b><div class="where">Groq</div></td><td>Fallback when the first model is rate-limited</td></tr>
+      <tr><td><b>qwen-plus</b><div class="where">Alibaba Model Studio</div></td><td>Second provider if every Groq model fails</td></tr>
+      <tr><td><b>nomic-embed-text</b><div class="where">ollama container</div></td><td>768-number meaning-vectors for chunks and questions</td></tr>
+      <tr><td><b>Tesseract + RapidOCR</b><div class="where">whisper container</div></td><td>Adaptive OCR for scans, photos and images in PDFs</td></tr>
+      <tr><td><b>Whisper base</b><div class="where">whisper container</div></td><td>Voice questions to text</td></tr>
+      <tr><td><b>bge-reranker-v2-m3</b><div class="where">backend</div></td><td>Optional re-ranking on the search API</td></tr>
+    </table>
+  </div>
+  <div>
+    <h2>Evaluation · 25 Dec 2026</h2>
+    <div class="grid g3">
+      <div class="card green"><div class="metric">98%<small>correct answers</small></div><div class="vs">standard RAG: 75%</div></div>
+      <div class="card green"><div class="metric">100%<small>right citation</small></div><div class="vs">standard RAG: 98%</div></div>
+      <div class="card green"><div class="metric">0%<small>invented answers</small></div><div class="vs">8 / 8 unanswerable refused</div></div>
+      <div class="card blue"><div class="metric">0.94<small>retrieval MRR</small></div><div class="vs">Hit@1 0.91 · Recall@5 1.00</div></div>
+      <div class="card blue"><div class="metric">5 / 5<small>comparisons right</small></div><div class="vs">agree vs contradict</div></div>
+      <div class="card amber"><div class="metric">6.2 s<small>median answer</small></div><div class="vs">P95 8.5 s on the free tier</div></div>
+      <div class="card purple" style="grid-column: span 3"><div class="metric" style="font-size:34px">OCR error 0.160 → 0.038<small>character error rate on unseen images, plain Tesseract vs our adaptive pipeline · 0.27 s per image</small></div></div>
+    </div>
+    <p class="note">53 answerable + 8 unanswerable questions over 12 policy documents (<span class="hl">docs/EVALUATION.md</span>).
+    The one "wrong" answer was correct but used narrow spaces; latency includes waits for the free-tier rate limit.</p>
+  </div>
+</div>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

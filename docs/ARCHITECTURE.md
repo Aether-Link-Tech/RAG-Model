@@ -2,7 +2,7 @@
 
 Secure AI-powered document intelligence and context-aware RAG system (team Aether Link, Jira `AL`).
 
-This document describes the system as built on `develop` (commit `6036313`, 24 Dec 2026, end of
+This document describes the system as built on `develop` (commit `7609ed2`, 25 Dec 2026, end of
 Sprint 4). Every diagram and table matches the code on that branch.
 
 Related documents: data model in [ERD.md](ERD.md), data flows in [DFD.md](DFD.md), models and the
@@ -90,7 +90,7 @@ Alibaba**. Put `ollama` first in `LLM_PROVIDERS` (and pull `qwen2.5:3b`) for ful
 | Conversations | `services/conversation_store.py` | Save turns and citations, citation privacy filter |
 | Admin & safety | `services/user_wipe.py`, `user_health.py`, `audit_log.py`, `integrity_check.py`, `chroma_admin.py` | Wipe, health stats, audit trail, cross-layer check, ChromaDB admin |
 | Speech | `services/speech.py` | Forward audio to whisper `/transcribe` |
-| Migrations | `backend/alembic/versions/` | 26 revisions, head `e7f3b1c9a2d4` |
+| Migrations | `backend/alembic/versions/` | 27 revisions, head `a6c2e9f4b8d1` |
 | Evaluation | `backend/evaluation/` | `run.py`, `retrieval_eval.py`, `threshold_eval.py`, `dataset.py` |
 | Tests | `backend/tests/` | 88 files, ~1,050 test functions; `frontend/src/**/*.test.ts(x)` ~166 Vitest cases |
 
@@ -170,7 +170,7 @@ flowchart TD
     B -- no --> X1[400 + audit log]
     B -- yes --> C{double extension<br/>or hidden archive?}
     C -- yes --> X2[400 + audit log]
-    C -- no --> D[Stream to staging file<br/>SHA-256 + size, abort over 25 MB]
+    C -- no --> D[Stream to staging file<br/>SHA-256 + size, abort over 1 GB]
     D --> E{python-magic type<br/>matches extension?}
     E -- no --> X3[400 + audit log]
     E -- yes --> F{exact duplicate?<br/>private: same user + hash<br/>public: same hash anywhere}
@@ -194,7 +194,7 @@ flowchart TD
     S2 -- scanner down --> RT[Celery retry]
     S2 -- clean --> P1[status = processing<br/>processing_deadline = size-based limit]
     P1 --> P2[Sandbox: text + layout + images<br/>PyPDF2 / python-docx / PyMuPDF]
-    P2 --> P3[OCR images in whisper /ocr<br/>30 s budget per document]
+    P2 --> P3[OCR images in whisper /ocr<br/>300 s budget per document]
     P3 --> P4[Merge OCR text at image position]
     P4 --> P5{near-duplicate ≥ 50%<br/>of own or public doc?}
     P5 -- yes --> FD[status = failed, names the document]
@@ -222,14 +222,17 @@ Untrusted files are parsed only inside a throwaway container from `rag-parser-sa
 | Control | Setting |
 |---|---|
 | Network | `--network none` |
-| Filesystem | `--read-only` root, `--tmpfs /tmp:rw,noexec,nosuid,size=64m` |
+| Filesystem | `--read-only` root, `--tmpfs /tmp:rw,noexec,nosuid,size=1200m` (`PARSER_TMPFS_SIZE`) |
 | User and privileges | `--user 10001:10001`, `--cap-drop ALL`, `--security-opt no-new-privileges:true` |
-| Resources | 512 MB RAM (no swap), 1 CPU, 64 PIDs |
-| Time | 60 s (`PARSER_TIMEOUT_SECONDS`), then `docker rm -f` |
+| Resources | 2 GB RAM including the tmpfs (no swap), 1 CPU, 64 PIDs |
+| Time | 600 s (`PARSER_TIMEOUT_SECONDS`), then `docker rm -f` |
 | Input | streamed on stdin (`PARSER_INPUT_MODE=stdin`, default); optional read-only mount (`mount`) |
-| Output caps | 10 MB text, 40 MB layout (≤ 40 images, 20 MB), 48 MB preview |
+| Output caps | 200 MB text, 400 MB layout (≤ 40 images, 20 MB), 48 MB preview |
 | Cleanup | `docker rm -f` on success, timeout, failure and cancellation |
 | Failure policy | **Fail closed**: never falls back to in-process parsing. In-process parsing only in tests with `PARSER_SANDBOX_ENABLED=False` |
+
+Sizes and times are set for 1 GB uploads; every limit on the way (nginx, ClamAV, sandbox, OCR) is listed in
+[LARGE_UPLOADS.md](LARGE_UPLOADS.md).
 
 Modes: `text`, `layout` (text blocks + embedded images with page and bounding box) and `preview`
 (safe PDF/PNG/JPG/TXT copy for the viewer). OCR itself runs in the `whisper` service, not in the
@@ -384,7 +387,7 @@ FORCE RLS on every table except `users` and `alembic_version` ([ERD.md](ERD.md) 
 
 ### 7.3 Migrations
 
-26 revisions in one linear chain; the full list is in [ERD.md](ERD.md) "Migration chain". The backend
+27 revisions in one linear chain; the full list is in [ERD.md](ERD.md) "Migration chain". The backend
 container runs `alembic upgrade head` at start. CI fails if there is more than one head.
 
 ### 7.4 Adding a new table
@@ -447,7 +450,7 @@ isolation suite, then the full suite. With `CI=true`, database tests fail instea
 | Accounts | Registration, verification, login, logout | Google sign-in via Firebase (`POST /auth/firebase`, verified email), access + refresh JWT, Redis blacklist on logout |
 | Access control | RBAC, document-level access, cross-user isolation | `roles` / `user_roles`, `require_roles`, guest role; RLS on 13 tables; per-user Chroma collections; TC-ISO-01 … 10 |
 | Encryption | Transport and stored secrets | TLS 1.3 via Caddy; AES-256-GCM for audit-log IP addresses |
-| Documents | Upload, view, download, update, delete, collections | PDF, DOCX, TXT, PNG, JPG up to 25 MB; safe preview viewer; owner download; `PUT` re-index; cascade delete; `/collections` |
+| Documents | Upload, view, download, update, delete, collections | PDF, DOCX, TXT, PNG, JPG up to 1 GB; per-user storage limit (admin-adjustable); safe preview viewer; owner download; `PUT` re-index; cascade delete; `/collections` |
 | Validation | File checks | Extension, double extension, python-magic, size, SHA-256, ClamAV, near-duplicates |
 | Processing | Extraction, cleaning, chunking, enrichment, embeddings, indexing, errors | Sandbox parsing, OCR, 400/80-token chunks with page and section, `nomic-embed-text`, Celery with per-user slots, `failed` + Retry |
 | Retrieval | Semantic, keyword, hybrid, filters, re-ranking, threshold | `/retrieval/query` (semantic, keyword, hybrid RRF, filters, optional cross-encoder), `/retrieval/keyword`, `/retrieval/live`; 0.5 / 0.2 thresholds |

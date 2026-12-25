@@ -61,6 +61,22 @@ async function refreshRagToken() {
   return data.access_token;
 }
 
+async function syncFromOpenRagTab() {
+  const tabs = await chrome.tabs.query({ url: ["http://localhost:3000/*", "http://127.0.0.1:3000/*"] });
+  for (const tab of tabs) {
+    try {
+      const res = await chrome.tabs.sendMessage(tab.id, { type: "SYNC_RAG_SESSION" });
+      if (res?.ragToken) {
+        ragTokenEl.value = res.ragToken;
+        return res.ragToken;
+      }
+    } catch {
+      // Tab may not have content script loaded yet
+    }
+  }
+  return null;
+}
+
 async function ragFetch(path, options = {}) {
   const baseUrl = ragUrlEl.value.trim().replace(/\/+$/, "");
   let token = ragTokenEl.value.trim();
@@ -71,8 +87,14 @@ async function ragFetch(path, options = {}) {
     });
   let res = await makeReq(token);
   if (res.status === 401) {
-    const newToken = await refreshRagToken();
-    if (newToken) res = await makeReq(newToken);
+    const syncedToken = await syncFromOpenRagTab();
+    if (syncedToken && syncedToken !== token) {
+      res = await makeReq(syncedToken);
+    }
+    if (res.status === 401) {
+      const newToken = await refreshRagToken();
+      if (newToken) res = await makeReq(newToken);
+    }
   }
   return res;
 }

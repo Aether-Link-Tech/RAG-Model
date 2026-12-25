@@ -1,0 +1,60 @@
+flowchart TB
+    U([User])
+    A([Admin])
+    G([Guest])
+    L[[Hosted LLM APIs]]
+    F[[Firebase Auth]]
+
+    P1((1<br/>Authenticate<br/>and manage account))
+    P2((2<br/>Upload and<br/>stage document))
+    P3((3<br/>Scan, process<br/>and index))
+    P4((4<br/>Search and<br/>answer questions))
+    P5((5<br/>Public guest<br/>Q&amp;A))
+    P6((6<br/>Administration<br/>and audit))
+    P7((7<br/>Voice input))
+
+    D1[(D1 PostgreSQL<br/>users, documents, chunks, images,<br/>conversations, citations, audit log)]
+    D2[(D2 ChromaDB<br/>private and public vectors)]
+    D3[(D3 File storage<br/>staging, originals, previews,<br/>images, quarantine)]
+    D4[(D4 Redis<br/>job queue, token blacklist,<br/>rate limits, guest counters)]
+
+    U -- "Firebase ID token" --> P1
+    P1 -- "access + refresh JWT" --> U
+    P1 <-- "verify token (Google)" --> F
+    P1 <-- "user record" --> D1
+    P1 <-- "blacklisted tokens" --> D4
+
+    U -- "file + visibility + collection" --> P2
+    P2 -- "staged file" --> D3
+    P2 -- "document row (queued)" --> D1
+    P2 -- "processing job" --> D4
+    P2 -- "accepted / rejected" --> U
+
+    D4 -- "next job" --> P3
+    D3 -- "staged file" --> P3
+    P3 -- "chunks, images, fingerprints, status" --> D1
+    P3 -- "vectors" --> D2
+    P3 -- "promoted file, preview copy, quarantined file" --> D3
+
+    U -- "question" --> P4
+    D1 -- "history, ownership check (RLS), keyword index" --> P4
+    D2 -- "candidate passages" --> P4
+    P4 -- "question, turns, passages" --> L
+    L -- "intent, answer" --> P4
+    P4 -- "saved turn + citations" --> D1
+    P4 -- "answer + citations" --> U
+
+    G -- "question" --> P5
+    D4 <-- "free-question counters" --> P5
+    D2 -- "showcase passages" --> P5
+    P5 -- "question, passages" --> L
+    P5 -- "answer + excerpts" --> G
+
+    U -- "audio" --> P7
+    P7 -- "transcript" --> U
+
+    A -- "wipe, quarantine, showcase, roles" --> P6
+    D1 <-- "user health, audit events" --> P6
+    D2 <-- "collections, integrity, delete" --> P6
+    P6 -- "delete user files" --> D3
+    P6 -- "reports" --> A

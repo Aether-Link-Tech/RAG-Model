@@ -1,6 +1,6 @@
 # Configuration
 
-Every setting the system reads, with its default on `develop` (`6036313`, 25 Dec 2026). Settings live in
+Every setting the system reads, with its default on `develop` (`7609ed2`, 25 Dec 2026). Settings live in
 `backend/app/core/config.py` and are read from the environment / `.env` (template: `.env.example`).
 In Docker, values under `environment:` in `docker-compose.yml` take precedence over `.env`.
 
@@ -138,19 +138,20 @@ Never commit `.env`. Outside `ENV=development`, the backend refuses to start wit
 | Variable | Default | Meaning |
 |---|---|---|
 | `UPLOAD_DIR` | `uploads` (`/data/uploads` in Docker) | File storage root |
-| `MAX_UPLOAD_BYTES` | 25 MB | Per file |
+| `MAX_UPLOAD_BYTES` | 1 GB | Per file; every limit a large file passes is in [LARGE_UPLOADS.md](LARGE_UPLOADS.md) |
 | `UPLOAD_BATCH_MAX_FILES` | `10` | Per batch |
-| `MAX_USER_STORAGE_BYTES` | 1 GB | Per user |
+| `MAX_USER_STORAGE_BYTES` | 1 GB | Default per user; an admin can set one user's limit (`users.storage_limit_bytes`, 1 MB – 1 TB) |
 | `UPLOAD_RATE_MAX_FILES` / `UPLOAD_RATE_FILES_WINDOW_MINUTES` | `20` / `10` | |
 | `UPLOAD_RATE_MAX_BYTES` / `UPLOAD_RATE_BYTES_WINDOW_MINUTES` | 2 GB / `60` | |
-| `CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_TIMEOUT_SECONDS` | `localhost` / `3310` / `25` | |
+| `CLAMAV_HOST` / `CLAMAV_PORT` / `CLAMAV_TIMEOUT_SECONDS` | `localhost` / `3310` / `600` | |
 | `CLAMAV_QUARANTINE_DIR` | `quarantine` (`/data/quarantine` in Docker) | |
 | `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | `400` / `80` | Chunking |
 | `PARSER_SANDBOX_ENABLED` | `True` | `False` only in tests |
 | `PARSER_DOCKER_IMAGE` | `rag-parser-sandbox:latest` | |
-| `PARSER_MEMORY_LIMIT` / `PARSER_CPU_LIMIT` / `PARSER_TIMEOUT_SECONDS` | `512m` / `1.0` / `60` | |
+| `PARSER_MEMORY_LIMIT` / `PARSER_CPU_LIMIT` / `PARSER_TIMEOUT_SECONDS` | `2g` / `1.0` / `600` | Memory includes the tmpfs |
+| `PARSER_TMPFS_SIZE` | `1200m` | Sandbox `/tmp`; holds the streamed file in stdin mode |
 | `PARSER_INPUT_MODE` | `stdin` | `stdin` streams the file into the sandbox; `mount` bind-mounts it read-only (needs read access for UID 10001) |
-| `PARSER_MAX_OUTPUT_BYTES` / `PARSER_LAYOUT_MAX_OUTPUT_BYTES` / `PARSER_PREVIEW_MAX_OUTPUT_BYTES` | 10 / 40 / 48 MB | Output caps |
+| `PARSER_MAX_OUTPUT_BYTES` / `PARSER_LAYOUT_MAX_OUTPUT_BYTES` / `PARSER_PREVIEW_MAX_OUTPUT_BYTES` | 200 / 400 / 48 MB | Output caps |
 
 ## OCR and speech (`whisper` service)
 
@@ -159,7 +160,7 @@ Never commit `.env`. Outside `ENV=development`, the backend refuses to start wit
 | `OCR_ENABLED` | `False` in code, `true` in Docker | Read text in images |
 | `WHISPER_OCR_URL` | `http://whisper:9000` | OCR service |
 | `OCR_PIPELINE` / `OCR_ADAPTIVE_LANG` / `OCR_ADAPTIVE_FORMAT` | `adaptive` / `eng` / `markdown` | |
-| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | `30` / `1` | |
+| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | `300` / `1` | |
 | `IMAGE_MIN_TEXT_CHARS` | `20` | An uploaded image needs at least this many letters/digits of OCR text to be indexed |
 | `STT_ENABLED` | `True` | Voice questions |
 | `WHISPER_STT_URL` | empty = `WHISPER_OCR_URL` | Speech-to-text service |

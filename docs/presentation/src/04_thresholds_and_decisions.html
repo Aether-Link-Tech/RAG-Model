@@ -16,7 +16,7 @@ Values come from <span class="hl">backend/app/core/config.py</span> on develop.<
   <tr><td>Search results (search page)</td><td><span class="pill">similarity ≥ 0.5 · keyword ≥ 0.2</span></td><td>Weaker results are hidden; hybrid keeps a result if either side passes</td></tr>
   <tr><td>Chunk size</td><td><span class="pill g">400 tokens · 80 overlap</span></td><td>Documents are split at sentence and paragraph boundaries</td></tr>
   <tr><td>Near-duplicate upload</td><td><span class="pill r">≥ 50% similar</span></td><td>Upload refused (MinHash, 128 values, 3-word shingles)</td></tr>
-  <tr><td>Limits</td><td><span class="pill r">25 MB · 30 questions / min</span></td><td>Per file and per user; guests get 5 free questions a day</td></tr>
+  <tr><td>Limits</td><td><span class="pill r">1 GB · 30 questions / min</span></td><td>Per file and per user; guests get 5 free questions a day</td></tr>
 </table>
 <div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
 </body></html>

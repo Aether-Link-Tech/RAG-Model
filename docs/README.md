@@ -27,6 +27,7 @@ Everything here describes the code on `develop`. Start with the [project README]
 | [RETRIEVAL_AUTHORIZATION.md](RETRIEVAL_AUTHORIZATION.md) | How every retrieved chunk is re-checked against PostgreSQL RLS |
 | [RELEVANCE_THRESHOLD.md](RELEVANCE_THRESHOLD.md) | Distance threshold and the no-results signal |
 | [RERANKING.md](RERANKING.md) | Optional cross-encoder re-ranking |
+| [LARGE_UPLOADS.md](LARGE_UPLOADS.md) | Every limit a file passes, set for 1 GB uploads |
 | [USER_HEALTH.md](USER_HEALTH.md) | Admin user health dashboard |
 
 ## Evaluation and test reports

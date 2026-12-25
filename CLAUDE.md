@@ -1,13 +1,16 @@
 # CLAUDE.md
 
 Secure AI-powered document intelligence + context-aware RAG system (team Aether-Link, Jira project `AL`).
-FastAPI backend, PostgreSQL 17, ChromaDB, Redis/Celery, Ollama (local LLM + embeddings), React/Vite frontend.
+FastAPI backend, PostgreSQL 17, ChromaDB, Redis/Celery, hosted LLMs (Groq → Alibaba fallback), Ollama container
+(embeddings), `whisper` container (OCR + speech-to-text), Firebase Google sign-in, React/Vite frontend.
 
 ## Layout
-- `backend/app/api/v1/` — routes: `documents.py` (upload/list/get/delete), `retrieval.py`, `users.py`
+- `backend/app/api/v1/` — routes: `auth.py`, `documents.py`, `collections.py`, `chat.py`, `retrieval.py`, `keyword_search.py`,
+  `live_search.py`, `public.py`, `speech.py`, `users.py`, `admin.py`, `admin_chroma.py`
 - `backend/app/api/deps.py` — `CurrentUser` / `DbSession` dependencies
 - `backend/app/db/chroma.py` — Chroma client + public / per-user private collections
-- `backend/app/services/` — `vector_store.py` (owner-scoped search), `document_ingest.py`, `chunking.py`, `embedding.py` (Ollama), `hash_service.py`
+- `backend/app/services/` — `vector_store.py` (owner-scoped search), `qa.py` (chat pipeline), `llm.py` (provider chain),
+  `hybrid_search.py`, `document_ingest.py`, `text_chunking.py`, `embedding.py` (Ollama), `hash_service.py`
 - `backend/app/models/` — SQLAlchemy models; migrations in `backend/alembic/versions/`
 - `backend/tests/` — pytest suite; shared fixtures in `conftest.py`
 - `frontend/` — Vite + React + TS (`npm run dev` → port 3000)
@@ -18,7 +21,7 @@ Python env: conda env **`rag-model`** (Python 3.11). Don't create ad-hoc venvs; 
 ```bash
 docker build -t rag-parser-sandbox:latest docker/parser   # parser sandbox image (once / after runner changes)
 docker compose up -d --build   # full stack: frontend:3000, backend:8000 (runs migrations), postgres:5432, redis:6379, chroma:8001, clamav:3310
-ollama pull nomic-embed-text  # embeddings; Ollama runs on the host
+# the ollama container pulls nomic-embed-text itself; answers need GROQ_API_KEY (or ALIBABA_API_KEY) in .env
 # Local dev instead of the backend container (hot reload):
 docker compose stop backend frontend
 conda run -n rag-model alembic -c backend/alembic.ini upgrade head
@@ -27,9 +30,11 @@ cd backend && conda run -n rag-model python -m pytest tests -q
 cd frontend && npm run dev     # :3000, proxies /api to :8000;  npm test = Vitest
 ```
 
-The backend container starts the parser sandbox through the mounted Docker socket (dev only) with
-`PARSER_INPUT_MODE=stdin`; on the host the default `mount` mode is used. Ollama runs on the host
-(`http://host.docker.internal:11434` from the container).
+The backend container starts the parser sandbox through the mounted Docker socket (dev only);
+`PARSER_INPUT_MODE=stdin` is the default everywhere. Ollama runs in the `ollama` container (`http://ollama:11434`
+inside Docker, `localhost:11434` from the host); set `OLLAMA_BASE_URL_DOCKER` to use a host Ollama instead.
+Docs: everything is in `docs/` (index `docs/README.md`); re-render slides and diagrams with
+`python -I docs/tools/render_docs.py`.
 
 Tests need PostgreSQL at `DATABASE_URL` (default `postgres:postgres@localhost:5432/rag_db`, migrated to head).
 Chroma and Ollama are faked in tests via the `chroma_client` (in-memory) and `fake_embeddings` fixtures.
@@ -52,7 +57,7 @@ CI: `.github/workflows/backend-tests.yml` runs the suite on PRs/pushes to `devel
 - Document responses show `user_id` only for the caller's own documents (`is_owner`); other users' public docs return `user_id: null`.
 - Duplicate detection is SHA-256, scoped: per-user for private, global for public (partial unique indexes).
 - Sandboxed File Parsing (FR-067 / AL-163 & AL-164): Untrusted file extraction (PDF, DOCX, TXT) runs inside an isolated Docker container (`rag-parser-sandbox:latest`) with `--network none`, `--read-only` rootfs, unprivileged user `10001:10001`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, resource limits (512 MB RAM, 1 CPU, 64 PIDs), and a 60-second timeout. Container is explicitly cleaned up via `docker rm -f` on success, timeout, failure, or cancellation. NEVER silently fall back to in-process parsing in production; if Docker fails or is unavailable, fail closed and mark the document as `failed`. In-process parsing is permitted only in test environments when `PARSER_SANDBOX_ENABLED=False`. Build container with `docker build -t rag-parser-sandbox:latest docker/parser` or `docker compose --profile parser-build build parser-sandbox`.
-- Auth: Bearer JWT (`POST /api/v1/auth/login`). The app connects as the non-superuser `rag_app` role; PostgreSQL RLS on `documents` uses transaction-local `app.user_id` / `app.user_role` (`backend/app/db/rls.py`).
+- Auth: Firebase Google sign-in exchanged for internal Bearer JWTs (`POST /api/v1/auth/firebase`). The app connects as the non-superuser `rag_app` role; PostgreSQL RLS on `documents` uses transaction-local `app.user_id` / `app.user_role` (`backend/app/db/rls.py`).
 - Every new table's migration must `GRANT` privileges to `rag_app` and add RLS policies, or requests fail with "permission denied".
 - Tests authenticate with `create_access_token(user.id, role=user.role)`; hard user deletes in teardown use the migration (superuser) URL.
 

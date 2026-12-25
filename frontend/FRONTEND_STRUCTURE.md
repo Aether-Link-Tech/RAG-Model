@@ -21,7 +21,7 @@ docker compose up -d --build                              # the ollama container
 
 Sign in with **Continue with Google** on `/login` (Firebase popup → `POST /api/v1/auth/firebase` → internal JWT session).
 `.env` needs the public `VITE_FIREBASE_*` values (baked into the frontend build) and the server-side `FIREBASE_*`
-Admin credentials (read by the backend). `localhost`, plus any tunnel or production domain, must be listed under
+Admin credentials (read by the backend). `localhost`, plus any production domain, must be listed under
 **Firebase Console → Authentication → Settings → Authorized domains**.
 
 After changing frontend code: `docker compose up -d --build frontend`.

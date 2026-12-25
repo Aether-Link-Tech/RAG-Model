@@ -1,6 +1,6 @@
 # Aether Link AI Pipeline and Models
 
-Status: **25 Dec 2026**, `develop` commit `6036313`. Picture source: `ai_pipeline.mmd`
+Status: **25 Dec 2026**, `develop` commit `7609ed2`. Picture source: `ai_pipeline.mmd`
 (re-render with `python docs/tools/render_docs.py diagrams`).
 
 ![AI pipeline: ingestion and answering](ai_pipeline.png)
@@ -42,17 +42,17 @@ Prompts, answers and keys are never logged.
 Any failed step marks the document `failed` with a readable reason and a Retry button; nothing
 half-processed becomes searchable. Diagram: [ARCHITECTURE.md](ARCHITECTURE.md) §4.
 
-1. **Upload checks** (`api/v1/documents.py`). PDF, DOCX, TXT, PNG, JPG up to 25 MB, batches of up to 10,
+1. **Upload checks** (`api/v1/documents.py`). PDF, DOCX, TXT, PNG, JPG up to 1 GB ([LARGE_UPLOADS.md](LARGE_UPLOADS.md)), batches of up to 10,
    per-user storage quota and rate windows; double extensions and spoofed types (python-magic)
    rejected; SHA-256 blocks exact duplicates (per user for private, global for public). The file is
    **staged**, the row is `queued`.
 2. **Malware scan** (worker, `scanning`). ClamAV scans the staged file; infected files are moved to
    quarantine, the document becomes `rejected` and the account may be quarantined.
 3. **Sandbox parsing** (`document_parser.py`, `rag-parser-sandbox`). No network, read-only, unprivileged,
-   no capabilities, 512 MB, 1 CPU, 64 processes, 60 s. Layout mode returns text per page plus embedded
+   no capabilities, 2 GB (including a 1,200 MB scratch tmpfs), 1 CPU, 64 processes, 600 s. Layout mode returns text per page plus embedded
    images (≤ 40). Never parsed outside the sandbox.
 4. **OCR** (`ocr.py`, `document_images.py`). Images (and image uploads) go to `whisper` `POST /ocr`
-   (adaptive Tesseract + RapidOCR). 30 s OCR budget per document; failing images are skipped and logged
+   (adaptive Tesseract + RapidOCR). 300 s OCR budget per document; failing images are skipped and logged
    (`ocr_image_skipped`). If the sandbox hits its memory limit, the pass is retried with Tesseract only.
 5. **Merge** (`ocr_merge.py`). Image text is placed where the image sat on the page.
 6. **Near-duplicate check** (`near_duplicate.py`). Word 3-gram MinHash (128), LSH 42 bands × 3; ≥ 50%
@@ -130,7 +130,7 @@ half-processed becomes searchable. Diagram: [ARCHITECTURE.md](ARCHITECTURE.md) �
 | `QA_SAME_TOPIC_SIMILARITY` / `QA_AGREE_SIMILARITY` | 0.68 / 0.83 | Comparison analysis |
 | `ROUTER_MIN_CONFIDENCE` | 0.65 | |
 | `OCR_ENABLED` / `OCR_PIPELINE` | true (Docker) / `adaptive` | |
-| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | 30 / 1 | |
+| `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | 300 / 1 | |
 
 ## How to use it
 

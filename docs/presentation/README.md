@@ -12,7 +12,6 @@ Numbers come from `backend/app/core/config.py`, [EVALUATION.md](../EVALUATION.md
 | [04_thresholds_and_decisions](04_thresholds_and_decisions.png) | Every threshold (router 0.65, distance 0.55, best + 0.12, evidence rule, 6,000-token context, 0.68 / 0.83, search 0.5 / 0.2, 50 % near-duplicate, limits) and what it decides |
 | [05_ai_models](05_ai_models.png) | Models and where they run; evaluation of 25 Dec 2026 (98 % correct vs 75 % standard RAG, 100 % right citation, 0 % invented answers, MRR 0.94, OCR error 0.160 → 0.038) |
 | [06_security_layers](06_security_layers.png) | Eight independent protections: sign-in, upload safety, sandbox, database RLS, vector isolation, AI safety, sharing rules, audit and limits |
-| [07_public_link_cloudflare](07_public_link_cloudflare.png) | How the public demo link works with Cloudflare Tunnel, and what passes through Cloudflare |
 
 ## Editing a slide
 

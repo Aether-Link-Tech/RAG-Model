@@ -294,6 +294,65 @@ describe('redesigned chat workspace', () => {
     expect(screen.getByRole('button', { name: /open document \(p\. 2\)/i })).toBeInTheDocument();
   });
 
+  it('closes the source panel when another chat or a new chat is opened', async () => {
+    const chats = [
+      { id: 'conv-a', title: 'Leave chat' },
+      { id: 'conv-b', title: 'Travel chat' },
+    ].map((c) => ({ ...c, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', message_count: 2 }));
+    const flags = {
+      insufficient: false,
+      uncertain: false,
+      injection_detected: false,
+      uncertain_reason: null,
+      comparison: null,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    vi.mocked(chatService.listConversations).mockResolvedValue(chats);
+    vi.mocked(docService.getDocument).mockResolvedValue({ ...indexedDoc, is_owner: false });
+    vi.mocked(chatService.getConversation).mockImplementation(async (id) => ({
+      ...chats.find((c) => c.id === id)!,
+      messages: [
+        { ...flags, id: `${id}-q`, conversation_id: id, role: 'user', content: 'Question?', sources: [] },
+        {
+          ...flags,
+          id: `${id}-a`,
+          conversation_id: id,
+          role: 'assistant',
+          content: `Answer in ${id} [1].`,
+          sources: [
+            {
+              marker: 1,
+              document_id: 'd1',
+              document_name: 'Handbook.pdf',
+              page: 2,
+              section: null,
+              source_type: 'text',
+              text: 'Full-time staff receive 20 days of paid leave.',
+              score: 0.91,
+              highlight: null,
+            },
+          ],
+        },
+      ],
+    }));
+
+    renderAt('/chat?c=conv-a');
+    expect(await screen.findByText(/Answer in conv-a/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }));
+    expect(await screen.findByTestId('source-preview')).toBeInTheDocument();
+
+    // Open another chat from the sidebar.
+    await userEvent.click(screen.getByText('Travel chat'));
+    expect(await screen.findByText(/Answer in conv-b/)).toBeInTheDocument();
+    expect(screen.queryByTestId('source-preview')).not.toBeInTheDocument();
+
+    // Start a new chat with the keyboard shortcut.
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }));
+    expect(await screen.findByTestId('source-preview')).toBeInTheDocument();
+    await userEvent.keyboard('{Control>}{Shift>}o{/Shift}{/Control}');
+    await waitFor(() => expect(screen.queryByTestId('source-preview')).not.toBeInTheDocument());
+  });
+
   it('shows live SSE status labels while waiting for the first token', async () => {
     let emitStatus: ((stage: string) => void) | undefined;
     let resolveAsk: ((answer: ChatAnswer) => void) | undefined;

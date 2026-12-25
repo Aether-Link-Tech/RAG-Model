@@ -200,6 +200,7 @@ export default function ChatPage() {
       setConversationId(null);
       setTitle('New chat');
       setTurns([]);
+      setPreview(null);
       return;
     }
     if (!conversationParam) {
@@ -207,12 +208,15 @@ export default function ChatPage() {
       setConversationId(null);
       setTitle('New chat');
       setTurns([]);
+      setPreview(null);
       return;
     }
     if (conversationParam === conversationIdRef.current && turnsLengthRef.current > 0) {
       setLoadingThread(false);
       return;
     }
+    // Another chat was opened: its sources are different, so close the old file.
+    setPreview(null);
     let cancelled = false;
     setLoadingThread(true);
     getConversation(conversationParam)

@@ -74,7 +74,7 @@ export const session = {
     persist();
     notify();
     if (typeof window !== "undefined") {
-      window.postMessage({ type: "RAG_AUTH_TOKEN", token }, window.location.origin);
+      window.postMessage({ type: "RAG_AUTH_TOKEN", token, refreshToken }, window.location.origin);
     }
   },
 

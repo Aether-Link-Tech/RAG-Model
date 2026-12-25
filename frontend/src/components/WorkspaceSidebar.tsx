@@ -467,19 +467,7 @@ export default function WorkspaceSidebar({
           {menuOpen && (
             <div
               role="menu"
-              style={{
-                position: 'absolute',
-                bottom: '48px',
-                right: '4px',
-                background: 'var(--ws-surface)',
-                border: '1px solid var(--ws-border-strong)',
-                borderRadius: 10,
-                padding: 4,
-                minWidth: 220,
-                maxWidth: 'min(280px, calc(100vw - 24px))',
-                boxShadow: 'var(--shadow-float)',
-                zIndex: 50,
-              }}
+              className="ws-account-menu"
             >
               <div className="ws-account-card">
                 {avatar('lg')}

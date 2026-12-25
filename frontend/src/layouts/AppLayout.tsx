@@ -355,7 +355,7 @@ export default function AppLayout() {
         <main className="ws-main">
           <div className="relative z-10 flex min-h-0 flex-1 flex-col">
             <Outlet context={outletContext} />
-            {showNewChat && <NewChatButton />}
+            {showNewChat && <NewChatButton snowOn={snowOn} />}
           </div>
           {/* Flakes fall behind the page; only the snow cap and snowballs are in front.
               Neither takes clicks. Around text the flakes are blurry and faint. */}

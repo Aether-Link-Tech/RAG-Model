@@ -2382,6 +2382,8 @@ a:hover > .aether-mark .aether-mark__branch,
 
 /* ---- New chat shortcut (top right of other pages) ------------------------------- */
 .ws-newchat-fab {
+  --cap: #ebebeb;
+  --cap-line: transparent;
   position: absolute;
   right: 24px;
   bottom: 24px;
@@ -2399,61 +2401,78 @@ a:hover > .aether-mark .aether-mark__branch,
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgb(99 60 220 / 38%), inset 0 1px 0 rgb(255 255 255 / 25%);
-  animation: newchat-in 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both, newchat-float 4s ease-in-out 0.4s infinite;
-  transition: box-shadow 0.2s ease;
+  box-shadow: 0 6px 18px rgb(99 60 220 / 30%), inset 0 1px 0 rgb(255 255 255 / 25%);
 }
 
-/* A soft ring that spreads out now and then. */
-.ws-newchat-fab::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  border: 2px solid var(--ws-violet);
-  pointer-events: none;
-  animation: newchat-ring 4s ease-out 1.5s infinite backwards;
+:root[data-theme='light'] .ws-newchat-fab {
+  --cap: #eef5ff;
+  --cap-line: rgb(92 138 208 / 60%);
 }
 
-.ws-newchat-fab svg {
+.ws-newchat-fab > svg {
   flex-shrink: 0;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* The name slides out on hover or keyboard focus. */
-.ws-newchat-fab span {
+/* On hover or keyboard focus the button gets just wide enough for its name. */
+.ws-newchat-fab__label {
   max-width: 0;
   opacity: 0;
   overflow: hidden;
   transition: max-width 0.3s ease, margin 0.3s ease, opacity 0.2s ease;
 }
 
-.ws-newchat-fab:hover,
-.ws-newchat-fab:focus-visible {
-  animation-play-state: running, paused;
-  box-shadow: 0 10px 30px rgb(99 60 220 / 52%), inset 0 1px 0 rgb(255 255 255 / 25%);
-}
-
-.ws-newchat-fab:hover svg,
-.ws-newchat-fab:focus-visible svg {
-  transform: rotate(-10deg) scale(1.1);
-}
-
-.ws-newchat-fab:hover span,
-.ws-newchat-fab:focus-visible span {
-  max-width: 90px;
-  margin-left: 10px;
+.ws-newchat-fab:is(:hover, :focus-visible) .ws-newchat-fab__label {
+  max-width: 80px;
+  margin-left: 9px;
   opacity: 1;
-}
-
-.ws-newchat-fab:active svg {
-  transform: scale(0.88);
 }
 
 .ws-newchat-fab:focus-visible {
   outline: 2px solid var(--ws-text);
   outline-offset: 3px;
+}
+
+/* Snow on top. It stays on the right side while the button grows to the left. */
+.ws-newchat-fab__snow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 56px;
+  height: 56px;
+  pointer-events: none;
+}
+
+/* Back at rest: wait a moment, then the snow slowly gathers again. */
+.ws-newchat-fab__cap {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  transition: opacity 1.6s ease 0.8s, transform 0s linear 0.8s;
+}
+
+.ws-newchat-fab__cap path {
+  fill: var(--cap);
+  stroke: var(--cap-line);
+  stroke-width: 1;
+}
+
+/* Hover: the cap slides off and breaks into clumps that drop. */
+.ws-newchat-fab:is(:hover, :focus-visible) .ws-newchat-fab__cap {
+  opacity: 0;
+  transform: translateY(46px) rotate(7deg);
+  transition: transform 0.5s cubic-bezier(0.55, 0, 0.9, 0.45), opacity 0.22s ease 0.2s;
+}
+
+.ws-newchat-fab__snow i {
+  position: absolute;
+  border-radius: 48% 52% 55% 45%;
+  background: var(--cap);
+  box-shadow: 0 0 0 1px var(--cap-line);
+  opacity: 0;
+}
+
+.ws-newchat-fab:is(:hover, :focus-visible) .ws-newchat-fab__snow i {
+  animation: newchat-drop 0.7s cubic-bezier(0.5, 0, 0.85, 0.5) both;
 }
 
 /* Leave room so the button never covers the last row or the upload list. */
@@ -2473,41 +2492,45 @@ a:hover > .aether-mark .aether-mark__branch,
   }
 }
 
-@keyframes newchat-in {
-  from {
-    opacity: 0;
-    transform: scale(0.4);
-  }
-}
-
-@keyframes newchat-float {
-  50% {
-    transform: translateY(-5px);
-  }
-}
-
-@keyframes newchat-ring {
+@keyframes newchat-drop {
   0% {
-    opacity: 0.7;
-    transform: scale(1);
+    opacity: 0;
+    transform: none;
   }
 
-  45%,
+  15% {
+    opacity: 1;
+  }
+
   100% {
-    opacity: 0;
-    transform: scale(1.5);
+    opacity: 1;
+    transform: translateY(96px) rotate(120deg);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws-newchat-fab,
-  .ws-newchat-fab::before {
-    animation: none;
+  .ws-newchat-fab__label,
+  .ws-newchat-fab .ws-newchat-fab__cap {
+    transition: none;
   }
 
-  .ws-newchat-fab::before {
-    opacity: 0;
+  .ws-newchat-fab:is(:hover, :focus-visible) .ws-newchat-fab__snow i {
+    animation: none;
   }
+}
+
+/* Account menu: always as wide as the sidebar, so nothing is cut off when it is narrow. */
+.ws-account-menu {
+  position: absolute;
+  right: 0;
+  bottom: 48px;
+  left: 0;
+  z-index: 50;
+  padding: 4px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 10px;
+  background: var(--ws-surface);
+  box-shadow: var(--shadow-float);
 }
 
 /* ---- Source panel, file-viewer look: tabs bar, toolbar, rounded surface --------- */

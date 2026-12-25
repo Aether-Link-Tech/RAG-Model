@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import NewChatButton from './NewChatButton';
 import AppLayout from '../layouts/AppLayout';
 import { ToastProvider } from './Toast';
 import { session } from '../services/session';
@@ -46,5 +47,12 @@ describe('New chat button in the corner', () => {
   it('stays out of the way in the file viewer', () => {
     renderAt('/documents/d1/view');
     expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
+  });
+
+  it('wears a cap of snow only while snow is on', () => {
+    const { container, rerender } = render(<NewChatButton />, { wrapper: MemoryRouter });
+    expect(container.querySelector('.ws-newchat-fab__cap')).toBeNull();
+    rerender(<NewChatButton snowOn />);
+    expect(container.querySelector('.ws-newchat-fab__cap')).not.toBeNull();
   });
 });

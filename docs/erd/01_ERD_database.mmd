@@ -26,6 +26,7 @@ erDiagram
         varchar status "active / quarantined"
         int wipe_epoch "bumped by every wipe"
         bool wipe_in_progress "wipe holds its own quarantine"
+        bigint storage_limit_bytes "nullable, admin-set storage limit"
         bool is_deleted "soft delete"
         timestamptz created_at
     }

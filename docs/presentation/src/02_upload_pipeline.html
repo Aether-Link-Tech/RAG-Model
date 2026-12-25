@@ -12,7 +12,7 @@
 Any failed step marks the document <b class="hl">failed</b> with a clear reason and a Retry button. Nothing half-processed is ever searchable.</p>
 
 <div class="grid flow">
-  <div class="card"><div class="num">1</div><h3>Upload checks</h3><p>PDF, DOCX, TXT, PNG, JPG · up to <b>25 MB</b> · batches of 10 · storage quota · rate limits</p><span class="pill">in the request</span></div>
+  <div class="card"><div class="num">1</div><h3>Upload checks</h3><p>PDF, DOCX, TXT, PNG, JPG · up to <b>1 GB</b> · batches of 10 · storage quota · rate limits</p><span class="pill">in the request</span></div>
   <div class="arrow">→</div>
   <div class="card"><div class="num">2</div><h3>Type &amp; duplicate</h3><p>double extensions and spoofed types blocked (<b>python-magic</b>) · <b>SHA-256</b> exact duplicates</p></div>
   <div class="arrow">→</div>
@@ -26,7 +26,7 @@ Any failed step marks the document <b class="hl">failed</b> with a clear reason 
   <div class="arrow">←</div>
   <div class="card"><div class="num">6</div><h3>Read images (OCR)</h3><p><b>Tesseract + RapidOCR</b> in the Whisper service · text placed where the image was</p><span class="pill">30 s per document</span></div>
   <div class="arrow">←</div>
-  <div class="card blue"><div class="num">5</div><h3>Sandbox parsing</h3><p>throw-away container: <b>no network</b>, read-only, 512 MB, 1 CPU, 60 s</p><span class="pill">status: processing</span></div>
+  <div class="card blue"><div class="num">5</div><h3>Sandbox parsing</h3><p>throw-away container: <b>no network</b>, read-only, 2 GB, 1 CPU, 600 s</p><span class="pill">status: processing</span></div>
 
   <div class="card green"><div class="num">9</div><h3>Embed</h3><p><b>nomic-embed-text</b> · 768 numbers per chunk · batches of 32</p></div>
   <div class="arrow">→</div>

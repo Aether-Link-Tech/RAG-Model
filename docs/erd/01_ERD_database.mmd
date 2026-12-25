@@ -1,0 +1,157 @@
+erDiagram
+    users ||--o{ user_roles : "has"
+    roles ||--o{ user_roles : "granted as"
+    users ||--o{ collections : "owns"
+    users ||--o{ documents : "owns"
+    collections |o--o{ documents : "groups (same owner)"
+    documents ||--o{ document_chunks : "split into"
+    documents ||--o{ document_images : "contains"
+    document_images |o--o{ document_chunks : "OCR text of"
+    documents ||--o| document_fingerprints : "MinHash signature"
+    documents ||--o{ document_fingerprint_bands : "LSH bands"
+    users ||--o{ conversations : "owns"
+    conversations ||--o{ messages : "holds (same owner)"
+    messages ||--o{ citations : "cites (same owner)"
+    documents ||--o{ citations : "cited in"
+    users |o--o{ security_audit_log : "subject of"
+
+    users {
+        uuid id PK
+        varchar email UK "plaintext, lowercased"
+        varchar firebase_uid UK "nullable, Google account"
+        varchar hashed_password "nullable (Google-only sign-in)"
+        varchar full_name "nullable"
+        bool is_verified
+        varchar role "admin / user"
+        varchar status "active / quarantined"
+        int wipe_epoch "bumped by every wipe"
+        bool wipe_in_progress "wipe holds its own quarantine"
+        bool is_deleted "soft delete"
+        timestamptz created_at
+    }
+    roles {
+        smallint id PK
+        varchar name UK "admin / user"
+        varchar description
+    }
+    user_roles {
+        uuid user_id PK, FK
+        smallint role_id PK, FK
+        timestamptz assigned_at
+    }
+    collections {
+        uuid id PK
+        uuid user_id FK
+        varchar name "unique per user, not blank"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    documents {
+        uuid id PK
+        uuid user_id FK
+        uuid collection_id FK "nullable = Uncategorized"
+        varchar filename
+        varchar file_path
+        varchar mime_type
+        int file_size
+        varchar file_hash "SHA-256"
+        varchar status "see status list"
+        varchar visibility "private / public"
+        bool showcase "admin-selected for guests"
+        text error_message
+        timestamptz processing_deadline "FR-087"
+        timestamptz staged_at "FR-091, NULL once promoted"
+        varchar preview_path "FR-091 safe preview copy"
+        varchar preview_mime_type
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    document_chunks {
+        uuid id PK
+        uuid document_id FK
+        uuid user_id FK
+        varchar visibility
+        int chunk_index "unique per document"
+        int page
+        varchar section
+        text context_summary
+        text content
+        int token_count
+        tsvector search_vector "generated"
+        varchar embedding_model
+        varchar chroma_id UK "vector id in ChromaDB"
+        varchar source_type "text / ocr"
+        uuid image_id FK "nullable"
+        jsonb bbox
+        float ocr_confidence "0..1"
+        timestamptz created_at
+    }
+    document_images {
+        uuid id PK
+        uuid document_id FK
+        uuid user_id FK
+        int image_index "unique per document"
+        int page "NULL for DOCX"
+        jsonb bbox
+        int width
+        int height
+        int size_bytes
+        varchar file_path
+        varchar ocr_status "pending / done / skipped"
+        text ocr_text
+        float ocr_confidence
+        varchar ocr_engine
+        varchar ocr_error
+        timestamptz created_at
+    }
+    document_fingerprints {
+        uuid document_id PK, FK
+        uuid user_id FK
+        varchar visibility
+        smallint num_perm "128"
+        bytea signature "num_perm x uint64"
+        timestamptz created_at
+    }
+    document_fingerprint_bands {
+        uuid document_id PK, FK
+        smallint band PK
+        bigint hash "indexed with band"
+        uuid user_id FK
+        varchar visibility
+    }
+    conversations {
+        uuid id PK
+        uuid user_id FK
+        varchar title
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    messages {
+        uuid id PK
+        uuid conversation_id FK
+        uuid user_id FK
+        varchar role "user / assistant / system"
+        text content
+        jsonb citations "answer metadata for the UI"
+        timestamptz created_at
+    }
+    citations {
+        uuid id PK
+        uuid message_id FK
+        uuid user_id FK
+        int marker "the [n] in the answer, >= 1"
+        uuid document_id FK
+        varchar chunk_id "nullable"
+        int page
+        varchar section
+        timestamptz created_at
+    }
+    security_audit_log {
+        uuid id PK
+        uuid user_id FK "nullable, SET NULL"
+        varchar event_type
+        varchar filename
+        varchar reason
+        text ip_address "AES-256-GCM encrypted"
+        timestamptz created_at
+    }

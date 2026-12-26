@@ -89,16 +89,36 @@
   padding: 14px 12px 12px;
   gap: 12px;
   user-select: none;
-  transition: width 180ms ease, padding 180ms ease, border-color 180ms ease;
+  transition: margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms ease, visibility 0s;
 }
 
 @media (min-width: 961px) {
   .ws-shell.is-sidebar-collapsed .ws-sidebar {
-    width: 0;
-    padding-left: 0;
-    padding-right: 0;
-    border-right-color: transparent;
-    overflow: hidden;
+    /* Slides out to the left at its full width, so nothing inside gets squeezed. */
+    margin-left: calc(-1 * var(--ws-sidebar-w, 264px));
+    visibility: hidden;
+    transition: margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 300ms ease, visibility 0s linear 300ms;
+  }
+
+  .ws-shell.is-sidebar-away .ws-sidebar {
+    height: calc(100% - 64px);
+    margin-top: 56px;
+    border: 1px solid var(--ws-border-strong);
+    border-left: 0;
+    border-radius: 0 16px 16px 0;
+  }
+
+  /* Hidden, but the mouse is on its button: it slides in over the page. */
+  .ws-shell.is-sidebar-peek .ws-sidebar {
+    position: relative;
+    z-index: 50;
+    transform: translateX(var(--ws-sidebar-w, 264px));
+    visibility: visible;
+    box-shadow: 18px 0 50px rgb(0 0 0 / 28%);
+    transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 300ms ease, visibility 0s;
   }
 }
 
@@ -508,52 +528,10 @@
   gap: 5px;
 }
 
-.ws-user-pill {
-  max-width: 78%;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: var(--ws-surface-2);
-  border: 1px solid var(--ws-border);
-  color: var(--ws-text);
-  font-size: 14px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-
 .ws-turn-time {
   font-size: 11px;
   color: var(--ws-muted);
   font-variant-numeric: tabular-nums;
-}
-
-/* Assistant Response Card */
-.ws-card {
-  border-radius: 14px;
-  background: var(--ws-surface);
-  border: 1px solid var(--ws-border);
-  overflow: hidden;
-}
-
-.ws-card__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 11px 16px;
-  border-bottom: 1px solid var(--ws-border);
-  font-size: 12.5px;
-}
-
-.ws-card__identity {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ws-text);
-  font-weight: 600;
-}
-
-.ws-card__model {
-  color: var(--ws-muted);
-  font-weight: 400;
 }
 
 .ws-source-badge {
@@ -580,51 +558,6 @@
   border-color: color-mix(in srgb, var(--ws-amber) 35%, transparent);
   background: color-mix(in srgb, var(--ws-amber) 12%, transparent);
   color: var(--ws-amber);
-}
-
-.ws-card__meta {
-  color: var(--ws-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ws-card__body {
-  padding: 16px;
-  font-size: 14.5px;
-  line-height: 1.65;
-  color: var(--ws-text);
-}
-
-.ws-card__metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--ws-border);
-}
-
-.ws-metric__label {
-  font-size: 11.5px;
-  color: var(--ws-muted);
-}
-
-.ws-metric__val {
-  margin-top: 2px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ws-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.ws-metric__val--danger { color: var(--ws-red); }
-.ws-metric__val--warn { color: var(--ws-amber); }
-.ws-metric__val--ok { color: var(--ws-green); }
-
-.ws-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
 }
 
 .ws-cite-chip {
@@ -1368,7 +1301,7 @@
   user-select: none !important;
 }
 
-.ws-shell.is-resizing .ws-sidebar {
+.ws-shell.is-resizing:not(.is-snapping, .is-sidebar-collapsed) .ws-sidebar {
   transition: none;
 }
 

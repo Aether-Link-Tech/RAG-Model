@@ -21,6 +21,9 @@ import {
   Snowflake,
 } from 'lucide-react';
 import { AICitation } from '../components/AICitation';
+import AetherMark from '../components/AetherMark';
+import AnswerSources from '../components/AnswerSources';
+import AnswerSteps from '../components/AnswerSteps';
 import ChatMenu from '../components/ChatMenu';
 import ChatWelcome from '../components/ChatWelcome';
 import ThemeToggle from '../components/ThemeToggle';
@@ -65,17 +68,6 @@ interface Turn {
   status?: string;
   createdAt: string;
   elapsedSeconds?: number;
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  routing: 'Understanding your question…',
-  searching: 'Searching your documents…',
-  generating: 'Writing answer…',
-};
-
-function getStatusLabel(stage?: string): string {
-  if (!stage) return 'Searching your documents…';
-  return STATUS_LABELS[stage] ?? 'Thinking…';
 }
 
 function getSourceBadge(answer: ChatAnswer | null): { label: string; variant: 'documents' | 'general' } | null {
@@ -429,6 +421,7 @@ export default function ChatPage() {
           <button
             type="button"
             className={outlet?.sidebarCollapsed ? 'ws-icon-btn' : 'ws-icon-btn ws-mobile-only'}
+            data-sidebar-toggle
             aria-label="Show sidebar"
             title="Show sidebar"
             onClick={() => outlet?.toggleSidebar()}
@@ -496,6 +489,11 @@ export default function ChatPage() {
             turns.map((turn, idx) => {
               const ans = turn.answer;
               const isLast = idx === turns.length - 1;
+              const badge = turn.pending ? null : getSourceBadge(ans);
+              const totalMs = ans?.timings_ms?.total;
+              const seconds = turn.pending
+                ? null
+                : turn.elapsedSeconds || (typeof totalMs === 'number' ? totalMs / 1000 : null);
 
               return (
                 <Fragment key={turn.id}>
@@ -514,118 +512,90 @@ export default function ChatPage() {
                     </span>
                   </Message>
 
-                  {/* Assistant Card */}
+                  {/* Answer */}
                   <Message from="assistant">
-                    <div className="ws-card">
-                      <div className="ws-card__head">
-                        <div className="ws-card__identity">
-                          <span>Aether Link</span>
-                          <span className="ws-card__model">· Grounded RAG</span>
-                          {!turn.pending && (() => {
-                            const badge = getSourceBadge(ans);
-                            return badge ? (
-                              <span className={`ws-source-badge ws-source-badge--${badge.variant}`}>
-                                {badge.label}
-                              </span>
-                            ) : null;
-                          })()}
+                    <div className="answer">
+                      <span className={`answer__mark${turn.pending ? ' is-working' : ''}`}>
+                        <AetherMark size={28} />
+                      </span>
+                      <div className="answer__main">
+                        <div className="answer__head">
+                          <strong>Aether Link</strong>
+                          {badge && (
+                            <span className={`ws-source-badge ws-source-badge--${badge.variant}`}>{badge.label}</span>
+                          )}
+                          {seconds !== null && <span className="answer__time">{seconds.toFixed(1)}s</span>}
                         </div>
-                        <div className="ws-card__meta">
-                          {turn.pending
-                            ? 'Thinking...'
-                            : turn.elapsedSeconds
-                              ? `${turn.elapsedSeconds.toFixed(1)}s`
-                              : typeof ans?.timings_ms?.total === 'number'
-                                ? `${(ans.timings_ms.total / 1000).toFixed(1)}s`
-                                : ans?.sources?.length
-                                  ? `${ans.sources.length} source${ans.sources.length === 1 ? '' : 's'}`
-                                  : ''}
-                        </div>
-                      </div>
 
-                      <MessageContent className="ws-card__body">
-                        {turn.error ? (
-                          <span style={{ color: 'var(--ws-red)' }}>{turn.error}</span>
-                        ) : turn.text ? (
-                          <Markdown
-                            content={turn.text}
-                            renderCitation={(marker) => {
-                              const source = (ans?.sources ?? []).find((s) => s.marker === marker);
-                              if (!source) return null;
-                              return <AICitation source={source} onSelect={setInspectorSource} />;
-                            }}
+                        <MessageContent className="answer__body">
+                          {turn.error ? (
+                            <span className="answer__error">{turn.error}</span>
+                          ) : turn.text ? (
+                            <Markdown
+                              content={turn.text}
+                              renderCitation={(marker) => {
+                                const source = (ans?.sources ?? []).find((s) => s.marker === marker);
+                                if (!source) return null;
+                                return <AICitation source={source} onSelect={setInspectorSource} />;
+                              }}
+                            />
+                          ) : (
+                            <AnswerSteps stage={turn.status} />
+                          )}
+                        </MessageContent>
+
+                        {ans?.comparison && (
+                          <p className="answer__note">
+                            <strong>Comparison:</strong> {`${ans.comparison.documents?.length ?? 0} documents compared`}
+                          </p>
+                        )}
+
+                        {!turn.pending && ans && (
+                          <AnswerSources
+                            sources={ans.sources}
+                            defaultOpen={isLast}
+                            onOpen={(source) => openPreview(ans.sources, source.marker)}
                           />
-                        ) : (
-                          <span style={{ color: 'var(--ws-muted)' }}>{getStatusLabel(turn.status)}</span>
                         )}
-                      </MessageContent>
 
-                      {ans?.comparison && (
-                        <div className="ws-card__comparison" style={{ marginTop: 12, fontSize: '0.875rem', color: 'var(--ws-muted)' }}>
-                          <strong>Comparison:</strong> {`${ans.comparison.documents?.length ?? 0} documents compared`}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Action Row */}
-                    {!turn.pending && (turn.text || turn.error) && (
-                      <MessageActions>
-                        {turn.text && (
-                          <button
-                            type="button"
-                            className="ws-icon-btn"
-                            title="Copy answer"
-                            onClick={() => handleCopy(turn.id, turn.text)}
-                          >
-                            {copiedId === turn.id ? <Check size={14} /> : <Copy size={14} />}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="ws-icon-btn"
-                          title="Retry question"
-                          onClick={() => void sendQuestion(turn.question)}
-                        >
-                          <RotateCcw size={14} />
-                        </button>
-                        {ans && ans.sources.length > 0 && (
-                          <button
-                            type="button"
-                            className="ws-icon-btn"
-                            title="Inspect sources"
-                            onClick={() => openPreview(ans.sources)}
-                          >
-                            <BookOpen size={14} />
-                          </button>
-                        )}
-                      </MessageActions>
-                    )}
-
-                    {/* Follow-up Suggestion Pills */}
-                    {isLast && !turn.pending && ans && (
-                      <div className="ws-pills" style={{ marginTop: 10 }}>
-                        {ans.sources.length > 0 && (
-                          <button
-                            type="button"
-                            className="ws-pill-btn"
-                            onClick={() => openPreview(ans.sources)}
-                          >
-                            <span>Show sources</span>
-                            <ArrowRight size={13} />
-                          </button>
-                        )}
-                        {indexedDocs.length >= 2 && (
-                          <button
-                            type="button"
-                            className="ws-pill-btn"
-                            onClick={() => void sendQuestion(`Compare how ${indexedDocs[0].filename} and ${indexedDocs[1].filename} cover this.`)}
-                          >
-                            <span>Compare documents</span>
-                            <ArrowRight size={13} />
-                          </button>
+                        {!turn.pending && (turn.text || turn.error) && (
+                          <MessageActions>
+                            {turn.text && (
+                              <button
+                                type="button"
+                                className="ws-icon-btn"
+                                title="Copy answer"
+                                onClick={() => handleCopy(turn.id, turn.text)}
+                              >
+                                {copiedId === turn.id ? <Check size={14} /> : <Copy size={14} />}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="ws-icon-btn"
+                              title="Retry question"
+                              onClick={() => void sendQuestion(turn.question)}
+                            >
+                              <RotateCcw size={14} />
+                            </button>
+                            {isLast && ans && indexedDocs.length >= 2 && (
+                              <button
+                                type="button"
+                                className="ws-pill-btn"
+                                onClick={() =>
+                                  void sendQuestion(
+                                    `Compare how ${indexedDocs[0].filename} and ${indexedDocs[1].filename} cover this.`,
+                                  )
+                                }
+                              >
+                                <span>Compare documents</span>
+                                <ArrowRight size={13} />
+                              </button>
+                            )}
+                          </MessageActions>
                         )}
                       </div>
-                    )}
+                    </div>
                   </Message>
                 </Fragment>
               );

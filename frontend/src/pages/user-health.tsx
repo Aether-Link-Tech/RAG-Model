@@ -282,6 +282,7 @@ export default function UserHealthPage() {
               variant="outline"
               size="icon"
               className="size-8 rounded-lg"
+              data-sidebar-toggle
               aria-label="Toggle sidebar"
               onClick={() => outlet?.toggleSidebar()}
             >

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { HoverCard } from 'radix-ui';
 import { FileText } from 'lucide-react';
 import { getConversation } from '../services/chatService';
@@ -23,6 +23,13 @@ export default function ChatHoverCard({ chat, disabled = false, children }: Chat
   const [files, setFiles] = useState<string[] | null>(null);
   const [failed, setFailed] = useState(false);
   const open = hovered && !disabled;
+  // Closing a pop-up puts the focus back on the row, which would open the card without the mouse.
+  const mouseInside = useRef(false);
+
+  const onOpenChange = (next: boolean) => {
+    const popupOpen = document.querySelector('[role="alertdialog"], [role="dialog"]') !== null;
+    setHovered(next && mouseInside.current && !popupOpen);
+  };
 
   useEffect(() => {
     if (disabled) setHovered(false);
@@ -51,8 +58,18 @@ export default function ChatHoverCard({ chat, disabled = false, children }: Chat
 
   const count = chat.message_count;
   return (
-    <HoverCard.Root open={open} onOpenChange={setHovered} openDelay={350} closeDelay={80}>
-      <HoverCard.Trigger asChild>{children}</HoverCard.Trigger>
+    <HoverCard.Root open={open} onOpenChange={onOpenChange} openDelay={350} closeDelay={80}>
+      <HoverCard.Trigger
+        asChild
+        onPointerEnter={() => {
+          mouseInside.current = true;
+        }}
+        onPointerLeave={() => {
+          mouseInside.current = false;
+        }}
+      >
+        {children}
+      </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content className="chat-hover" side="right" align="start" sideOffset={14} collisionPadding={10}>
           <p className="chat-hover__title">{chat.title || 'Untitled chat'}</p>

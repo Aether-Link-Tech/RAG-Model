@@ -7,6 +7,8 @@
 // browser would cancel the transfer). Documents still being scanned or processed are followed
 // again after a refresh: only their ids are kept, per user, in sessionStorage (cleared when
 // the tab closes), and the server decides again whether the user may see them.
+import { useNavigate } from 'react-router-dom';
+import { documentPath } from '../utils/documentPath';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useToast } from './Toast';
 import { getDocument } from '../services/documentService';
@@ -37,6 +39,7 @@ function readFollowed(userId: string | null): string[] {
 
 export function UploadManagerProvider({ userId, children }: { userId: string | null; children: ReactNode }) {
   const toast = useToast();
+  const navigate = useNavigate();
   const listeners = useRef(new Set<DocumentListener>());
   const queue = useUploadQueue({
     onDocument: (doc, change) => listeners.current.forEach((listener) => listener(doc, change)),
@@ -66,11 +69,12 @@ export function UploadManagerProvider({ userId, children }: { userId: string | n
       const failed = docs.filter((doc) => doc.status === 'failed');
       if (total === 1 && docs.length === 1) {
         const doc = docs[0];
+        const open = () => navigate(documentPath(doc));
         if (doc.status === 'failed') {
           // e.g. an image without enough readable text (FR-084): say why, don't claim success.
-          toast.error(`Could not process ${doc.filename}`, doc.error_message ?? 'Processing failed.');
+          toast.error(`Could not process ${doc.filename}`, doc.error_message ?? 'Processing failed.', open);
         } else {
-          toast.success('Uploaded', `${doc.filename} is ${doc.status === 'indexed' ? 'ready' : 'being processed'}.`);
+          toast.success('Uploaded', `${doc.filename} is ${doc.status === 'indexed' ? 'ready' : 'being processed'}.`, open);
         }
       } else if (!rejected && !failed.length) {
         toast.success('Uploaded', `${docs.length} files were uploaded.`);
@@ -80,7 +84,7 @@ export function UploadManagerProvider({ userId, children }: { userId: string | n
       setVisibility('private');
     }
     return result;
-  }, [start, visibility, toast]);
+  }, [start, visibility, toast, navigate]);
 
   // Closing or refreshing the tab would cancel a file that is still being sent.
   const sending = queue.items.some(isSending);

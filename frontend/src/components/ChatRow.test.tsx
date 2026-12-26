@@ -131,4 +131,17 @@ describe('chat menu in the sidebar', () => {
     await userEvent.hover(screen.getByRole('button', { name: 'Budget plan' }));
     await waitFor(() => expect(screen.getAllByText('Handbook.pdf')).toHaveLength(1), { timeout: 2000 });
   });
+
+  it('does not show the details card while a pop-up is open', async () => {
+    const popup = document.createElement('div');
+    popup.setAttribute('role', 'alertdialog');
+    document.body.append(popup);
+    try {
+      await userEvent.hover(screen.getByRole('button', { name: 'Budget plan' }));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(screen.queryByText(/2 messages/)).not.toBeInTheDocument();
+    } finally {
+      popup.remove();
+    }
+  });
 });

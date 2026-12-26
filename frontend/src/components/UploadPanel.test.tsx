@@ -1,6 +1,7 @@
 // AL-359 (FR-087): multi-file upload list.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import UploadPanel from './UploadPanel';
 import { ToastProvider } from './Toast';
@@ -48,6 +49,7 @@ function renderPanel() {
         <UploadPanel onUploaded={onUploaded} onUpdated={onUpdated} />
       </UploadManagerProvider>
     </ToastProvider>,
+    { wrapper: MemoryRouter },
   );
   return { onUploaded, onUpdated, input: screen.getByTestId('file-input') };
 }

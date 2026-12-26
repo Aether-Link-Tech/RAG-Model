@@ -64,14 +64,14 @@ describe('routing & auth', () => {
   it('sends signed-out users to the login page', async () => {
     session.clear();
     renderAt('/documents');
-    expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /continue with google/i })).toBeInTheDocument();
   });
 
   it('logs out from the sidebar user menu', async () => {
     renderAt('/documents');
     await userEvent.click(await screen.findByRole('button', { name: /account menu/i }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /log out/i }));
-    expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /continue with google/i })).toBeInTheDocument();
     expect(session.isAuthenticated()).toBe(false);
   });
 });
@@ -135,6 +135,13 @@ describe('documents page', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     const drawer = await screen.findByRole('dialog', { name: /annual report/i });
     expect(within(drawer).getByDisplayValue('Annual report.pdf')).toBeInTheDocument();
+  });
+
+  it('opens the details of the document named in the address, and closing them stays closed', async () => {
+    renderAt('/documents?doc=c');
+    const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
+    await userEvent.click(within(drawer).getByRole('button', { name: /close details/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('offers only what is allowed for a document shared by someone else', async () => {

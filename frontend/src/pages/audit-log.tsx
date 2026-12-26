@@ -163,6 +163,7 @@ export default function AuditLogPage() {
               variant="outline"
               size="icon"
               className="size-8 rounded-lg"
+              data-sidebar-toggle
               aria-label="Toggle sidebar"
               onClick={() => outlet?.toggleSidebar()}
             >

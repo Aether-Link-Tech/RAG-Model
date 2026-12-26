@@ -18,6 +18,8 @@ import NewChatButton from '../components/NewChatButton';
 import DeleteChatDialog from '../components/DeleteChatDialog';
 import { usePinnedChats } from '../hooks/usePinnedChats';
 import { useChatOrganizer } from '../hooks/useChatOrganizer';
+import { readSnowSetting, saveSnowSetting } from '../utils/snowSetting';
+import { useSidebarPeek } from '../hooks/useSidebarPeek';
 import { Snowfall } from '../components/ui/snowfall';
 import { useSession } from '../hooks/useSession';
 import { logout } from '../services/authService';
@@ -42,13 +44,14 @@ export interface WorkspaceContextValue {
   requestDeleteConversation?: (id: string) => void;
 }
 
-const SNOW_KEY = 'aether.snow';
 const SIDEBAR_KEY = 'aether.sidebar';
 
 // Sidebar width in px: drag its right edge to change it (like Claude).
 export const SIDEBAR_DEFAULT = 264;
 export const SIDEBAR_MIN = 220;
 export const SIDEBAR_MAX = 440;
+/** Length of the slide in and out (same as in workspace.css). */
+const SIDEBAR_SLIDE_MS = 300;
 // Dragging narrower than this hides the sidebar.
 const SIDEBAR_HIDE_AT = 150;
 
@@ -65,14 +68,6 @@ function readSidebarSetting(): { width: number; collapsed: boolean } {
     };
   } catch {
     return { width: SIDEBAR_DEFAULT, collapsed: false };
-  }
-}
-
-function readSnowSetting(): boolean {
-  try {
-    return window.localStorage.getItem(SNOW_KEY) !== 'off';
-  } catch {
-    return true;
   }
 }
 
@@ -105,6 +100,21 @@ export default function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSidebarSetting().collapsed);
   const [sidebarWidth, setSidebarWidth] = useState(() => readSidebarSetting().width);
   const [resizing, setResizing] = useState(false);
+  // True for a moment after the drag hides or shows the sidebar, so it slides instead of jumping.
+  const [snapping, setSnapping] = useState(false);
+  const snapTimer = useRef<number | undefined>(undefined);
+  const peek = useSidebarPeek(sidebarCollapsed);
+  // Once it is out of view it takes the shape it has on hover: below the top bar, so the button
+  // that opens it is never covered.
+  const [away, setAway] = useState(sidebarCollapsed);
+  useEffect(() => {
+    if (!sidebarCollapsed) {
+      setAway(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setAway(true), SIDEBAR_SLIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [sidebarCollapsed]);
   const dragStart = useRef<{ x: number; width: number; collapsed: boolean } | null>(null);
 
   // Keyboard shortcut for a new chat from anywhere: Cmd+Shift+O (Mac) or Ctrl+Shift+O.
@@ -141,16 +151,24 @@ export default function AppLayout() {
       dragStart.current = { x: event.clientX, width: sidebarCollapsed ? 0 : sidebarWidth, collapsed: sidebarCollapsed };
       setResizing(true);
 
+      let hidden = sidebarCollapsed;
+      const snap = (hide: boolean) => {
+        if (hide === hidden) return;
+        hidden = hide;
+        setSidebarCollapsed(hide);
+        setSnapping(true);
+        window.clearTimeout(snapTimer.current);
+        snapTimer.current = window.setTimeout(() => setSnapping(false), SIDEBAR_SLIDE_MS);
+      };
+
       const onMove = (moveEvent: PointerEvent) => {
         const start = dragStart.current;
         if (!start) return;
         const next = start.width + (moveEvent.clientX - start.x);
         if (next < SIDEBAR_HIDE_AT) {
-          // Hidden by dragging: it comes back at the normal width.
-          setSidebarCollapsed(true);
-          setSidebarWidth(SIDEBAR_DEFAULT);
+          snap(true);
         } else {
-          setSidebarCollapsed(false);
+          snap(false);
           setSidebarWidth(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(next))));
         }
       };
@@ -174,7 +192,13 @@ export default function AppLayout() {
   );
 
   // Never leave the page stuck in "resizing" if the layout goes away mid-drag.
-  useEffect(() => () => stopResize.current?.(), []);
+  useEffect(
+    () => () => {
+      stopResize.current?.();
+      window.clearTimeout(snapTimer.current);
+    },
+    [],
+  );
 
   const onResizeKey = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -205,11 +229,7 @@ export default function AppLayout() {
   const toggleSnow = useCallback(() => {
     setSnowOn((on) => {
       const next = !on;
-      try {
-        window.localStorage.setItem(SNOW_KEY, next ? 'on' : 'off');
-      } catch {
-        // Storage can be blocked; the choice then lasts for this visit only.
-      }
+      saveSnowSetting(next);
       return next;
     });
   }, []);
@@ -315,7 +335,7 @@ export default function AppLayout() {
   return (
     <UploadManagerProvider key={user?.id ?? 'none'} userId={user?.id ?? null}>
       <div
-        className={`ws-shell${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${resizing ? ' is-resizing' : ''}`}
+        className={`ws-shell${sidebarCollapsed ? ' is-sidebar-collapsed' : ''}${resizing ? ' is-resizing' : ''}${snapping ? ' is-snapping' : ''}${away ? ' is-sidebar-away' : ''}${peek ? ' is-sidebar-peek' : ''}`}
         style={{ '--ws-sidebar-w': `${sidebarWidth}px` } as CSSProperties}
       >
         <WorkspaceSidebar

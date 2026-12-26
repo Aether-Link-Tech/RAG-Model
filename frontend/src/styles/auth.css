@@ -1,16 +1,191 @@
 /* Authentication stage helper — subtle dot-matrix canvas matching the workspace stage */
 
-.auth-dot-stage {
-  background-color: var(--bg-stage);
-  background-image: radial-gradient(circle, var(--stage-dot) 1.1px, transparent 1.25px);
-  background-size: 20px 20px;
+/* One page without boxes: a soft glow and snow behind, the sign-in on the left and the
+   pipeline animation on the right. */
+.login-page {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 100vh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 74% 48%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 46%),
+    radial-gradient(circle at 12% 92%, color-mix(in srgb, var(--ws-violet) 9%, transparent), transparent 40%),
+    var(--ws-canvas);
+  color: var(--ws-text);
 }
 
-.auth-dot-stage::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  border-radius: inherit;
-  background: radial-gradient(circle at 50% 50%, transparent 48%, var(--bg-stage) 100%);
+.login-page > :not(canvas) {
+  position: relative;
+  z-index: 1;
+}
+
+.login-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 28px;
+}
+
+.login-form {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: 24px 32px;
+}
+
+.login-form__stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 380px;
+}
+
+.login-form h1 {
+  margin: 26px 0 0;
+  font-size: clamp(32px, 4vw, 46px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.login-form__lead {
+  margin: 14px 0 0;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--ws-text-secondary);
+}
+
+.login-form__error {
+  width: 100%;
+  margin-top: 20px;
+}
+
+.login-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 52px;
+  margin-top: 28px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 14px;
+  background: #fff;
+  color: #1b1b1f;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 22px rgb(20 20 60 / 14%);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+@media (hover: hover) {
+  .login-google:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+}
+
+.login-google:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.login-google:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.login-google:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.login-form__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 0;
+  font-size: 12.5px;
+  color: var(--ws-text-secondary);
+}
+
+.login-form__note svg {
+  color: var(--accent-text);
+}
+
+.login-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 26px;
+  padding: 16px 32px;
+  text-align: center;
+}
+
+.login-stage__head h2 {
+  margin: 0;
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.login-stage__head p {
+  max-width: 400px;
+  margin: 8px auto 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ws-text-secondary);
+}
+
+/* Glass tiles of the animation. */
+.login-node {
+  border: 1px solid var(--ws-border-strong);
+  background: color-mix(in srgb, var(--ws-surface) 62%, transparent);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), 0 8px 22px rgb(10 10 40 / 12%);
+}
+
+.login-node--dark {
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+}
+
+.login-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 14px 20px 20px;
+  font-size: 12px;
+  color: var(--ws-text-secondary);
+}
+
+@media (max-width: 960px) {
+  .login-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+
+  .login-bar {
+    padding: 14px 16px;
+  }
+
+  .login-form {
+    padding: 28px 22px 44px;
+  }
+
+  .login-stage {
+    padding: 8px 18px 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-google {
+    transition: none;
+  }
 }

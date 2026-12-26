@@ -81,7 +81,7 @@ const STATUS_RANK: Record<Document['status'], number> = {
 export default function DocumentsPage() {
   const outlet = useOutletContext<WorkspaceContextValue | null>();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const { user } = useSession();
 
@@ -133,6 +133,12 @@ export default function DocumentsPage() {
     else if (col) setCollection(col);
     else setCollection('all');
   }, [searchParams]);
+
+  // A link to one document (/documents?doc=...), for example from the upload list, opens its details.
+  const linkedDoc = searchParams.get('doc');
+  useEffect(() => {
+    if (linkedDoc) setSelectedId(linkedDoc);
+  }, [linkedDoc]);
 
   useEffect(() => {
     void load();
@@ -421,7 +427,8 @@ export default function DocumentsPage() {
                 variant="outline"
                 size="icon"
                 className="size-8 rounded-lg"
-                aria-label="Toggle sidebar"
+                data-sidebar-toggle
+              aria-label="Toggle sidebar"
                 onClick={() => outlet?.toggleSidebar()}
               >
                 <PanelLeft className="size-4" aria-hidden="true" />
@@ -778,6 +785,15 @@ export default function DocumentsPage() {
           onClose={() => {
             setSelectedId(null);
             setDrawerAction(null);
+            if (linkedDoc) {
+              setSearchParams(
+                (params) => {
+                  params.delete('doc');
+                  return params;
+                },
+                { replace: true },
+              );
+            }
           }}
           onMoved={(doc) => {
             upsert(doc);

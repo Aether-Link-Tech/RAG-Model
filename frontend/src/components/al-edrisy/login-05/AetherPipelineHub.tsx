@@ -188,10 +188,10 @@ export function AetherPipelineHub() {
         onFocus={() => setHoveredNode(node)}
         onBlur={() => setHoveredNode(null)}
         className={cn(
-          'size-12 cursor-default rounded-2xl transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] sm:size-[54px]',
+          'login-node size-12 cursor-default rounded-2xl transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] sm:size-[54px]',
           node.tone === 'dark'
-            ? 'border-[var(--tile-dark-border)] bg-[var(--tile-dark)] text-white shadow-[var(--shadow-tile)]'
-            : 'border-border bg-card text-foreground shadow-[var(--shadow-node)]',
+            ? 'login-node--dark text-white'
+            : 'text-foreground',
           isActive &&
             'ring-2 ring-[var(--accent-border)] scale-[1.05] motion-reduce:scale-100',
         )}
@@ -270,7 +270,7 @@ export function AetherPipelineHub() {
             size="lg"
             role="img"
             aria-label="Aether Link Hub"
-            className="size-16 rounded-[20px] border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 text-white shadow-[var(--shadow-tile)] ring-[6px] ring-[var(--bg-stage)] sm:size-[72px]"
+            className="size-16 rounded-[20px] border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 text-white shadow-[var(--shadow-tile)] sm:size-[72px]"
           >
             <AetherMark size={48} animate={false} className="size-full [&>svg]:size-full" />
           </AnimatedBeam02Node>

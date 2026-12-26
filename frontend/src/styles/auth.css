@@ -1,47 +1,77 @@
 /* Authentication stage helper — subtle dot-matrix canvas matching the workspace stage */
 
-/* One page without boxes: a soft glow and snow behind, the sign-in on the left and the
-   pipeline animation on the right. */
+/* Two glass cards: sign-in with snow on the left, the pipeline on the dots on the right. */
 .login-page {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
   min-height: 100vh;
-  overflow: hidden;
+  min-height: 100dvh;
+  padding: 16px;
   background:
-    radial-gradient(circle at 74% 48%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 46%),
-    radial-gradient(circle at 12% 92%, color-mix(in srgb, var(--ws-violet) 9%, transparent), transparent 40%),
+    radial-gradient(circle at 78% 45%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 48%),
+    radial-gradient(circle at 10% 95%, color-mix(in srgb, var(--ws-violet) 16%, transparent), transparent 44%),
     var(--ws-canvas);
   color: var(--ws-text);
 }
 
-.login-page > :not(canvas) {
+.login-card {
   position: relative;
-  z-index: 1;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--ws-surface) 52%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 20px 50px rgb(10 10 40 / 12%);
+}
+
+:root[data-theme='light'] .login-card {
+  box-shadow: inset 0 1px 0 #fff, 0 20px 50px rgb(49 46 129 / 9%);
+}
+
+/* Falling flakes stay behind the text; the cap on the button and the snowballs are in front. */
+.login-snow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.login-snow--front {
+  z-index: 2;
+}
+
+.login-dots {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
 }
 
 .login-bar {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 28px;
+  padding: 18px 20px;
+}
+
+.login-bar__end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .login-form {
-  display: grid;
-  align-items: center;
-  justify-items: center;
-  padding: 24px 32px;
-}
-
-.login-form__stack {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   width: 100%;
-  max-width: 380px;
+  max-width: 440px;
+  margin: auto;
+  padding: 24px 30px;
 }
 
 .login-form h1 {
@@ -68,30 +98,44 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  position: relative;
   width: 100%;
-  height: 52px;
-  margin-top: 28px;
+  height: 58px;
+  margin-top: 40px;
   border: 1px solid var(--ws-border-strong);
-  border-radius: 14px;
-  background: #fff;
-  color: #1b1b1f;
-  font-size: 15px;
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--ws-surface-2) 58%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+  backdrop-filter: blur(12px) saturate(1.5);
+  color: var(--ws-text);
+  font-size: 15.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 6px 22px rgb(20 20 60 / 14%);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 10px 28px rgb(10 10 40 / 14%);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, background-color 0.25s ease, opacity 0.2s ease;
+}
+
+.login-google__mark {
+  position: absolute;
+  left: 10px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--tile-dark);
+  color: #fff;
 }
 
 @media (hover: hover) {
   .login-google:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 10px 30px color-mix(in srgb, var(--accent) 26%, transparent);
+    border-color: var(--accent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 12px 34px color-mix(in srgb, var(--accent) 30%, transparent);
   }
 }
 
 .login-google:active:not(:disabled) {
-  transform: scale(0.985);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .login-google:focus-visible {
@@ -117,26 +161,25 @@
   color: var(--accent-text);
 }
 
-.login-stage {
-  display: flex;
-  flex-direction: column;
+.login-card--stage {
   align-items: center;
-  gap: 26px;
-  padding: 16px 32px;
+  gap: 22px;
+  padding: 56px 32px 40px;
   text-align: center;
 }
 
 .login-stage__head h2 {
   margin: 0;
-  font-size: 27px;
+  font-size: clamp(25px, 2.6vw, 34px);
   font-weight: 700;
   letter-spacing: -0.03em;
 }
 
 .login-stage__head p {
-  max-width: 400px;
-  margin: 8px auto 0;
-  font-size: 14px;
+  max-width: 430px;
+  margin: 10px auto 0;
+  font-size: 15px;
+  text-wrap: balance;
   line-height: 1.6;
   color: var(--ws-text-secondary);
 }
@@ -155,12 +198,8 @@
 }
 
 .login-foot {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 8px;
   padding: 14px 20px 20px;
+  text-align: center;
   font-size: 12px;
   color: var(--ws-text-secondary);
 }
@@ -168,19 +207,28 @@
 @media (max-width: 960px) {
   .login-page {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .login-card {
+    border-radius: 24px;
+  }
+
+  .login-card--form {
+    min-height: min(720px, calc(100svh - 24px));
   }
 
   .login-bar {
-    padding: 14px 16px;
+    padding: 14px;
   }
 
   .login-form {
-    padding: 28px 22px 44px;
+    padding: 24px 22px;
   }
 
-  .login-stage {
-    padding: 8px 18px 28px;
+  .login-card--stage {
+    padding: 40px 18px 28px;
   }
 }
 

@@ -3,15 +3,17 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Loader2, ShieldCheck, Snowflake } from 'lucide-react';
 import AetherMark from '@/components/AetherMark';
 import Alert from '@/components/Alert';
+import DotGrid from '@/components/DotGrid';
 import ThemeToggle from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { Snowfall } from '@/components/ui/snowfall';
+import { useTheme } from '@/hooks/useTheme';
 import { cn } from '@/lib/utils';
 import { greetingFor } from '@/utils/greeting';
-import { readSnowSetting } from '@/utils/snowSetting';
+import { readSnowSetting, saveSnowSetting } from '@/utils/snowSetting';
 import { AetherPipelineHub } from './AetherPipelineHub';
 
 export interface LoginForm05Props {
@@ -64,51 +66,71 @@ function GoogleMark() {
 
 export function LoginForm05({
   title,
-  subtitle = 'Ask your own documents and see where every answer comes from.',
+  subtitle = 'Sign in to add your files, ask questions and check every answer at its source.',
   onGoogleSignIn,
   loading = false,
   error = '',
   disabled = false,
-  statusNote = 'Google is the sole sign-in provider for Aether Link.',
+  statusNote = 'You sign in on Google’s own page. We never see your password.',
   className,
 }: LoginForm05Props) {
   const prefersReducedMotion = useReducedMotion();
   // The same greeting by time of day as on a new chat, without a name.
   const [greeting] = useState(() => greetingFor('', new Date(), 0));
-  const [snowOn] = useState(readSnowSetting);
+  const [snowOn, setSnowOn] = useState(readSnowSetting);
+  const dark = useTheme().resolved === 'dark';
+
+  // The same setting as the snow button inside the app.
+  function toggleSnow() {
+    setSnowOn(!snowOn);
+    saveSnowSetting(!snowOn);
+  }
 
   return (
     <div className={cn('login-page', className)}>
-      {snowOn && (
-        <Snowfall
-          snowballs={false}
-          softSelector="[data-snow-soft]"
-          backClassName="pointer-events-none absolute inset-0 z-0"
-          className="pointer-events-none absolute inset-0 z-0"
-        />
-      )}
+      <section aria-label="Sign in" className="login-card login-card--form">
+        {snowOn && (
+          <Snowfall
+            pileSelector=".login-google"
+            softSelector="[data-snow-soft]"
+            backClassName="login-snow"
+            className="login-snow login-snow--front"
+          />
+        )}
 
-      <header className="login-bar">
-        <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground">
-          <Link to="/" aria-label="Back to home">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span className="max-[420px]:hidden">Home</span>
-          </Link>
-        </Button>
-        <ThemeToggle />
-      </header>
+        <header className="login-bar">
+          <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground">
+            <Link to="/" aria-label="Back to home">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span>Home</span>
+            </Link>
+          </Button>
+          <div className="login-bar__end">
+            <button
+              type="button"
+              className={cn('ws-icon-btn ws-snow-toggle', snowOn && 'is-on')}
+              aria-pressed={snowOn}
+              aria-label={snowOn ? 'Turn snow off' : 'Turn snow on'}
+              title={snowOn ? 'Turn snow off' : 'Turn snow on'}
+              onClick={toggleSnow}
+            >
+              <Snowflake size={16} aria-hidden="true" />
+            </button>
+            <ThemeToggle />
+          </div>
+        </header>
 
-      <section aria-label="Sign in" className="login-form">
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-          className="login-form__stack"
-          data-snow-soft
+          className="login-form"
         >
           <AetherMark size={60} title="Aether Link" />
-          <h1>{title ?? greeting}</h1>
-          <p className="login-form__lead">{subtitle}</p>
+          <div data-snow-soft>
+            <h1>{title ?? greeting}</h1>
+            <p className="login-form__lead">{subtitle}</p>
+          </div>
 
           {error ? (
             <div className="login-form__error">
@@ -125,31 +147,51 @@ export function LoginForm05({
             aria-busy={loading}
             aria-describedby="google-auth-status"
           >
-            {loading ? <Loader2 className="size-[18px] animate-spin" aria-hidden="true" /> : <GoogleMark />}
+            <span className="login-google__mark">
+              {loading ? <Loader2 className="size-[18px] animate-spin" aria-hidden="true" /> : <GoogleMark />}
+            </span>
             <span>{loading ? 'Signing in…' : 'Continue with Google'}</span>
           </button>
 
           <p id="google-auth-status" className="login-form__note">
-            <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
             <span>{statusNote}</span>
           </p>
         </motion.div>
+
+        <footer className="login-foot">© {new Date().getFullYear()} Aether Link</footer>
       </section>
 
-      {/* The pipeline animation, straight on the page. */}
-      <aside aria-label="Aether Link architecture overview" className="login-stage">
-        <div className="login-stage__head" data-snow-soft>
-          <h2>Ingest, Retrieve &amp; Cite.</h2>
-          <p>Connect private files, adaptive OCR, and hybrid vector search into verifiable answers.</p>
+      {/* The pipeline animation, on the dots of the home page. */}
+      <aside aria-label="How Aether Link works" className="login-card login-card--stage">
+        <div className="login-dots" aria-hidden="true">
+          <DotGrid
+            baseColor={dark ? '#273549' : '#cbd5e1'}
+            activeColor={dark ? '#60a5fa' : '#1d4ed8'}
+            shape="circle"
+            dotSize={4}
+            gap={24}
+            proximity={130}
+            strength={0.45}
+            bounce={0.45}
+            tension={0.35}
+            returnDuration={0.9}
+            shockRadius={240}
+            shockStrength={2.2}
+            swell={0.45}
+            stretch={0.25}
+            glow={dark ? 0.24 : 0.18}
+            fade={0.35}
+            opacity={dark ? 0.6 : 0.5}
+            intro
+          />
+        </div>
+        <div className="login-stage__head">
+          <h2>From file to checked answer</h2>
+          <p>Your files are read, searched and answered on our own server, with a source for every claim.</p>
         </div>
         <AetherPipelineHub />
       </aside>
-
-      <footer className="login-foot">
-        <span>© {new Date().getFullYear()} Aether Link Tech</span>
-        <span aria-hidden="true">·</span>
-        <span>Local inference &amp; row-level isolation</span>
-      </footer>
     </div>
   );
 }

@@ -15,18 +15,18 @@ interface PipelineStage {
 const STAGES: PipelineStage[] = [
   {
     id: 0,
-    label: 'Ingest & OCR',
-    description: 'Sandboxed parsing and adaptive OCR for PDF, DOCX, TXT, PNG & JPG.',
+    label: 'Read',
+    description: 'PDF, Word, text and image files, even scanned pages.',
   },
   {
     id: 1,
-    label: 'Hybrid RLS Retrieval',
-    description: 'Dense vectors and keyword search scoped strictly to your permissions.',
+    label: 'Search',
+    description: 'By meaning and by words, only in files you may see.',
   },
   {
     id: 2,
-    label: 'Verifiable Citations',
-    description: 'Local LLM answers linked directly to page numbers and passages.',
+    label: 'Answer',
+    description: 'From the local AI, linked to the page it came from.',
   },
 ];
 

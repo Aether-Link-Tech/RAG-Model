@@ -181,6 +181,36 @@ async def test_unreadable_response_falls_back(both_providers, monkeypatch):
     assert await llm.complete(MESSAGES) == "ok"
 
 
+async def test_all_providers_at_daily_limit_says_so(both_providers, monkeypatch, no_sleep):
+    route(monkeypatch, lambda request: httpx.Response(
+        429, json={"error": {"message": "Rate limit reached on requests per day (RPD): Limit 100, Used 100"}}))
+    with pytest.raises(llm.LLMError) as info:
+        await llm.complete(MESSAGES, retries=0)
+    assert str(info.value) == llm.DAILY_LIMIT
+    with pytest.raises(llm.LLMError) as info:
+        "".join([p async for p in llm.stream(MESSAGES)])
+    assert str(info.value) == llm.DAILY_LIMIT
+
+
+async def test_all_providers_briefly_rate_limited_says_busy(both_providers, monkeypatch, no_sleep):
+    route(monkeypatch, lambda request: httpx.Response(429, json={"error": {"message": "requests per minute"}}))
+    with pytest.raises(llm.LLMError) as info:
+        await llm.complete(MESSAGES, retries=0)
+    assert str(info.value) == llm.BUSY
+
+
+async def test_limit_on_one_provider_and_outage_on_another_is_unavailable(both_providers, monkeypatch, no_sleep):
+    def handler(request):
+        if host(request) == "groq":
+            return httpx.Response(429, json={"error": {"message": "requests per day"}})
+        return httpx.Response(500, text="Traceback: secret internals")
+    route(monkeypatch, handler)
+    with pytest.raises(llm.LLMError) as info:
+        await llm.complete(MESSAGES, retries=0)
+    assert str(info.value) == llm.UNAVAILABLE
+    assert "secret" not in str(info.value)
+
+
 async def test_all_providers_down_raises_user_safe_error(both_providers, monkeypatch, no_sleep):
     route(monkeypatch, lambda request: httpx.Response(500, text="Traceback: secret internals"))
     with pytest.raises(llm.LLMError) as info:
@@ -429,3 +459,24 @@ async def test_extra_groq_model_gets_room_for_its_reasoning(groq_fallback, monke
 
     await llm.complete(MESSAGES, retries=0, options={"num_predict": 128})
     assert [json.loads(r.content)["max_tokens"] for r in seen] == [128, 512]
+
+
+async def test_router_override_to_another_groq_model_gets_its_settings(groq_fallback, monkeypatch, no_sleep):
+    # ROUTER_LLM_MODEL=openai/gpt-oss-20b: Groq rejects reasoning_effort "none" for gpt-oss.
+    monkeypatch.setattr(settings, "GROQ_FALLBACK_MIN_TOKENS", 512)
+    seen = route(monkeypatch, lambda request: answer('{"intent": "document_query"}'))
+
+    await llm.complete(MESSAGES, retries=0, options={"num_predict": 128}, model="openai/gpt-oss-20b")
+    body = json.loads(seen[0].content)
+    assert body["model"] == "openai/gpt-oss-20b"
+    assert body["reasoning_effort"] == "low"
+    assert body["max_tokens"] == 512
+
+
+async def test_override_naming_the_primary_model_keeps_primary_settings(groq_fallback, monkeypatch):
+    seen = route(monkeypatch, lambda request: answer("ok"))
+
+    await llm.complete(MESSAGES, retries=0, options={"num_predict": 32}, model="groq-model")
+    body = json.loads(seen[0].content)
+    assert body["reasoning_effort"] == "none"
+    assert body["max_tokens"] == 32

@@ -1,0 +1,56 @@
+/* Shared style for the Aether Link presentation slides (1920x1080). Render: python docs/tools/render_docs.py */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; }
+body {
+  font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+  color: #dbe7ff;
+  background:
+    radial-gradient(1200px 700px at 85% 0%, rgba(40, 110, 220, .35), transparent 60%),
+    radial-gradient(900px 600px at 0% 100%, rgba(20, 80, 180, .30), transparent 60%),
+    linear-gradient(135deg, #061a3d 0%, #0b2a5c 55%, #071c42 100%);
+  padding: 58px 72px 0 72px;
+  position: relative;
+}
+.eyebrow { font-weight: 800; letter-spacing: .22em; font-size: 20px; color: #39b6ff; text-transform: uppercase; }
+.brand { position: absolute; top: 58px; right: 72px; font-weight: 700; font-size: 20px; color: #8fb0dd; letter-spacing: .06em; }
+h1 { font-size: 60px; font-weight: 900; color: #fff; letter-spacing: -.02em; margin-top: 14px; }
+.sub { font-size: 23px; color: #b9cdf0; margin-top: 12px; max-width: 1640px; line-height: 1.4; }
+.footer { position: absolute; left: 72px; right: 72px; bottom: 50px; display: flex; justify-content: space-between; font-size: 18px; color: #7f9cc8; }
+
+.grid { display: grid; gap: 22px; margin-top: 34px; }
+.card {
+  background: linear-gradient(160deg, rgba(25, 55, 110, .78), rgba(12, 32, 72, .78));
+  border: 1.5px solid rgba(120, 165, 235, .28);
+  border-radius: 16px; padding: 20px 22px; position: relative;
+}
+.card h3 { font-size: 26px; font-weight: 800; color: #fff; margin-bottom: 8px; }
+.card p, .card li { font-size: 19px; line-height: 1.45; color: #c6d6f2; }
+.card ul { padding-left: 20px; }
+.card b, .hl { color: #5cc8ff; font-weight: 700; }
+.card.blue { background: linear-gradient(160deg, rgba(30, 95, 210, .85), rgba(16, 55, 140, .85)); border-color: rgba(120, 190, 255, .65); }
+.card.green { background: linear-gradient(160deg, rgba(18, 95, 80, .80), rgba(10, 55, 50, .80)); border-color: rgba(90, 220, 160, .55); }
+.card.green h3, .card.green b { color: #6ff0b0; }
+.card.purple { background: linear-gradient(160deg, rgba(85, 55, 170, .75), rgba(45, 30, 110, .75)); border-color: rgba(180, 150, 255, .5); }
+.card.purple h3, .card.purple b { color: #c9b5ff; }
+.card.amber { background: linear-gradient(160deg, rgba(130, 85, 20, .70), rgba(80, 50, 10, .70)); border-color: rgba(255, 190, 90, .5); }
+.card.amber h3, .card.amber b { color: #ffc766; }
+.card.next { background: transparent; border: 2px dashed rgba(140, 180, 240, .45); }
+.card.next h3 { color: #9fbbe6; }
+.pill { display: inline-block; margin-top: 10px; padding: 3px 12px; border-radius: 999px; font-size: 16px; font-weight: 700;
+  color: #9fdcff; background: rgba(40, 120, 220, .25); border: 1px solid rgba(90, 170, 255, .45); margin-right: 6px; }
+.pill.g { color: #7ff0bb; background: rgba(30, 160, 110, .2); border-color: rgba(90, 220, 160, .45); }
+.pill.a { color: #ffd27a; background: rgba(200, 140, 30, .2); border-color: rgba(255, 190, 90, .45); }
+.pill.r { color: #ff9a9a; background: rgba(220, 60, 60, .2); border-color: rgba(255, 120, 120, .45); }
+.pill.p { color: #cdb8ff; background: rgba(130, 90, 230, .2); border-color: rgba(180, 150, 255, .45); }
+.num { position: absolute; top: 16px; right: 18px; width: 34px; height: 34px; border-radius: 50%; background: rgba(60, 150, 255, .25);
+  border: 1px solid rgba(110, 180, 255, .55); color: #a8dcff; font-weight: 800; font-size: 17px; display: flex; align-items: center; justify-content: center; }
+.arrow { display: flex; align-items: center; justify-content: center; color: #4cb8ff; font-size: 34px; font-weight: 300; }
+
+table { width: 100%; border-collapse: collapse; margin-top: 30px; font-size: 21px; }
+th { background: #1f7cf0; color: #fff; text-align: left; padding: 14px 18px; font-weight: 800; }
+th:first-child { border-top-left-radius: 12px; } th:last-child { border-top-right-radius: 12px; }
+td { padding: 12px 18px; border-bottom: 1px solid rgba(120, 165, 235, .2); color: #d2e0f7; vertical-align: middle; }
+td:first-child { font-weight: 700; color: #fff; }
+td .pill { margin-top: 0; font-size: 17px; }
+.metric { font-size: 44px; font-weight: 900; color: #fff; }
+.metric small { font-size: 18px; font-weight: 600; color: #9fbbe6; display: block; margin-top: 2px; }

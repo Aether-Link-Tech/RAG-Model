@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style>
+.g4 { grid-template-columns: repeat(4, 1fr); }
+.card { min-height: 300px; }
+.card h3 { padding-right: 40px; }
+</style></head><body>
+<div class="eyebrow">Defence in depth</div><div class="brand">AETHER LINK</div>
+<h1>Eight security layers</h1>
+<p class="sub">Each layer works on its own: if one is bypassed, the next still holds. The database itself refuses
+other users' rows, so a bug in the code cannot leak a private document.</p>
+<div class="grid g4">
+  <div class="card"><div class="num">1</div><h3>Accounts</h3><ul><li><b>Google Sign-In</b> (verified email)</li><li>our own JWT (24 h) + refresh token</li><li>logout blacklist in Redis</li><li>roles: user, admin, guest</li></ul></div>
+  <div class="card"><div class="num">2</div><h3>Upload safety</h3><ul><li>type, size, double extension</li><li><b>python-magic</b> content check</li><li><b>ClamAV</b> scan before processing</li><li>quarantine + auto account lock</li></ul></div>
+  <div class="card blue"><div class="num">3</div><h3>Parser sandbox</h3><ul><li><b>no network</b>, read-only disk</li><li>unprivileged, no capabilities</li><li>2 GB · 1 CPU · 64 processes · 600 s</li><li>fails closed, always removed</li></ul></div>
+  <div class="card amber"><div class="num">4</div><h3>Row-level security</h3><ul><li>PostgreSQL decides <b>who sees what</b></li><li>forced on 13 tables</li><li>app runs as non-superuser <b>rag_app</b></li><li>others' data returns 404</li></ul></div>
+  <div class="card"><div class="num">5</div><h3>Vector isolation</h3><ul><li>one <b>private collection per user</b></li><li>owner filter on every read</li><li>every hit re-checked in PostgreSQL</li><li>daily integrity check</li></ul></div>
+  <div class="card purple"><div class="num">6</div><h3>AI safety</h3><ul><li>passages are <b>data, not instructions</b></li><li>injected commands removed</li><li>router refuses injection attempts</li><li>citations only to allowed passages</li></ul></div>
+  <div class="card"><div class="num">7</div><h3>Sharing rules</h3><ul><li>viewer shows a <b>safe preview copy</b></li><li>original download: owner only</li><li>publish = new public copy</li><li>guests: admin-chosen showcase only</li></ul></div>
+  <div class="card green"><div class="num">8</div><h3>Audit &amp; limits</h3><ul><li>security audit log, <b>encrypted IPs</b></li><li>rate limits on upload, chat, search</li><li>admin wipe and quarantine</li><li>HTTPS only, ports local only</li></ul></div>
+</div>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

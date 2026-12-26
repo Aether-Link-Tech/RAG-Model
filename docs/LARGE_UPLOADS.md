@@ -38,5 +38,3 @@ every run, and it still fails closed. Only its size, memory and time were raised
   `docker compose exec clamav grep -E "StreamMaxLength|MaxFileSize|MaxScanSize" /etc/clamav/clamd.conf`
 - Docker Desktop needs enough memory for a 2 GB sandbox next to the rest of the stack
   (Settings → Resources; 8 GB or more is comfortable).
-
-The presentation images in `docs/presentation/` still show the old 25 MB / 512 MB / 60 s values.

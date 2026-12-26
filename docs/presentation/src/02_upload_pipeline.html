@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="slides.css">
+<style>
+.flow { grid-template-columns: 1fr 44px 1fr 44px 1fr 44px 1fr; row-gap: 26px; }
+.card { min-height: 200px; padding-top: 22px; }
+.card h3 { padding-right: 40px; }
+.turn { grid-column: 7; text-align: center; color: #4cb8ff; font-size: 34px; }
+</style></head><body>
+<div class="eyebrow">From file to searchable knowledge</div><div class="brand">AETHER LINK</div>
+<h1>Upload pipeline</h1>
+<p class="sub">The upload request only checks and stages the file; the worker does the rest in the background.
+Any failed step marks the document <b class="hl">failed</b> with a clear reason and a Retry button. Nothing half-processed is ever searchable.</p>
+
+<div class="grid flow">
+  <div class="card"><div class="num">1</div><h3>Upload checks</h3><p>PDF, DOCX, TXT, PNG, JPG · up to <b>1 GB</b> · batches of 10 · storage quota · rate limits</p><span class="pill">in the request</span></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="num">2</div><h3>Type &amp; duplicate</h3><p>double extensions and spoofed types blocked (<b>python-magic</b>) · <b>SHA-256</b> exact duplicates</p></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="num">3</div><h3>Stage &amp; queue</h3><p>file kept in a staging area · status <b>queued</b> · job to Redis</p><span class="pill">201 returned</span></div>
+  <div class="arrow">→</div>
+  <div class="card amber"><div class="num">4</div><h3>Malware scan</h3><p><b>ClamAV</b> scans the staged file · infected → quarantine, <b>rejected</b></p><span class="pill a">status: scanning</span></div>
+
+  <div class="card"><div class="num">8</div><h3>Clean &amp; chunk</h3><p><b>400 tokens</b>, 80 overlap, cut at sentence ends · page, section and summary added</p></div>
+  <div class="arrow">←</div>
+  <div class="card"><div class="num">7</div><h3>Near-duplicates</h3><p>MinHash 128 · LSH bands · <b>≥ 50%</b> like your own or a public document → refused</p></div>
+  <div class="arrow">←</div>
+  <div class="card"><div class="num">6</div><h3>Read images (OCR)</h3><p><b>Tesseract + RapidOCR</b> in the Whisper service · text placed where the image was</p><span class="pill">30 s per document</span></div>
+  <div class="arrow">←</div>
+  <div class="card blue"><div class="num">5</div><h3>Sandbox parsing</h3><p>throw-away container: <b>no network</b>, read-only, 2 GB, 1 CPU, 600 s</p><span class="pill">status: processing</span></div>
+
+  <div class="card green"><div class="num">9</div><h3>Embed</h3><p><b>nomic-embed-text</b> · 768 numbers per chunk · batches of 32</p></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="num">10</div><h3>Store</h3><p>ChromaDB: <b>your private collection</b> or public · PostgreSQL chunks + keyword index</p></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="num">11</div><h3>Safe preview</h3><p>clean PDF / image / text copy built in the sandbox for the viewer</p></div>
+  <div class="arrow">→</div>
+  <div class="card green"><div class="num">12</div><h3>Indexed</h3><p>file moved to permanent storage · ready for search and questions</p><span class="pill g">status: indexed</span></div>
+</div>
+<div class="footer"><span>Aether Link · Team Aether-Link</span><span>develop · December 2026</span></div>
+</body></html>

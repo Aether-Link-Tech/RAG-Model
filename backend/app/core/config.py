@@ -349,10 +349,24 @@ class Settings(BaseConfig):
     STT_TIMEOUT_SECONDS: float = float(os.getenv("STT_TIMEOUT_SECONDS", "60"))
     STT_MAX_UPLOAD_BYTES: int = int(os.getenv("STT_MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 
+    # Text-to-Speech for live voice (Kokoro in the rag_whisper_voice container). When the TTS
+    # service is missing or fails, the frontend falls back to the browser's built-in voice.
+    TTS_ENABLED: bool = os.getenv("TTS_ENABLED", "True").lower() in ("true", "1")
+    WHISPER_TTS_URL: str = ""
+    TTS_TIMEOUT_SECONDS: float = float(os.getenv("TTS_TIMEOUT_SECONDS", "30"))
+    TTS_MAX_CHARS: int = int(os.getenv("TTS_MAX_CHARS", "600"))
+    # Live voice speaks an answer sentence by sentence, so one answer is several requests.
+    TTS_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("TTS_RATE_LIMIT_PER_MINUTE", "120"))
+
     @property
     def whisper_stt_url(self) -> str:
         """Resolved Whisper STT base URL, falling back to WHISPER_OCR_URL."""
         return (self.WHISPER_STT_URL.strip() or self.WHISPER_OCR_URL).rstrip("/")
+
+    @property
+    def whisper_tts_url(self) -> str:
+        """Resolved TTS base URL, falling back to the STT URL (both live in whisper-voice)."""
+        return (self.WHISPER_TTS_URL.strip() or self.whisper_stt_url).rstrip("/")
 
     @property
     def migration_database_url(self) -> str:

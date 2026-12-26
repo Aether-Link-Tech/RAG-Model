@@ -468,6 +468,8 @@ export interface SpeechPlayerOptions {
   synthesize: SynthesizeFn;
   /** Called when the first sentence starts playing. */
   onSpeakingStart?: () => void;
+  /** Called as each sentence starts playing (its text), so the screen can follow the voice. */
+  onSentenceStart?: (text: string) => void;
   /** Called when everything queued has been spoken and no more text is expected. */
   onIdle?: () => void;
   /** Agent voice level 0..1 (for the orb). */
@@ -725,6 +727,7 @@ export class SpeechPlayer {
           this.started = true;
           this.opts.onSpeakingStart?.();
         }
+        if (buffer || this.browserVoice) this.opts.onSentenceStart?.(item.text);
         if (buffer) await this.playBuffer(buffer, gen);
         else if (this.browserVoice) await this.speakWithBrowser(item.text, gen);
         if (gen !== this.generation) return;

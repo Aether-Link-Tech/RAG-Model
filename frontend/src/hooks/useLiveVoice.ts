@@ -25,6 +25,7 @@ import {
   concatPcm,
   encodeWav,
   looksLikeEcho,
+  unstreamedAnswer,
 } from '../services/liveAudio';
 import * as Notices from '../services/liveVoiceErrors';
 import type { LiveNotice } from '../services/liveVoiceErrors';
@@ -306,6 +307,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
       playerRef.current?.begin();
 
       let gotWords = false;
+      let streamed = '';
       clearSlowTimer();
       slowTimerRef.current = window.setTimeout(() => {
         if (turn === turnRef.current && !gotWords) showNotice(Notices.slowAnswer());
@@ -327,6 +329,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
             clearSlowTimer();
             if (noticeRef.current?.code === 'slow-answer') showNotice(null);
           }
+          streamed += chunk;
           setReplyText((prev) => prev + chunk);
           for (const sentence of splitterRef.current.push(chunk)) speak(sentence);
         },
@@ -364,6 +367,9 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
         return;
       }
       setReplyText(result.answer); // final, citation-checked text
+      // an answer that arrived whole (no streamed words) has not been spoken yet
+      const whole = unstreamedAnswer(streamed, result.answer);
+      if (whole) for (const sentence of splitterRef.current.push(whole)) speak(sentence);
       for (const sentence of splitterRef.current.flush()) speak(sentence);
       playerRef.current?.end();
     },

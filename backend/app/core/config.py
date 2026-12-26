@@ -343,7 +343,8 @@ class Settings(BaseConfig):
     # to be indexed; below it the upload fails with "not enough readable text".
     IMAGE_MIN_TEXT_CHARS: int = int(os.getenv("IMAGE_MIN_TEXT_CHARS", "20"))
 
-    # Speech-to-Text (Whisper ASR), delegated to the internal rag_whisper container.
+    # Speech-to-Text (faster-whisper), delegated to the internal rag_whisper_voice container.
+    # The rag_whisper container is OCR only since AL-426, so there is no fallback to WHISPER_OCR_URL.
     STT_ENABLED: bool = os.getenv("STT_ENABLED", "True").lower() in ("true", "1")
     WHISPER_STT_URL: str = ""
     STT_TIMEOUT_SECONDS: float = float(os.getenv("STT_TIMEOUT_SECONDS", "60"))
@@ -360,8 +361,8 @@ class Settings(BaseConfig):
 
     @property
     def whisper_stt_url(self) -> str:
-        """Resolved Whisper STT base URL, falling back to WHISPER_OCR_URL."""
-        return (self.WHISPER_STT_URL.strip() or self.WHISPER_OCR_URL).rstrip("/")
+        """Resolved speech-to-text base URL; empty means the whisper-voice container."""
+        return (self.WHISPER_STT_URL.strip() or "http://whisper-voice:9000").rstrip("/")
 
     @property
     def whisper_tts_url(self) -> str:

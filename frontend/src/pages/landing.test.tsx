@@ -42,7 +42,7 @@ describe('landing page', () => {
   it('renders the redesigned hero and public guest question box', async () => {
     renderAt('/');
 
-    expect(screen.getByRole('heading', { name: /ask your documents/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /turn your documents into answers you can trust/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /ask the published documents/i })).toBeInTheDocument();
     expect(await screen.findByText('library.txt')).toBeInTheDocument();
     expect(await screen.findByTestId('free-questions')).toHaveTextContent('5 of 5 free questions left today');
@@ -184,6 +184,15 @@ describe('landing page', () => {
     const umair = screen.getByRole('link', { name: /muhammad umair/i });
     expect(umair).toHaveAttribute('href', 'https://github.com/softwareengineerr0');
     expect(screen.queryByText(/backend|frontend/i)).not.toBeInTheDocument();
+
+    const order = screen.getAllByRole('link').map((link) => link.getAttribute('href') ?? '');
+    const people = ['Muhammad-Ayyan-aieng', 'softwareengineerr0', 'ahmed-alarousi-se', 'ranausman020000-code', 'musabjamal17-creator', 'faisalShangab'];
+    expect(order.filter((href) => people.some((login) => href.endsWith(`/${login}`)))).toEqual(
+      people.map((login) => `https://github.com/${login}`),
+    );
+    for (const link of screen.getAllByRole('link', { name: 'Final International University' })) {
+      expect(link).toHaveAttribute('href', 'https://www.final.edu.tr');
+    }
 
     // Without the GitHub picture the card shows initials.
     const picture = umair.querySelector('img');

@@ -49,14 +49,15 @@ const STEPS = [
 
 const TEAM = [
   { name: 'Muhammad Ayyan', github: 'Muhammad-Ayyan-aieng' },
+  { name: 'Muhammad Umair', github: 'softwareengineerr0' },
+  { name: 'Ahmed Sultan', github: 'ahmed-alarousi-se' },
   { name: 'Muhammad Usman', github: 'ranausman020000-code' },
   { name: 'Musaab Mohamed', github: 'musabjamal17-creator' },
-  { name: 'Ahmed Sultan', github: 'ahmed-alarousi-se' },
   { name: 'Faisal Saleh', github: 'faisalShangab' },
-  { name: 'Muhammad Umair', github: 'softwareengineerr0' },
 ];
 
 const PROJECT_GITHUB = 'https://github.com/Aether-Nova-Dev';
+const UNIVERSITY_SITE = 'https://www.final.edu.tr';
 
 const LANDING_NAV: PillNavItem[] = [
   { id: 'guest-qa', label: 'Ask', href: '#guest-qa' },
@@ -386,11 +387,34 @@ export default function LandingPage() {
   const isCompactNav = useMediaQuery('(max-width: 960px)');
   const [activeSection, setActiveSection] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  // While a clicked link scrolls the page, the pill goes straight to it and skips the sections between.
+  const goingTo = useRef(0);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    const onScrollEnd = () => {
+      goingTo.current = 0;
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scrollend', onScrollEnd);
+    };
+  }, []);
+
+  function goTo(id: string) {
+    goingTo.current = Date.now() + 1500;
+    setActiveSection(id);
+    setMobileMenuOpen(false);
+  }
 
   const dotTheme =
     theme === 'dark'
-      ? { baseColor: '#273549', activeColor: '#60a5fa', opacity: 0.52, glow: 0.24 }
-      : { baseColor: '#cbd5e1', activeColor: '#1d4ed8', opacity: 0.45, glow: 0.18 };
+      ? { baseColor: '#33333a', activeColor: '#f4f4f5', opacity: 0.6, glow: 0.2 }
+      : { baseColor: '#cfcfd6', activeColor: '#18181b', opacity: 0.5, glow: 0.14 };
 
   useEffect(() => {
     if (!isCompactNav) {
@@ -411,7 +435,7 @@ export default function LandingPage() {
         const visible = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible[0]?.target.id) {
+        if (visible[0]?.target.id && Date.now() > goingTo.current) {
           setActiveSection(visible[0].target.id);
         }
       },
@@ -448,11 +472,11 @@ export default function LandingPage() {
       </div>
 
       <header className="landing-header">
-        <div className="landing-pill-bar glass">
+        <div className={`landing-pill-bar glass${scrolled || mobileMenuOpen ? ' is-scrolled' : ''}`}>
           <a
             href="#overview"
             className="landing-pill-brand"
-            onClick={() => setActiveSection('overview')}
+            onClick={() => goTo('overview')}
             aria-label="Aether Link overview"
           >
             <Logo showSubtitle={false} />
@@ -462,10 +486,7 @@ export default function LandingPage() {
             <PillNav
               items={LANDING_NAV}
               activeId={activeSection}
-              onSelect={(id) => {
-                setActiveSection(id);
-                setMobileMenuOpen(false);
-              }}
+              onSelect={goTo}
               ariaLabel="Landing"
             />
           </div>
@@ -502,10 +523,7 @@ export default function LandingPage() {
                 key={item.id}
                 href={item.href}
                 className={activeSection === item.id ? 'is-active' : ''}
-                onClick={() => {
-                  setActiveSection(item.id);
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => goTo(item.id)}
               >
                 {item.label}
               </a>
@@ -518,12 +536,20 @@ export default function LandingPage() {
         <section id="overview" className="landing-hero">
           <div className="landing-hero__text">
             <h1>
-              <span className="landing-hero__line">Ask your documents.</span>
-              <span className="landing-hero__line landing-hero__line--accent">Get answers you can check.</span>
+              <span className="landing-hero__line">Turn your documents</span>{' '}
+              <span className="landing-hero__line">
+                into answers you can{' '}
+                <span className="landing-hero__trust">
+                  trust.
+                  <svg viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M4 12 C 46 3, 104 2, 196 8" pathLength={1} />
+                  </svg>
+                </span>
+              </span>
             </h1>
             <p>
-              Upload your files, ask in plain words, and see the exact page behind every answer. The AI runs on our own
-              server, so your documents stay private.
+              Drop in a contract, a handbook or a stack of scanned notes, then ask anything. Aether Link finds the right
+              passage, writes a clear answer and shows you the exact page it came from.
             </p>
             <div className="landing-hero__cta">
               {isAuthenticated ? (
@@ -554,6 +580,9 @@ export default function LandingPage() {
                 </>
               )}
             </div>
+            <p className="landing-hero__private">
+              <LockKeyhole size={15} aria-hidden="true" /> Private by design. The AI runs on our own server.
+            </p>
           </div>
           <HeroExample />
         </section>
@@ -611,7 +640,13 @@ export default function LandingPage() {
         <section id="team" className="landing-section" aria-labelledby="team-heading">
           <div className="landing-section__head">
             <h2 id="team-heading">Meet the team</h2>
-            <p>A Software Engineering project at Final International University. Say hello on GitHub.</p>
+            <p>
+              A Software Engineering project at{' '}
+              <a className="home-link" href={UNIVERSITY_SITE} target="_blank" rel="noopener noreferrer">
+                Final International University
+              </a>
+              . Say hello on GitHub.
+            </p>
           </div>
           <ul className="team-grid">
             {TEAM.map((member) => (
@@ -671,7 +706,9 @@ export default function LandingPage() {
 
           <div className="landing-footer__end">
             <span>© {new Date().getFullYear()} Aether Link</span>
-            <span>Final International University</span>
+            <a className="home-link" href={UNIVERSITY_SITE} target="_blank" rel="noopener noreferrer">
+              Final International University
+            </a>
           </div>
         </div>
       </footer>

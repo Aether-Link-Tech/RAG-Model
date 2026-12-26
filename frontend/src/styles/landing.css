@@ -8,17 +8,33 @@
   flex-direction: column;
   background: var(--bg-canvas);
   color: var(--text);
-  --home-glass: rgb(255 255 255 / 30%);
-  --home-glass-line: rgb(99 102 160 / 20%);
+  --home-glass: rgb(255 255 255 / 34%);
+  --home-glass-line: rgb(24 24 27 / 13%);
   --home-glass-edge: rgb(255 255 255 / 85%);
-  --home-glass-shadow: 0 14px 40px rgb(49 46 129 / 9%);
+  --home-glass-shadow: 0 14px 40px rgb(24 24 27 / 7%);
+
+  /* The home page is black and white: ink takes the place of the app's blue. */
+  --accent: #18181b;
+  --accent-hover: #3f3f46;
+  --accent-text: #18181b;
+  --accent-soft: rgb(24 24 27 / 6%);
+  --accent-border: rgb(24 24 27 / 20%);
+  --focus-ring: rgb(24 24 27 / 12%);
+  --on-accent: #fff;
 }
 
 :root[data-theme='dark'] .landing {
-  --home-glass: rgb(38 38 52 / 32%);
-  --home-glass-line: rgb(255 255 255 / 11%);
+  --home-glass: rgb(42 42 46 / 34%);
+  --home-glass-line: rgb(255 255 255 / 12%);
   --home-glass-edge: rgb(255 255 255 / 12%);
   --home-glass-shadow: 0 18px 44px rgb(0 0 0 / 32%);
+  --accent: #f4f4f5;
+  --accent-hover: #d4d4d8;
+  --accent-text: #f4f4f5;
+  --accent-soft: rgb(255 255 255 / 8%);
+  --accent-border: rgb(255 255 255 / 24%);
+  --focus-ring: rgb(255 255 255 / 14%);
+  --on-accent: #18181b;
 }
 
 html:has(.landing) {
@@ -34,12 +50,39 @@ html:has(.landing) {
   box-shadow: inset 0 1px 0 var(--home-glass-edge), var(--home-glass-shadow);
 }
 
-/* The bar and its menu float over text, so they blur more. */
-.landing .landing-pill-bar,
+.landing .button--primary {
+  color: var(--on-accent);
+}
+
+/* Clear at the top of the page; once you scroll, light glass with the page softly blurred behind it. */
+.landing .landing-pill-bar {
+  border-color: transparent;
+  background: transparent;
+  -webkit-backdrop-filter: blur(0);
+  backdrop-filter: blur(0);
+  box-shadow: none;
+  transition: background-color 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease, backdrop-filter 0.4s ease,
+    -webkit-backdrop-filter 0.4s ease;
+}
+
+.landing .landing-pill-bar.is-scrolled {
+  border-color: var(--home-glass-line);
+  background: color-mix(in srgb, var(--bg-canvas) 44%, transparent);
+  -webkit-backdrop-filter: blur(7px) saturate(1.5);
+  backdrop-filter: blur(7px) saturate(1.5);
+  box-shadow: inset 0 1px 0 var(--home-glass-edge), var(--home-glass-shadow);
+}
+
 .landing .landing-pill-drawer {
-  background: color-mix(in srgb, var(--bg-surface) 66%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.6);
-  backdrop-filter: blur(16px) saturate(1.6);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+}
+
+/* The theme switch follows the black and white look here. */
+.landing .ws-theme-toggle.is-dark .ws-theme-toggle__knob {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* Interactive WebGL2 DotGrid background stays strictly behind content and never intercepts pointer events */
@@ -86,9 +129,70 @@ html:has(.landing) {
   color: var(--text);
 }
 
+/* Hover: the label lifts a little and a line draws itself under it, then leaves on the other side. */
+.landing-pill-center .pill-nav__item > span {
+  position: relative;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.landing-pill-center .pill-nav__item > span::after,
+.home-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .landing-pill-center .pill-nav__item:hover > span {
+    transform: translateY(-2px);
+  }
+
+  .landing-pill-center .pill-nav__item:hover > span::after,
+  .home-link:hover::after {
+    transform: scaleX(1);
+    transform-origin: left;
+  }
+}
+
+.landing-pill-center .pill-nav__item:focus-visible > span::after {
+  transform: scaleX(1);
+}
+
 .landing-pill-center .pill-nav__indicator {
   border-color: transparent;
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  transition: opacity 0.3s ease;
+}
+
+.landing-pill-center .pill-nav__indicator.is-ready {
+  transition:
+    transform 0.55s cubic-bezier(0.3, 1.28, 0.46, 1),
+    width 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.3s ease;
+}
+
+.landing-pill-center .pill-nav__indicator.is-hidden {
+  opacity: 0;
+}
+
+.home-link {
+  position: relative;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+
+.home-link::after {
+  bottom: -2px;
+  height: 1.5px;
 }
 
 .landing-pill-center .pill-nav__item.is-active {
@@ -170,7 +274,7 @@ html:has(.landing) {
 
 .landing-pill-drawer > a.is-active,
 .landing-pill-drawer > a:hover {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--accent-text);
 }
 
@@ -199,29 +303,21 @@ html:has(.landing) {
 
 .landing-hero h1 {
   margin: 0;
-  font-size: clamp(2.6rem, 5.6vw, 4.6rem);
-  font-weight: var(--weight-extrabold);
-  line-height: 1.02;
-  letter-spacing: -0.045em;
+  font-size: clamp(2.35rem, 4.7vw, 3.75rem);
+  font-weight: var(--weight-bold);
+  line-height: 1.12;
+  letter-spacing: -0.038em;
   color: var(--text);
   text-wrap: balance;
 }
 
 .landing-hero__line {
   display: block;
-  padding-bottom: 0.1em;
   animation: hero-rise 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.landing-hero__line--accent {
-  background: linear-gradient(100deg, var(--accent-text) 0 38%, #c084fc 50%, var(--accent-text) 62% 100%);
-  background-size: 260% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation:
-    hero-rise 0.75s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both,
-    hero-shine 7s 1.2s ease-in-out infinite;
+.landing-hero__line + .landing-hero__line {
+  animation-delay: 0.1s;
 }
 
 .landing-hero__text > p,
@@ -245,16 +341,57 @@ html:has(.landing) {
   }
 }
 
-/* A slow band of light passes over the second line, then rests. */
-@keyframes hero-shine {
-  0% {
-    background-position: 100% 0;
+/* One stroke of ink under the word that matters, drawn when the page opens. */
+.landing-hero__trust {
+  position: relative;
+  display: inline-block;
+}
+
+.landing-hero__trust svg {
+  position: absolute;
+  left: -1%;
+  bottom: -0.13em;
+  width: 98%;
+  height: 0.2em;
+  overflow: visible;
+}
+
+.landing-hero__trust path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 1;
+  animation: hero-stroke 0.9s 0.75s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+@keyframes hero-stroke {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
   }
 
-  55%,
-  100% {
-    background-position: 0 0;
+  1% {
+    opacity: 1;
   }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.landing-hero__text > .landing-hero__private {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  font-size: var(--text-sm);
+  animation-delay: 0.36s;
+}
+
+.landing-hero__private svg {
+  flex-shrink: 0;
 }
 
 .landing-hero__text > p {
@@ -279,7 +416,7 @@ html:has(.landing) {
 }
 
 .landing-hero__cta .button--primary {
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 34%, transparent);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 16%);
 }
 
 .hero-glass-button {
@@ -313,7 +450,7 @@ html:has(.landing) {
   padding: 11px 16px;
   border-radius: 18px 18px 5px 18px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: var(--text-sm);
   line-height: 1.5;
 }
@@ -462,7 +599,7 @@ html:has(.landing) {
 
 .landing-qa__form:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--focus-ring), 0 12px 36px color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 4px var(--focus-ring), 0 12px 36px rgb(0 0 0 / 8%);
 }
 
 .landing-qa__form input {
@@ -588,7 +725,7 @@ html:has(.landing) {
 .landing-qa__cite:hover {
   border-color: var(--accent);
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .landing-qa__uncertain {
@@ -686,8 +823,8 @@ html:has(.landing) {
 
 .landing-section__head h2 {
   margin: 0;
-  font-size: clamp(1.8rem, 3.6vw, 2.6rem);
-  font-weight: var(--weight-extrabold);
+  font-size: clamp(1.7rem, 3vw, 2.25rem);
+  font-weight: var(--weight-bold);
   line-height: 1.12;
   letter-spacing: -0.035em;
   text-wrap: balance;
@@ -755,7 +892,7 @@ html:has(.landing) {
 
   .home-step:hover .home-step__icon {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
   }
 }
 
@@ -940,8 +1077,8 @@ html:has(.landing) {
 
 .landing-footer__start h2 {
   margin: 0;
-  font-size: clamp(1.7rem, 3.4vw, 2.5rem);
-  font-weight: var(--weight-extrabold);
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-weight: var(--weight-bold);
   line-height: 1.12;
   letter-spacing: -0.035em;
   text-wrap: balance;
@@ -1045,7 +1182,7 @@ html:has(.landing) {
 
   .hero-example {
     width: 100%;
-    max-width: 520px;
+    max-width: none;
   }
 
   .home-steps {
@@ -1173,12 +1310,35 @@ html:has(.landing) {
   }
 }
 
+/* Blocks rise into place as they come into view, where the browser supports it. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .landing-section__head,
+    .landing-qa,
+    .home-step,
+    .team-grid > li,
+    .landing-footer__panel {
+      animation: home-reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 60%;
+    }
+  }
+}
+
+@keyframes home-reveal {
+  from {
+    opacity: 0;
+    translate: 0 26px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html:has(.landing) {
     scroll-behavior: auto;
   }
 
   .landing-hero__line,
+  .landing-hero__trust path,
   .landing-hero__text > p,
   .landing-hero__cta,
   .hero-example,

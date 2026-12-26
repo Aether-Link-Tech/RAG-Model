@@ -53,7 +53,7 @@ describe('landing page', () => {
     signInLinks.forEach((link) => expect(link).toHaveAttribute('href', '/login'));
     expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument();
 
-    expect(screen.getByRole('link', { name: /explore architecture/i })).toHaveAttribute('href', '#capabilities');
+    expect(screen.queryByText(/architecture/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /try guest q&a/i })).toHaveAttribute('href', '#guest-qa');
   });
 
@@ -177,7 +177,6 @@ describe('landing page', () => {
     );
 
     const footerNav = screen.getByRole('navigation', { name: /footer/i });
-    expect(within(footerNav).getByRole('link', { name: 'Architecture' })).toHaveAttribute('href', '#capabilities');
     expect(within(footerNav).getByRole('link', { name: 'Technology Stack' })).toHaveAttribute('href', '#stack');
     expect(within(footerNav).getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how');
     expect(within(footerNav).getByRole('link', { name: 'Team' })).toHaveAttribute('href', '#team');
@@ -209,17 +208,14 @@ describe('landing page', () => {
     const askBox = document.querySelector('.landing-qa');
     expect(askBox).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /dark appearance/i }));
+    await userEvent.click(screen.getByRole('switch', { name: /dark mode/i }));
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(localStorage.getItem('aether.theme')).toBe('dark');
     expect(askBox).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /light appearance/i }));
+    await userEvent.click(screen.getByRole('switch', { name: /light mode/i }));
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(localStorage.getItem('aether.theme')).toBe('light');
     expect(askBox).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('radio', { name: /system appearance/i }));
-    expect(localStorage.getItem('aether.theme')).toBe('system');
   });
 });

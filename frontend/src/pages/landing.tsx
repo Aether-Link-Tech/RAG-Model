@@ -1,15 +1,11 @@
-// Public landing page (/): overview, theme-aware DotGrid, architecture, LogoLoop stack, connected pipeline, and team.
+// Public home page (/): hero, guest questions, how it works, technologies, team and footer.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown,
   ArrowRight,
-  BookOpenText,
-  Cpu,
   FileSearch,
   FileText,
   Fingerprint,
-  Layers,
   LockKeyhole,
   Menu,
   MessageSquareText,
@@ -20,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import AetherMark from '../components/AetherMark';
 import DotGrid from '../components/DotGrid';
 import Logo from '../components/Logo';
 import LogoLoop from '../components/LogoLoop';
@@ -27,7 +24,7 @@ import Magnet from '../components/Magnet';
 import PillNav, { type PillNavItem } from '../components/PillNav';
 import { HighlightedExcerpt } from '../components/SourcesPanel';
 import { AETHER_TECH_LOGOS } from '../components/TechLogos';
-import ThemeSwitch from '../components/ThemeSwitch';
+import ThemeToggle from '../components/ThemeToggle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSession } from '../hooks/useSession';
 import { useTheme } from '../hooks/useTheme';
@@ -41,39 +38,6 @@ import {
   type PublicAnswer,
   type PublicSource,
 } from '../services/publicService';
-
-const FEATURES = [
-  {
-    icon: LockKeyhole,
-    title: 'Private by design',
-    text: 'Each account queries an isolated knowledge base enforced by PostgreSQL row-level security.',
-  },
-  {
-    icon: Cpu,
-    title: 'Runs locally',
-    text: 'Embeddings, OCR, and language generation run on local infrastructure so documents stay on your server.',
-  },
-  {
-    icon: BookOpenText,
-    title: 'Verified citations',
-    text: 'Every answer links claims to numbered excerpts verified directly against the source passages.',
-  },
-  {
-    icon: ScanText,
-    title: 'Reads scanned text',
-    text: 'OCR extracts text embedded inside PDF and Word images and indexes it alongside surrounding prose.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Validated uploads',
-    text: 'Uploads pass MIME verification, virus scanning, and isolated sandboxed parsing before indexing.',
-  },
-  {
-    icon: Layers,
-    title: 'Document comparison',
-    text: 'Statements across multiple files are grouped to surface agreements, differences, and contradictions.',
-  },
-];
 
 const PIPELINE = [
   {
@@ -124,11 +88,9 @@ const TEAM = [
 ];
 
 const LANDING_NAV: PillNavItem[] = [
-  { id: 'overview', label: 'Overview', href: '#overview' },
   { id: 'guest-qa', label: 'Ask', href: '#guest-qa' },
-  { id: 'capabilities', label: 'Architecture', href: '#capabilities' },
-  { id: 'stack', label: 'Stack', href: '#stack' },
-  { id: 'how', label: 'How It Works', href: '#how' },
+  { id: 'how', label: 'How it works', href: '#how' },
+  { id: 'stack', label: 'Technologies', href: '#stack' },
   { id: 'team', label: 'Team', href: '#team' },
 ];
 
@@ -138,6 +100,34 @@ const initials = (name: string) =>
     .map((p) => p[0])
     .slice(0, 2)
     .join('');
+
+/** A sample answer, so visitors see what they get before they ask. */
+function HeroExample() {
+  return (
+    <figure className="hero-example glass" aria-label="Example of an answer with its source">
+      <figcaption>Example</figcaption>
+      <p className="hero-example__question">How many days of paid leave do I get?</p>
+      <div className="hero-example__answer">
+        <AetherMark size={30} title="" />
+        <p>
+          Full-time staff get <strong>20 days</strong> of paid leave each year.
+          <span className="hero-example__cite">1</span>
+        </p>
+      </div>
+      <div className="hero-example__source">
+        <span className="hero-example__icon" aria-hidden="true">
+          <FileText size={18} />
+        </span>
+        <span>
+          <strong>Staff handbook.pdf</strong>
+          <small>
+            Page 12 · “<mark>20 days of paid leave</mark> each year”
+          </small>
+        </span>
+      </div>
+    </figure>
+  );
+}
 
 function AnswerText({ text, onCite }: { text: string; onCite: (marker: number) => void }) {
   const parts: ReactNode[] = [];
@@ -359,11 +349,20 @@ function GuestAskBox() {
   );
 }
 
+/** The buttons lean a few pixels towards the mouse, only when it is close. */
+function HeroMagnet({ children }: { children: ReactNode }) {
+  return (
+    <Magnet padding={26} magnetStrength={9} maxOffset={5} spring={{ stiffness: 150, damping: 22 }}>
+      {children}
+    </Magnet>
+  );
+}
+
 export default function LandingPage() {
   const { isAuthenticated } = useSession();
   const { resolved: theme } = useTheme();
   const isCompactNav = useMediaQuery('(max-width: 960px)');
-  const [activeSection, setActiveSection] = useState('overview');
+  const [activeSection, setActiveSection] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const dotTheme =
@@ -379,7 +378,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
-    const ids = LANDING_NAV.map((item) => item.id);
+    const ids = ['overview', ...LANDING_NAV.map((item) => item.id)];
     const elements = ids
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => el !== null);
@@ -427,7 +426,7 @@ export default function LandingPage() {
       </div>
 
       <header className="landing-header">
-        <div className="landing-pill-bar">
+        <div className="landing-pill-bar glass">
           <a
             href="#overview"
             className="landing-pill-brand"
@@ -450,7 +449,7 @@ export default function LandingPage() {
           </div>
 
           <div className="landing-pill-actions">
-            <ThemeSwitch variant={isCompactNav ? 'menu' : 'segmented'} />
+            <ThemeToggle />
 
             {isAuthenticated ? (
               <Link to="/documents" className="button button--primary button--pill button--sm">
@@ -475,7 +474,7 @@ export default function LandingPage() {
         </div>
 
         {mobileMenuOpen && (
-          <nav className="landing-pill-drawer" aria-label="Mobile navigation">
+          <nav className="landing-pill-drawer glass" aria-label="Mobile navigation">
             {LANDING_NAV.map((item) => (
               <a
                 key={item.id}
@@ -489,91 +488,52 @@ export default function LandingPage() {
                 {item.label}
               </a>
             ))}
-            <div className="landing-pill-drawer__divider" />
-            <div className="landing-pill-drawer__footer">
-              <ThemeSwitch variant="labeled" />
-              {!isAuthenticated && (
-                <div className="landing-pill-drawer__auth">
-                  <Link
-                    to="/login"
-                    className="button button--primary button--sm"
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Continue with Google
-                  </Link>
-                </div>
-              )}
-            </div>
           </nav>
         )}
       </header>
 
       <main className="landing-main">
         <section id="overview" className="landing-hero">
-          <div className="landing-hero__core">
-            <span className="eyebrow">
-              <ShieldCheck size={14} aria-hidden="true" /> Local RAG document intelligence
-            </span>
+          <div className="landing-hero__text">
             <h1>
-              <span>Ask your documents.</span>
-              <span>Get answers you can verify.</span>
+              <span className="landing-hero__line">Ask your documents.</span>
+              <span className="landing-hero__line landing-hero__line--accent">Get answers you can check.</span>
             </h1>
             <p>
-              Private retrieval, OCR, and language generation running on your own infrastructure.
-              Upload files, query in plain language, and trace every claim to its exact cited source passage.
+              Upload your files, ask in plain words, and see the exact page behind every answer. The AI runs on our own
+              server, so your documents stay private.
             </p>
             <div className="landing-hero__cta">
               {isAuthenticated ? (
                 <>
-                  <Magnet padding={100} magnetStrength={2}>
+                  <HeroMagnet>
                     <Link to="/documents" className="button button--primary button--pill button--lg">
                       Open documents <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
                     </Link>
-                  </Magnet>
-                  <Magnet padding={100} magnetStrength={2}>
-                    <Link to="/chat" className="button button--ghost button--pill button--lg">
+                  </HeroMagnet>
+                  <HeroMagnet>
+                    <Link to="/chat" className="button hero-glass-button button--pill button--lg">
                       Open Q&amp;A workspace
                     </Link>
-                  </Magnet>
+                  </HeroMagnet>
                 </>
               ) : (
                 <>
-                  <a href="#guest-qa" className="button button--ghost button--pill button--lg">
-                    Try guest Q&amp;A
-                  </a>
-                  <Magnet padding={100} magnetStrength={2}>
+                  <HeroMagnet>
                     <Link to="/login" className="button button--primary button--pill button--lg">
                       Continue with Google <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
                     </Link>
-                  </Magnet>
+                  </HeroMagnet>
+                  <HeroMagnet>
+                    <a href="#guest-qa" className="button hero-glass-button button--pill button--lg">
+                      Try guest Q&amp;A
+                    </a>
+                  </HeroMagnet>
                 </>
               )}
             </div>
           </div>
-
-          <div className="landing-hero__footer">
-            <dl className="landing-hero__pillars" aria-label="Core architecture principles">
-              <div className="landing-hero__pillar">
-                <dt>Inference</dt>
-                <dd>Local LLM &amp; embeddings via Ollama</dd>
-              </div>
-              <div className="landing-hero__pillar">
-                <dt>Isolation</dt>
-                <dd>PostgreSQL row-level security</dd>
-              </div>
-              <div className="landing-hero__pillar">
-                <dt>Verification</dt>
-                <dd>Claim-level source citations</dd>
-              </div>
-            </dl>
-            <a
-              href="#capabilities"
-              className="landing-hero__scroll"
-              onClick={() => setActiveSection('capabilities')}
-            >
-              Explore architecture <ArrowDown size={14} aria-hidden="true" />
-            </a>
-          </div>
+          <HeroExample />
         </section>
 
         <section id="guest-qa" className="landing-band landing-band--surface" aria-labelledby="guest-qa-heading">
@@ -586,31 +546,6 @@ export default function LandingPage() {
               </p>
             </div>
             <GuestAskBox />
-          </div>
-        </section>
-
-        <section id="capabilities" className="landing-band">
-          <div className="landing-section landing-capabilities">
-            <div className="landing-capabilities__intro">
-              <span className="eyebrow">Architecture</span>
-              <h2>Built for private, verifiable retrieval</h2>
-              <p>
-                Every file stays on local infrastructure from upload through sandboxed parsing, OCR, hybrid indexing, row-level isolation, and claim verification.
-              </p>
-            </div>
-            <ul className="capability-list">
-              {FEATURES.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="capability-row">
-                  <span className="capability-row__icon" aria-hidden="true">
-                    <Icon size={18} />
-                  </span>
-                  <div className="capability-row__body">
-                    <h3>{title}</h3>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
           </div>
         </section>
 
@@ -701,7 +636,6 @@ export default function LandingPage() {
           </div>
 
           <nav className="landing-footer__nav" aria-label="Footer">
-            <a href="#capabilities">Architecture</a>
             <a href="#stack">Technology Stack</a>
             <a href="#how">How It Works</a>
             <a href="#team">Team</a>

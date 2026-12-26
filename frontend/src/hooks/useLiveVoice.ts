@@ -377,7 +377,9 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
         showNotice(Notices.offline());
         return;
       }
-      const audio = concatPcm(carryPcmRef.current, pcm);
+      const rawAudio = concatPcm(carryPcmRef.current, pcm);
+      const maxSamples = TARGET_SAMPLE_RATE * 30;
+      const audio = rawAudio.length > maxSamples ? rawAudio.slice(rawAudio.length - maxSamples) : rawAudio;
       carryPcmRef.current = audio;
       const turn = ++turnRef.current;
       // keep the paused look ("Listening") while we work out what you said

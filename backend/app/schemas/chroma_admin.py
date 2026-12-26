@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 ChromaHealthStatus = Literal["connected", "unhealthy", "not_reachable"]
 ChromaCollectionKind = Literal["public", "private", "unknown"]
+ChromaExportFormat = Literal["original", "csv", "json", "jsonl", "markdown", "xml"]
 
 
 class ChromaStatusResponse(BaseModel):
@@ -87,6 +88,8 @@ class ChromaDocumentItem(BaseModel):
     chunk_count: int = 0
     created_at: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    original_available: bool = False
+    original_unavailable_reason: str | None = None
 
 
 class ChromaDocumentsResponse(BaseModel):
@@ -108,12 +111,15 @@ class ChromaDocumentDetailResponse(BaseModel):
     chunk_count: int = 0
     created_at: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    original_available: bool = False
+    original_unavailable_reason: str | None = None
     chunks: list[ChromaSampleChunkMeta] = Field(default_factory=list)
 
 
 class ChromaDocumentTarget(BaseModel):
     collection_name: str = Field(..., min_length=1, max_length=256)
     document_id: str = Field(..., min_length=1, max_length=256)
+    chunk_ids: list[str] | None = Field(default=None, min_length=1, max_length=2000)
 
 
 class ChromaBulkDeleteRequest(BaseModel):
@@ -123,7 +129,7 @@ class ChromaBulkDeleteRequest(BaseModel):
 
 class ChromaBulkDownloadRequest(BaseModel):
     targets: list[ChromaDocumentTarget] = Field(..., min_length=1, max_length=500)
-    format: Literal["json", "jsonl"] = "json"
+    format: ChromaExportFormat = "json"
 
 
 class ChromaActionResponse(BaseModel):

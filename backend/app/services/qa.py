@@ -30,6 +30,7 @@ from backend.app.services import (
     answer_confidence,
     grounded_prompt,
     hybrid_search,
+    keyword_search,
     llm,
     multi_doc,
     prompt_injection,
@@ -38,6 +39,7 @@ from backend.app.services import (
 )
 from backend.app.services.context_window import Passage, select_passages
 from backend.app.services.embedding import embed_query
+from backend.app.services.system_settings import get_search_settings
 from backend.app.services.vector_store import RetrievedChunk, query_authorized_chunks, query_showcase_chunks
 
 if TYPE_CHECKING:
@@ -93,38 +95,73 @@ async def retrieve(
     fallback_ordered: bool = False,
 ) -> list[Passage]:
     top_k = n_results or settings.QA_RETRIEVAL_K
-    vector = await embed_query(question)
-    try:
-        hybrid_hits = await hybrid_search.hybrid_search(
+    active = get_search_settings()
+    if active.is_default:
+        sim_threshold = max(0.0, 1.0 - settings.QA_MAX_DISTANCE)
+        kw_threshold = settings.QA_HYBRID_MIN_KEYWORD_RELEVANCE
+        max_distance = settings.QA_MAX_DISTANCE
+    else:
+        sim_threshold = active.min_similarity
+        kw_threshold = active.min_keyword_relevance
+        max_distance = max(0.0, 1.0 - active.min_similarity)
+
+    if active.search_mode == "keyword":
+        _, kw_hits = await keyword_search.keyword_search(
             db=db,
             user_id=user_id,
             query=question,
-            query_embedding=vector,
             top_k=top_k,
             include_public=include_public,
             include_private=include_private,
             document_ids=document_ids,
-            thresholds=hybrid_search.Thresholds(
-                similarity=max(0.0, 1.0 - settings.QA_MAX_DISTANCE),
-                keyword=settings.QA_HYBRID_MIN_KEYWORD_RELEVANCE,
-            ),
         )
-        if hybrid_hits:
-            return [
-                _to_passage(
-                    RetrievedChunk(
-                        chroma_id=h.chunk.chroma_id,
-                        document=h.chunk.document,
-                        metadata=h.chunk.metadata,
-                        distance=max(0.0, 1.0 - h.relevance),
-                        visibility=h.chunk.visibility,
-                    )
+        return [
+            _to_passage(
+                RetrievedChunk(
+                    chroma_id=h.chunk.chroma_id,
+                    document=h.chunk.document,
+                    metadata=h.chunk.metadata,
+                    distance=max(0.0, 1.0 - h.relevance),
+                    visibility=h.chunk.visibility,
                 )
-                for h in hybrid_hits
-                if (h.chunk.document or "").strip()
-            ]
-    except Exception as exc:
-        logger.warning("Hybrid search failed in qa.retrieve; falling back to vector search: %s", exc)
+            )
+            for h in kw_hits
+            if h.relevance >= kw_threshold and (h.chunk.document or "").strip()
+        ]
+
+    vector = await embed_query(question)
+    if active.search_mode == "hybrid":
+        try:
+            hybrid_hits = await hybrid_search.hybrid_search(
+                db=db,
+                user_id=user_id,
+                query=question,
+                query_embedding=vector,
+                top_k=top_k,
+                include_public=include_public,
+                include_private=include_private,
+                document_ids=document_ids,
+                thresholds=hybrid_search.Thresholds(
+                    similarity=sim_threshold,
+                    keyword=kw_threshold,
+                ),
+            )
+            if hybrid_hits:
+                return [
+                    _to_passage(
+                        RetrievedChunk(
+                            chroma_id=h.chunk.chroma_id,
+                            document=h.chunk.document,
+                            metadata=h.chunk.metadata,
+                            distance=max(0.0, 1.0 - h.relevance),
+                            visibility=h.chunk.visibility,
+                        )
+                    )
+                    for h in hybrid_hits
+                    if (h.chunk.document or "").strip()
+                ]
+        except Exception as exc:
+            logger.warning("Hybrid search failed in qa.retrieve; falling back to vector search: %s", exc)
 
     hits = await query_authorized_chunks(
         db=db,
@@ -135,7 +172,7 @@ async def retrieve(
         include_private=include_private,
         document_ids=document_ids,
     )
-    relevant = _relevant(hits)
+    relevant = _relevant(hits, max_distance=max_distance)
     if not relevant and hits and (_is_broad_summary_query(question) or document_ids or fallback_ordered):
         return _ordered_hits(hits, top_k)
     return relevant
@@ -186,8 +223,9 @@ def _ordered_hits(hits: Sequence[RetrievedChunk], limit: int) -> list[Passage]:
     return [_to_passage(h) for h in valid[:limit]]
 
 
-def _relevant(hits: Sequence[RetrievedChunk]) -> list[Passage]:
-    relevant = [h for h in hits if h.distance < settings.QA_MAX_DISTANCE and (h.document or "").strip()]
+def _relevant(hits: Sequence[RetrievedChunk], *, max_distance: float | None = None) -> list[Passage]:
+    cutoff = settings.QA_MAX_DISTANCE if max_distance is None else max_distance
+    relevant = [h for h in hits if h.distance < cutoff and (h.document or "").strip()]
     return [_to_passage(h) for h in relevant]
 
 

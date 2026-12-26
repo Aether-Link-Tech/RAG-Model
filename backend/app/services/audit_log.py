@@ -35,6 +35,8 @@ USER_QUARANTINED = "user_quarantined"  # FR-074 / AL-267: account locked automat
 USER_STORAGE_LIMIT_CHANGED = "user_storage_limit_changed"  # FR-085 / AL-351: admin set a limit
 AUTH_LOGIN_SUCCEEDED = "auth_login_succeeded"
 AUTH_LOGIN_REJECTED = "auth_login_rejected"
+SYSTEM_SETTINGS_UPDATED = "system_settings_updated"
+SYSTEM_SETTINGS_RESET = "system_settings_reset"
 
 EVENT_TYPES = (
     UPLOAD_REJECTED,
@@ -52,6 +54,8 @@ EVENT_TYPES = (
     USER_STORAGE_LIMIT_CHANGED,
     AUTH_LOGIN_SUCCEEDED,
     AUTH_LOGIN_REJECTED,
+    SYSTEM_SETTINGS_UPDATED,
+    SYSTEM_SETTINGS_RESET,
 )
 
 _session_factory: async_sessionmaker[AsyncSession] | None = None

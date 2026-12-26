@@ -155,6 +155,17 @@ export interface ChromaCollectionDetail extends ChromaCollectionSummary {
   sample_chunks: ChromaSampleChunk[];
 }
 
+export type ChromaExportFormat = 'original' | 'csv' | 'json' | 'jsonl' | 'markdown' | 'xml';
+
+export interface ChromaExportResult {
+  blob: Blob;
+  filename: string;
+  format: ChromaExportFormat;
+  documentCount: number;
+  chunkCount: number;
+  skippedCount: number;
+}
+
 export interface ChromaDocumentItem {
   document_id: string;
   filename: string | null;
@@ -167,6 +178,8 @@ export interface ChromaDocumentItem {
   chunk_count: number;
   created_at: string | null;
   metadata: Record<string, unknown>;
+  original_available?: boolean;
+  original_unavailable_reason?: string | null;
 }
 
 export interface ChromaDocumentsResponse {
@@ -183,6 +196,7 @@ export interface ChromaDocumentDetail extends ChromaDocumentItem {
 export interface ChromaDocumentTarget {
   collection_name: string;
   document_id: string;
+  chunk_ids?: string[];
 }
 
 export interface ChromaActionResponse {
@@ -201,6 +215,73 @@ export interface ChromaIntegrityReport {
   critical_count: number;
   summary: Record<string, unknown> | null;
   issues: Array<Record<string, unknown>>;
+}
+
+// ---------- Retrieval query (/api/v1/retrieval/query) ----------
+export type RetrievalSearchMode = 'hybrid' | 'semantic' | 'keyword';
+
+export interface RetrievalQueryRequest {
+  query: string;
+  top_k?: number;
+  include_public?: boolean;
+  include_private?: boolean;
+  mode?: RetrievalSearchMode;
+  min_relevance?: number;
+}
+
+export interface RetrievedChunkHit {
+  chroma_id: string;
+  document: string;
+  distance: number | null;
+  score: number;
+  relevance: number;
+  rank: number;
+  semantic_rank: number | null;
+  keyword_rank: number | null;
+  rerank_score: number | null;
+  matched_terms: string[];
+  visibility: 'private' | 'public';
+  metadata: Record<string, unknown>;
+  document_id: string | null;
+  filename: string | null;
+  section: string | null;
+  chunk_index: number | null;
+  source_type: 'text' | 'ocr';
+  page: number | null;
+}
+
+export interface RetrievalQueryResponse {
+  query: string;
+  top_k: number;
+  mode: RetrievalSearchMode;
+  results: RetrievedChunkHit[];
+  private_collection_hit: boolean;
+  took_ms: number;
+  no_relevant_results: boolean;
+  reranked: boolean;
+  message: string | null;
+}
+
+// ---------- Admin System Settings (/api/v1/admin/settings) ----------
+export interface SearchSettings {
+  search_mode: RetrievalSearchMode;
+  min_similarity: number;
+  min_keyword_relevance: number;
+  default_top_k: number;
+  max_top_k: number;
+  embedding_model: string;
+  embedding_model_version: string;
+  distance_metric: string;
+  updated_at: string | null;
+  updated_by: string | null;
+  is_default: boolean;
+}
+
+export interface SearchSettingsUpdate {
+  search_mode: RetrievalSearchMode;
+  min_similarity?: number;
+  min_keyword_relevance?: number;
+  default_top_k?: number;
 }
 
 export * from './document';

@@ -23,11 +23,17 @@ from backend.app.api.deps import CurrentUser, DbSession
 from backend.app.core.config import settings
 from backend.app.models.document import Document
 from backend.app.schemas.live_search import LiveSearchHit, LiveSearchQuery, LiveSearchResponse
+from backend.app.services.answer_confidence import similarity
 from backend.app.services.embedding import EmbeddingError, embed_query
 from backend.app.services.hybrid_search import HybridHit, Thresholds, hybrid_search
 from backend.app.services.keyword_search import keyword_search
 from backend.app.services.live_search_limits import count_live_search
-from backend.app.services.vector_store import DatabaseAuthorizationError, VectorStoreError
+from backend.app.services.system_settings import get_search_settings
+from backend.app.services.vector_store import (
+    DatabaseAuthorizationError,
+    VectorStoreError,
+    query_authorized_chunks,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/retrieval", tags=["Retrieval"])
@@ -129,30 +135,53 @@ async def live_search_for_current_user(
 ) -> LiveSearchResponse:
     started = time.perf_counter()
     top_k = payload.limit * PASSAGES_PER_RESULT
-    mode = "hybrid" if len(payload.query) >= SEMANTIC_MIN_CHARS else "keyword"
+    active = get_search_settings()
+    if len(payload.query) < SEMANTIC_MIN_CHARS or active.search_mode == "keyword":
+        mode = "keyword"
+    else:
+        mode = active.search_mode
     note = None
+    needs_embedding = mode in ("hybrid", "semantic")
     # Checked before any search work; raises 429 past the user's search limit.
-    may_embed = await count_live_search(current_user.id, needs_embedding=mode == "hybrid")
-    if mode == "hybrid" and not may_embed:
+    may_embed = await count_live_search(current_user.id, needs_embedding=needs_embedding)
+    if needs_embedding and not may_embed:
         mode, note = "keyword", EMBEDDING_LIMIT_NOTE
     try:
         hits = None
-        if mode == "hybrid":
+        if mode in ("hybrid", "semantic"):
             try:
                 embedding = await embed_query(payload.query)
             except EmbeddingError:
                 logger.warning("Live search: embedding unavailable, using keyword search")
                 mode, note = "keyword", KEYWORD_FALLBACK_NOTE
             else:
-                hits = await hybrid_search(
-                    db=db, user_id=current_user.id, query=payload.query, query_embedding=embedding,
-                    top_k=top_k, include_public=payload.include_public,
-                    include_private=payload.include_private,
-                    # Any keyword match counts (the user typed that word); semantic-only
-                    # passages must be as similar as in normal retrieval.
-                    thresholds=Thresholds(similarity=settings.RETRIEVAL_MIN_SIMILARITY, keyword=0.0),
-                    complete_last_term=True,
-                )
+                if mode == "hybrid":
+                    hits = await hybrid_search(
+                        db=db, user_id=current_user.id, query=payload.query, query_embedding=embedding,
+                        top_k=top_k, include_public=payload.include_public,
+                        include_private=payload.include_private,
+                        # Any keyword match counts (the user typed that word); semantic-only
+                        # passages must be as similar as in normal retrieval.
+                        thresholds=Thresholds(similarity=active.min_similarity, keyword=0.0),
+                        complete_last_term=True,
+                    )
+                else:
+                    vec_hits = await query_authorized_chunks(
+                        db=db, user_id=current_user.id, query_embedding=embedding,
+                        n_results=top_k, include_public=payload.include_public,
+                        include_private=payload.include_private,
+                    )
+                    close = [
+                        hit for hit in sorted(vec_hits, key=lambda h: h.distance)
+                        if similarity(hit.distance) >= active.min_similarity
+                    ]
+                    hits = [
+                        HybridHit(
+                            chunk, similarity(chunk.distance), chunk.distance,
+                            rank, None, (), similarity(chunk.distance),
+                        )
+                        for rank, chunk in enumerate(close, start=1)
+                    ]
         if hits is None:
             hits = await _keyword_hits(db, current_user.id, payload, top_k)
         best = _best_per_document(hits, payload.limit)

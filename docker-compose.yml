@@ -103,7 +103,7 @@ services:
     read_only: true
     tmpfs:
       # exec: Kokoro's phonemizer copies libespeak-ng.so to /tmp and loads it from there
-      - /tmp:size=64m,exec,nosuid,nodev
+      - /tmp:size=256m,exec,nosuid,nodev
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

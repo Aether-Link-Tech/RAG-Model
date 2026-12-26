@@ -1,4 +1,5 @@
 // FR-069 admin audit log viewer: GET /api/v1/admin/audit-log (admins only)
+import axios from 'axios';
 import api, { hasStatus } from './api';
 import type {
   AuditEventType,
@@ -10,8 +11,12 @@ import type {
   ChromaDocumentDetail,
   ChromaDocumentsResponse,
   ChromaDocumentTarget,
+  ChromaExportFormat,
+  ChromaExportResult,
   ChromaIntegrityReport,
   ChromaStatus,
+  SearchSettings,
+  SearchSettingsUpdate,
   User,
   UserHealth,
   UserHealthReport,
@@ -261,14 +266,119 @@ export async function bulkDeleteChromaDocuments(
   return data;
 }
 
+const VALID_EXPORT_FORMATS = new Set<ChromaExportFormat>([
+  'original',
+  'csv',
+  'json',
+  'jsonl',
+  'markdown',
+  'xml',
+]);
+
+function readHeader(headers: unknown, name: string): string | null {
+  if (!headers || typeof headers !== 'object') return null;
+  const record = headers as Record<string, unknown> & { get?: (key: string) => unknown };
+  const raw =
+    typeof record.get === 'function'
+      ? record.get(name)
+      : (record[name] ?? record[name.toLowerCase()]);
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  return null;
+}
+
+export function parseContentDispositionFilename(header: string | null): string {
+  if (!header) return '';
+  // RFC 5987: filename*=UTF-8''encoded-name
+  const utf8Match = header.match(/filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\s]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].replace(/^["']|["']$/g, ''));
+    } catch {
+      return utf8Match[1];
+    }
+  }
+  const quotedMatch = header.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch?.[1]) return quotedMatch[1];
+  const bareMatch = header.match(/filename\s*=\s*([^;\s]+)/i);
+  return bareMatch?.[1]?.replace(/^["']|["']$/g, '') ?? '';
+}
+
+function parseHeaderCount(value: string | null, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 export async function bulkDownloadChromaDocuments(
   targets: ChromaDocumentTarget[],
-  format: 'json' | 'jsonl' = 'json',
-): Promise<Blob> {
-  const { data } = await api.post<Blob>(
-    '/admin/chromadb/documents/bulk-download',
-    { targets, format },
-    { responseType: 'blob' },
-  );
+  format: ChromaExportFormat = 'json',
+): Promise<ChromaExportResult> {
+  try {
+    const response = await api.post<Blob>(
+      '/admin/chromadb/documents/bulk-download',
+      { targets, format },
+      { responseType: 'blob' },
+    );
+    const filename = parseContentDispositionFilename(
+      readHeader(response.headers, 'content-disposition'),
+    );
+    const headerFormat = readHeader(response.headers, 'x-export-format');
+    const resolvedFormat =
+      headerFormat && VALID_EXPORT_FORMATS.has(headerFormat as ChromaExportFormat)
+        ? (headerFormat as ChromaExportFormat)
+        : format;
+
+    return {
+      blob: response.data,
+      filename,
+      format: resolvedFormat,
+      documentCount: parseHeaderCount(
+        readHeader(response.headers, 'x-export-document-count'),
+        targets.length,
+      ),
+      chunkCount: parseHeaderCount(readHeader(response.headers, 'x-export-chunk-count'), 0),
+      skippedCount: parseHeaderCount(readHeader(response.headers, 'x-export-skipped-count'), 0),
+    };
+  } catch (error) {
+    // When responseType is 'blob', FastAPI JSON error bodies arrive as Blob instances.
+    // Parse them back into JSON so getErrorMessage(error) can surface response.data.detail.
+    if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+      const blob = error.response.data;
+      if (typeof blob.text === 'function') {
+        try {
+          const text = await blob.text();
+          if (text.trim()) {
+            try {
+              error.response.data = JSON.parse(text);
+            } catch {
+              error.response.data = { detail: text.trim() };
+            }
+          }
+        } catch {
+          // Leave original error intact if reading the blob fails.
+        }
+      }
+    }
+    throw error;
+  }
+}
+
+// ---------- Admin System Settings (/api/v1/admin/settings) ----------
+
+export async function getSearchSettings(): Promise<SearchSettings> {
+  const { data } = await api.get<SearchSettings>('/admin/settings/search');
+  return data;
+}
+
+export async function updateSearchSettings(
+  payload: SearchSettingsUpdate,
+): Promise<SearchSettings> {
+  const { data } = await api.put<SearchSettings>('/admin/settings/search', payload);
+  return data;
+}
+
+export async function resetSearchSettings(): Promise<SearchSettings> {
+  const { data } = await api.post<SearchSettings>('/admin/settings/search/reset');
   return data;
 }

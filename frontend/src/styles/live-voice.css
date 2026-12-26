@@ -1,182 +1,172 @@
-/* Live voice overlay (AL-428), after the Dawn AI orb screen.
-   Glass look: a 30% tint and a light blur keep the app about 70% visible behind the orb;
-   text and buttons sit on small frosted panels so they stay readable on any page. */
+/* Live voice ambient dock (AL-428) — Aether Link Obsidian-Zinc & Indigo-Violet design system.
+   Sits directly above PromptComposer so the chat thread, citations, and input stay interactive. */
 
-.lv-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
+.lv-dock {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto 10px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px 20px;
-  --lv-glass: rgb(10 14 32 / 0.5);
-  --lv-glass-border: rgb(255 255 255 / 0.16);
-  background: radial-gradient(ellipse at center, rgb(10 14 32 / 0.22) 0%, rgb(3 4 10 / 0.34) 75%);
-  -webkit-backdrop-filter: blur(3px) saturate(115%);
-  backdrop-filter: blur(3px) saturate(115%);
-  color: #e2e8f0;
-  user-select: none;
-  animation: lv-fade-in 0.35s ease both;
+  gap: 8px;
+  font-family: var(--font-sans);
+  animation: lv-dock-in var(--duration-base, 180ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
 }
 
-@keyframes lv-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@keyframes lv-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.lv-stage {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
+.lv-pill {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  animation: lv-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
-}
-
-@keyframes lv-rise {
-  from { opacity: 0; transform: translateY(60px) scale(0.9); }
-  to { opacity: 1; transform: none; }
-}
-
-.lv-orb-wrap {
-  position: relative;
-  width: min(110vh, 96vw);
-  height: min(52vh, 70vw);
-  display: grid;
-  place-items: center;
-}
-
-.lv-orb {
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-}
-
-/* No WebGL: a simple glowing sphere that pulses with the level. */
-.lv-orb-fallback {
-  width: min(28vh, 40vw);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  cursor: pointer;
-  background:
-    radial-gradient(circle at 50% 50%, rgb(140 230 255 / 0.95) 0%, rgb(60 120 255 / 0.55) 28%, transparent 60%),
-    conic-gradient(from 0deg, #00f3ff, #9478ff, #f25bd0, #ff9a3c, #00f3ff);
-  box-shadow: 0 0 60px rgb(0 243 255 / 0.35), inset 0 0 40px rgb(0 0 0 / 0.5);
-  transition: transform 60ms linear;
-}
-
-.lv-label {
-  font: 600 13px/1 'Segoe UI', system-ui, sans-serif;
-  letter-spacing: 0.35em;
-  text-transform: uppercase;
-  color: #7dd3fc;
-  text-shadow: 0 0 12px rgb(0 243 255 / 0.6), 0 1px 3px rgb(0 0 0 / 0.9);
-  transition: color 0.3s, text-shadow 0.3s;
-  min-height: 1em;
-  padding: 7px 14px 7px calc(14px + 0.35em);
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 8px 6px 14px;
   border-radius: 999px;
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-strong);
+  background: var(--glass-drawer-bg);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+  backdrop-filter: blur(12px) saturate(115%);
+  box-shadow: 0 8px 24px -8px rgb(9 9 11 / 18%), 0 1px 3px rgb(9 9 11 / 8%);
+  color: var(--text);
 }
 
-.lv-label--thinking,
-.lv-label--transcribing {
-  color: #c4b5fd;
-  text-shadow: 0 0 12px rgb(168 85 247 / 0.7);
+/* 5-bar CSS audio level equalizer (GPU scaleY, updated via rAF) */
+.lv-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 18px;
+  width: 24px;
+  flex-shrink: 0;
 }
 
-.lv-label--speaking {
-  color: #f9a8d4;
-  text-shadow: 0 0 12px rgb(242 91 208 / 0.7);
+.lv-bar {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: scaleY(0.22);
+  transform-origin: center;
+  will-change: transform;
+  transition: background-color var(--duration-fast, 140ms) ease;
 }
 
-.lv-label--error {
-  color: #fca5a5;
-  text-shadow: none;
+.lv-dock[data-state='thinking'] .lv-bar,
+.lv-dock[data-state='transcribing'] .lv-bar {
+  background: var(--beam-stop);
 }
 
-.lv-you {
-  min-height: 1.4em;
-  max-width: min(760px, 88vw);
+.lv-dock[data-state='speaking'] .lv-bar {
+  background: linear-gradient(180deg, var(--beam-start), var(--beam-stop));
+}
+
+.lv-dock[data-state='error'] .lv-bar {
+  background: var(--danger);
+}
+
+.lv-dock[data-muted='true'] .lv-bar {
+  background: var(--muted);
+}
+
+/* Crisp state label */
+.lv-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.lv-status--thinking,
+.lv-status--transcribing {
+  color: var(--beam-stop);
+}
+
+.lv-status--speaking {
+  color: var(--accent-text);
+}
+
+.lv-status--error {
+  color: var(--danger);
+}
+
+.lv-dock[data-muted='true'] .lv-status {
+  color: var(--warn);
+}
+
+.lv-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+/* Single-line truncated transcript / reply / prompt */
+.lv-text {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  text-align: center;
-  font-size: 16px;
-  color: #e2e8f0;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.8);
+  font-size: var(--text-sm, 0.84375rem);
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.lv-reply {
-  max-width: min(760px, 88vw);
-  max-height: 22vh;
-  margin: 0;
-  overflow-y: auto;
-  text-align: center;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.45;
-  color: #e0f2fe;
-  text-shadow: 0 2px 12px rgb(0 0 0 / 0.8);
-  white-space: pre-wrap;
-  scrollbar-width: none;
+.lv-text--active {
+  color: var(--text);
+  font-weight: 500;
 }
 
-/* Frosted panel behind the transcript and the reply, only when there is text */
-.lv-you:not(:empty),
-.lv-reply:not(:empty),
-.lv-error:not(:empty) {
-  padding: 10px 18px;
-  border-radius: 16px;
-  border: 1px solid var(--lv-glass-border);
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  backdrop-filter: blur(14px) saturate(120%);
-}
-
-.lv-reply::-webkit-scrollbar {
-  display: none;
-}
-
-.lv-error {
-  max-width: min(560px, 88vw);
-  margin: 0;
-  text-align: center;
-  font-size: 15px;
-  color: #fecaca;
-}
-
+/* Controls cluster */
 .lv-controls {
-  display: flex;
-  gap: 14px;
-  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .lv-btn {
-  width: 52px;
-  height: 52px;
+  width: 32px;
+  height: 32px;
   border-radius: 999px;
-  border: 1px solid var(--lv-glass-border);
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: #f1f5f9;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 140ms ease, transform 120ms ease, opacity 140ms ease;
+  transition:
+    background-color var(--duration-fast, 140ms) ease,
+    border-color var(--duration-fast, 140ms) ease,
+    color var(--duration-fast, 140ms) ease,
+    transform 100ms ease,
+    opacity var(--duration-fast, 140ms) ease;
 }
 
-.lv-btn:hover:not(:disabled) {
-  background: rgb(30 41 59 / 0.7);
+@media (hover: hover) and (pointer: fine) {
+  .lv-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 
 .lv-btn:active:not(:disabled) {
-  transform: scale(0.94);
+  transform: scale(0.95);
 }
 
 .lv-btn:disabled {
@@ -185,33 +175,147 @@
 }
 
 .lv-btn:focus-visible {
-  outline: 2px solid #7dd3fc;
-  outline-offset: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.lv-btn--on {
-  background: rgb(113 63 18 / 0.6);
-  border-color: rgb(250 204 21 / 0.5);
-  color: #fde68a;
+.lv-btn--muted {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lv-btn--muted:hover:not(:disabled) {
+    background: var(--warn-bg);
+    color: var(--warn);
+    filter: brightness(0.97);
+  }
+}
+
+.lv-btn--stop {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text);
 }
 
 .lv-btn--end {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #fff;
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 
-.lv-btn--end:hover:not(:disabled) {
-  background: #b91c1c;
+@media (hover: hover) and (pointer: fine) {
+  .lv-btn--end:hover:not(:disabled) {
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #ffffff;
+  }
 }
 
-.lv-hint {
-  margin-top: 12px;
-  font-size: 12px;
-  color: #e2e8f0;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgb(10 14 32 / 0.4);
+/* Inline compact notice banner above the pill */
+.lv-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-surface, 10px);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: 0 6px 18px -6px rgb(9 9 11 / 12%);
+  color: var(--text);
+}
+
+.lv-notice--error {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.lv-notice--warning {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+}
+
+.lv-notice--info {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.lv-notice__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.lv-notice--error .lv-notice__icon { color: var(--danger); }
+.lv-notice--warning .lv-notice__icon { color: var(--warn); }
+.lv-notice--info .lv-notice__icon { color: var(--accent-text); }
+
+.lv-notice__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.lv-notice__title {
+  margin: 0;
+  font-size: var(--text-sm, 0.84375rem);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lv-notice__message {
+  margin: 2px 0 0;
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.lv-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.lv-notice__btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-button, 8px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast, 140ms) ease, transform 100ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lv-notice__btn:hover {
+    background: var(--bg-hover);
+  }
+}
+
+.lv-notice__btn:active {
+  transform: scale(0.97);
+}
+
+.lv-notice__btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lv-notice__btn--primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+}
+
+.lv-notice__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* "Live" button in the chat composer */
@@ -219,26 +323,31 @@
   height: 30px;
   padding: 0 10px 0 8px;
   border-radius: 999px;
-  border: 1px solid var(--ws-border-strong);
+  border: 1px solid var(--border-strong);
   background: transparent;
-  color: var(--ws-text-secondary);
+  color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color var(--duration-fast, 140ms) ease,
+    color var(--duration-fast, 140ms) ease,
+    border-color var(--duration-fast, 140ms) ease;
 }
 
-.ws-live-btn:hover:not(:disabled) {
-  background: var(--ws-violet-soft);
-  border-color: var(--ws-violet);
-  color: var(--ws-text);
+@media (hover: hover) and (pointer: fine) {
+  .ws-live-btn:hover:not(:disabled) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text);
+  }
 }
 
 .ws-live-btn:focus-visible {
-  outline: 2px solid var(--ws-violet);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -248,114 +357,25 @@
 }
 
 .ws-live-btn--active {
-  background: var(--ws-violet);
-  border-color: var(--ws-violet);
-  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* ?voicedebug readout */
+.lv-debug {
+  margin: 0;
+  font: 11px/1.4 var(--font-mono);
+  color: var(--text-secondary);
+  padding: 6px 10px;
+  border-radius: var(--radius-badge, 6px);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  white-space: pre-wrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lv-overlay,
-  .lv-stage {
+  .lv-dock {
     animation: none;
-  }
-}
-
-/* ?voicedebug readout: live mic / echo numbers for tuning */
-.lv-debug {
-  position: fixed;
-  left: 12px;
-  bottom: 10px;
-  margin: 0;
-  font: 11px/1.4 ui-monospace, Consolas, monospace;
-  color: #e2e8f0;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: rgb(10 14 32 / 0.6);
-  white-space: pre-wrap;
-  max-width: 60vw;
-}
-
-/* Plain-language problem notices */
-.lv-notice {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  max-width: min(560px, 90vw);
-  margin-top: 6px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid rgb(255 255 255 / 0.12);
-  background: rgb(15 23 42 / 0.72);
-  -webkit-backdrop-filter: blur(16px) saturate(120%);
-  backdrop-filter: blur(16px) saturate(120%);
-  text-align: left;
-  user-select: text;
-}
-
-.lv-notice--fatal {
-  padding: 18px 20px;
-}
-
-.lv-notice--error { border-color: rgb(248 113 113 / 0.5); }
-.lv-notice--warning { border-color: rgb(251 191 36 / 0.5); }
-.lv-notice--info { border-color: rgb(125 211 252 / 0.4); }
-
-.lv-notice__icon { flex: none; margin-top: 2px; }
-.lv-notice--error .lv-notice__icon { color: #f87171; }
-.lv-notice--warning .lv-notice__icon { color: #fbbf24; }
-.lv-notice--info .lv-notice__icon { color: #7dd3fc; }
-
-.lv-notice__title {
-  margin: 0 0 4px;
-  font-size: 15px;
-  font-weight: 700;
-  color: #f8fafc;
-}
-
-.lv-notice__message {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
-  color: #cbd5e1;
-}
-
-.lv-notice__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.lv-notice__btn {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / 0.2);
-  background: transparent;
-  color: #e2e8f0;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.lv-notice__btn:hover { background: rgb(255 255 255 / 0.1); }
-
-.lv-notice__btn--primary {
-  background: #f8fafc;
-  border-color: #f8fafc;
-  color: #0f172a;
-}
-
-.lv-notice__btn--primary:hover { background: #e2e8f0; }
-
-.lv-notice__btn:focus-visible {
-  outline: 2px solid #7dd3fc;
-  outline-offset: 2px;
-}
-
-/* People who ask their system for more contrast or less transparency get the solid dark screen. */
-@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
-  .lv-overlay {
-    background: rgb(3 4 10 / 0.92);
   }
 }

@@ -623,6 +623,7 @@ export default function ChatPage() {
 
       {/* Bottom Composer */}
       <div className="ws-composer-wrap">
+        <LiveVoiceOverlay open={liveOpen} onClose={() => setLiveOpen(false)} ask={askLive} />
         <PromptComposer
           value={input}
           onValueChange={(val) => {
@@ -728,8 +729,6 @@ export default function ChatPage() {
           }}
         />
       )}
-
-      <LiveVoiceOverlay open={liveOpen} onClose={() => setLiveOpen(false)} ask={askLive} />
 
       {/* Quick Upload Modal from Chat Composer */}
       <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Upload Document">

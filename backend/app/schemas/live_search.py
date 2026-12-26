@@ -39,7 +39,7 @@ class LiveSearchHit(BaseModel):
 class LiveSearchResponse(BaseModel):
     query: str
     # "keyword" for short queries, or when meaning-based search is unavailable.
-    mode: Literal["keyword", "hybrid"]
+    mode: Literal["keyword", "hybrid", "semantic"]
     took_ms: float
     results: list[LiveSearchHit]
     message: Optional[str] = None

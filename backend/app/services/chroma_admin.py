@@ -5,11 +5,17 @@ from FastAPI route handlers so the event loop is never blocked.
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import re
 import time
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, time as dt_time, timezone
 from pathlib import Path
 from typing import Any
@@ -25,9 +31,16 @@ from backend.app.schemas.chroma_admin import (
     ChromaDocumentDetailResponse,
     ChromaDocumentItem,
     ChromaDocumentTarget,
+    ChromaExportFormat,
     ChromaIntegrityReportResponse,
     ChromaSampleChunkMeta,
     ChromaStatusResponse,
+)
+from backend.app.services.storage_paths import (
+    StorageVisibility,
+    UnsafeStoragePathError,
+    is_staged_path,
+    resolve_document_file_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,6 +48,45 @@ logger = logging.getLogger(__name__)
 _PRIVATE_NAME_RE = re.compile(r"^user_([0-9a-fA-F]{32})_private$")
 _PREVIEW_MAX_CHARS = 320
 _MISSING_DOC_ID = "__unknown__"
+_RESTRICTED_PRIVATE_REASON = "Restricted: private document belongs to another user"
+_ORIGINAL_UNAVAILABLE_REASON = "Original source file is not available on disk"
+_XML_ILLEGAL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_UNSAFE_FILENAME_CHARS_RE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]+')
+_CSV_HEADERS = [
+    "document_id",
+    "filename",
+    "collection_name",
+    "kind",
+    "owner_email",
+    "owner_name",
+    "created_at",
+    "chunk_index",
+    "chunk_id",
+    "content",
+    "metadata_json",
+]
+
+
+@dataclass(frozen=True)
+class ChromaExportResult:
+    """Structured result for any ChromaDB document export or original-file download."""
+
+    content: bytes | str
+    media_type: str
+    filename: str
+    fmt: str
+    document_count: int
+    chunk_count: int
+    skipped_count: int
+
+
+@dataclass(frozen=True)
+class _StructuredExportContext:
+    exported_at: str
+    stamp: str
+    documents: list[dict[str, Any]]
+    skipped: list[dict[str, Any]]
+    chunk_count: int
 
 
 class ChromaCollectionNotFoundError(LookupError):
@@ -43,6 +95,14 @@ class ChromaCollectionNotFoundError(LookupError):
 
 class ChromaDocumentNotFoundError(LookupError):
     """Raised when a requested document is not found in a ChromaDB collection."""
+
+
+class ChromaOriginalForbiddenError(Exception):
+    """Raised when an admin requests the original file of another user's private document."""
+
+
+class ChromaOriginalNotFoundError(Exception):
+    """Raised when a single-target original source file is missing or unavailable on disk."""
 
 
 def _now_iso() -> str:
@@ -402,6 +462,46 @@ def _fetch_all_collection_entries(col: Any, *, include_documents: bool = False) 
     return all_ids, all_metas, all_docs
 
 
+def _resolve_original_file_status(
+    kind: ChromaCollectionKind | str,
+    owner_user_id: str | None,
+    requesting_user_id: str | None,
+    db_doc: dict[str, Any] | None,
+) -> tuple[bool, str | None, Path | None]:
+    """Check whether the original source file is accessible to `requesting_user_id`.
+
+    Enforces strict privacy for private documents: an admin may only download the
+    original file of public documents or their own private documents.
+    """
+    doc_record = db_doc or {}
+    is_private = kind == "private" or doc_record.get("visibility") == "private"
+    if is_private:
+        norm_owner = _normalize_id_key(owner_user_id)
+        norm_requester = _normalize_id_key(requesting_user_id)
+        if not norm_owner or not norm_requester or norm_owner != norm_requester:
+            return False, _RESTRICTED_PRIVATE_REASON, None
+
+    file_path = doc_record.get("file_path")
+    if not file_path or is_staged_path(file_path):
+        return False, _ORIGINAL_UNAVAILABLE_REASON, None
+
+    raw_visibility = doc_record.get("visibility") or ("public" if kind == "public" else "private")
+    visibility: StorageVisibility = "public" if raw_visibility == "public" else "private"
+    resolved_owner = doc_record.get("user_id") or owner_user_id or ""
+
+    try:
+        resolved_path = resolve_document_file_path(
+            resolved_owner,
+            file_path,
+            visibility=visibility,
+            must_exist=True,
+        )
+    except (UnsafeStoragePathError, FileNotFoundError, ValueError, OSError):
+        return False, _ORIGINAL_UNAVAILABLE_REASON, None
+
+    return True, None, resolved_path
+
+
 def list_chroma_documents(
     *,
     kind: ChromaCollectionKind | None = None,
@@ -412,6 +512,7 @@ def list_chroma_documents(
     after: datetime | None = None,
     user_lookup: dict[str, dict[str, str | None]] | None = None,
     doc_lookup: dict[str, dict[str, Any]] | None = None,
+    requesting_user_id: str | None = None,
 ) -> tuple[list[ChromaDocumentItem], int, int]:
     """Aggregate chunks into documents across public/private collections.
 
@@ -514,6 +615,13 @@ def list_chroma_documents(
             if db_doc.get("status"):
                 merged_meta.setdefault("status", db_doc["status"])
 
+            original_available, original_unavailable_reason, _ = _resolve_original_file_status(
+                col_kind,
+                owner_id,
+                requesting_user_id,
+                db_doc,
+            )
+
             items.append(
                 ChromaDocumentItem(
                     document_id=doc_id,
@@ -527,6 +635,8 @@ def list_chroma_documents(
                     chunk_count=bucket["count"],
                     created_at=created_at,
                     metadata=merged_meta,
+                    original_available=original_available,
+                    original_unavailable_reason=original_unavailable_reason,
                 )
             )
 
@@ -546,6 +656,7 @@ def get_chroma_document_detail(
     *,
     user_lookup: dict[str, dict[str, str | None]] | None = None,
     doc_lookup: dict[str, dict[str, Any]] | None = None,
+    requesting_user_id: str | None = None,
 ) -> ChromaDocumentDetailResponse:
     """Return every chunk (full unredacted text + metadata) for a single document."""
     client = get_chroma_client()
@@ -623,6 +734,13 @@ def get_chroma_document_detail(
     if db_doc.get("status"):
         merged_meta.setdefault("status", db_doc["status"])
 
+    original_available, original_unavailable_reason, _ = _resolve_original_file_status(
+        col_kind,
+        owner_id,
+        requesting_user_id,
+        db_doc,
+    )
+
     return ChromaDocumentDetailResponse(
         document_id=document_id,
         filename=filename,
@@ -635,6 +753,8 @@ def get_chroma_document_detail(
         chunk_count=len(chunks),
         created_at=created_at,
         metadata=merged_meta,
+        original_available=original_available,
+        original_unavailable_reason=original_unavailable_reason,
         chunks=chunks,
     )
 
@@ -662,7 +782,22 @@ def delete_chroma_documents(targets: list[ChromaDocumentTarget]) -> ChromaAction
     for target in targets:
         try:
             col = _get_collection_or_raise(client, target.collection_name)
-            if target.document_id == _MISSING_DOC_ID:
+            if target.chunk_ids is not None:
+                raw = col.get(ids=target.chunk_ids, include=[])
+                existing_ids = [str(cid) for cid in (raw.get("ids") or [])]
+                if existing_ids:
+                    col.delete(ids=existing_ids)
+                    deleted_chunks += len(existing_ids)
+                    deleted_docs += 1
+                else:
+                    errors.append(
+                        {
+                            "collection_name": target.collection_name,
+                            "document_id": target.document_id,
+                            "error": "No matching chunks found.",
+                        }
+                    )
+            elif target.document_id == _MISSING_DOC_ID:
                 ids, metas, _ = _fetch_all_collection_entries(col, include_documents=False)
                 match_ids = [cid for cid, m in zip(ids, metas) if not m.get("document_id")]
                 if match_ids:
@@ -711,18 +846,424 @@ def delete_chroma_documents(targets: list[ChromaDocumentTarget]) -> ChromaAction
     )
 
 
+def _sanitize_download_filename(raw: str | None, *, fallback: str) -> str:
+    """Produce a safe single-segment filename suitable for downloads and ZIP entries."""
+    candidate = Path(str(raw or "")).name.strip()
+    candidate = _UNSAFE_FILENAME_CHARS_RE.sub("_", candidate).strip(" .")
+    if not candidate or candidate in {".", ".."}:
+        return fallback
+    return candidate[:200]
+
+
+def _allocate_unique_archive_name(desired: str, used_lower: set[str]) -> str:
+    """Return a case-insensitively unique filename for a ZIP archive entry."""
+    if desired.lower() not in used_lower:
+        used_lower.add(desired.lower())
+        return desired
+    path = Path(desired)
+    stem = path.stem or "document"
+    suffix = path.suffix
+    counter = 2
+    while True:
+        candidate = f"{stem}_{counter}{suffix}"
+        if candidate.lower() not in used_lower:
+            used_lower.add(candidate.lower())
+            return candidate
+        counter += 1
+
+
+def _clean_xml_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return _XML_ILLEGAL_CHARS_RE.sub("", str(value))
+
+
+def _format_json_export(ctx: _StructuredExportContext) -> ChromaExportResult:
+    payload = json.dumps(
+        {
+            "exported_at": ctx.exported_at,
+            "format": "json",
+            "embeddings_included": False,
+            "document_count": len(ctx.documents),
+            "chunk_count": ctx.chunk_count,
+            "skipped_count": len(ctx.skipped),
+            "skipped": ctx.skipped,
+            "documents": ctx.documents,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    return ChromaExportResult(
+        content=payload,
+        media_type="application/json",
+        filename=f"chromadb-export-{ctx.stamp}.json",
+        fmt="json",
+        document_count=len(ctx.documents),
+        chunk_count=ctx.chunk_count,
+        skipped_count=len(ctx.skipped),
+    )
+
+
+def _format_jsonl_export(ctx: _StructuredExportContext) -> ChromaExportResult:
+    lines = [
+        json.dumps({**item, "embeddings_included": False}, ensure_ascii=False)
+        for item in ctx.documents
+    ]
+    return ChromaExportResult(
+        content="\n".join(lines),
+        media_type="application/x-ndjson",
+        filename=f"chromadb-export-{ctx.stamp}.jsonl",
+        fmt="jsonl",
+        document_count=len(ctx.documents),
+        chunk_count=ctx.chunk_count,
+        skipped_count=len(ctx.skipped),
+    )
+
+
+def _format_csv_export(ctx: _StructuredExportContext) -> ChromaExportResult:
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(_CSV_HEADERS)
+    for doc in ctx.documents:
+        for chunk in doc.get("chunks") or []:
+            writer.writerow(
+                [
+                    doc.get("document_id") or "",
+                    doc.get("filename") or "",
+                    doc.get("collection_name") or "",
+                    doc.get("kind") or "",
+                    doc.get("owner_email") or "",
+                    doc.get("owner_name") or "",
+                    doc.get("created_at") or "",
+                    "" if chunk.get("chunk_index") is None else chunk.get("chunk_index"),
+                    chunk.get("chunk_id") or "",
+                    chunk.get("content") or "",
+                    json.dumps(chunk.get("metadata") or {}, ensure_ascii=False, sort_keys=True),
+                ]
+            )
+    return ChromaExportResult(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        filename=f"chromadb-export-{ctx.stamp}.csv",
+        fmt="csv",
+        document_count=len(ctx.documents),
+        chunk_count=ctx.chunk_count,
+        skipped_count=len(ctx.skipped),
+    )
+
+
+def _format_markdown_export(ctx: _StructuredExportContext) -> ChromaExportResult:
+    lines: list[str] = [
+        "# ChromaDB Export",
+        "",
+        f"- **Exported at:** {ctx.exported_at}",
+        f"- **Documents:** {len(ctx.documents)}",
+        f"- **Chunks:** {ctx.chunk_count}",
+        f"- **Skipped:** {len(ctx.skipped)}",
+        "- **Embeddings:** Omitted (raw vector embeddings are not included in structured exports)",
+        "",
+    ]
+
+    if ctx.skipped:
+        lines.append("## Skipped Targets")
+        lines.append("")
+        for item in ctx.skipped:
+            lines.append(
+                f"- `{item.get('collection_name')}` / `{item.get('document_id')}`: {item.get('reason')}"
+            )
+        lines.append("")
+
+    for doc in ctx.documents:
+        title = doc.get("filename") or doc.get("document_id") or "Untitled Document"
+        owner_parts = [p for p in (doc.get("owner_name"), doc.get("owner_email")) if p]
+        owner_display = " / ".join(owner_parts) if owner_parts else (doc.get("owner_user_id") or "Unknown")
+        lines.extend(
+            [
+                f"## {title}",
+                "",
+                f"- **Document ID:** `{doc.get('document_id')}`",
+                f"- **Collection:** `{doc.get('collection_name')}` ({doc.get('kind')})",
+                f"- **Owner:** {owner_display}",
+                f"- **Created at:** {doc.get('created_at') or 'Unknown'}",
+                f"- **Chunk count:** {doc.get('chunk_count', 0)}",
+                "",
+            ]
+        )
+        for idx, chunk in enumerate(doc.get("chunks") or []):
+            chunk_idx = chunk.get("chunk_index")
+            label = chunk_idx if chunk_idx is not None else idx
+            lines.append(f"### Chunk {label} (`{chunk.get('chunk_id')}`)")
+            lines.append("")
+            lines.append(chunk.get("content") or "")
+            lines.append("")
+
+    return ChromaExportResult(
+        content="\n".join(lines).rstrip() + "\n",
+        media_type="text/markdown; charset=utf-8",
+        filename=f"chromadb-export-{ctx.stamp}.md",
+        fmt="markdown",
+        document_count=len(ctx.documents),
+        chunk_count=ctx.chunk_count,
+        skipped_count=len(ctx.skipped),
+    )
+
+
+def _format_xml_export(ctx: _StructuredExportContext) -> ChromaExportResult:
+    root = ET.Element(
+        "chromadb_export",
+        {
+            "exported_at": ctx.exported_at,
+            "embeddings_included": "false",
+            "document_count": str(len(ctx.documents)),
+            "chunk_count": str(ctx.chunk_count),
+            "skipped_count": str(len(ctx.skipped)),
+        },
+    )
+
+    docs_el = ET.SubElement(root, "documents")
+    for doc in ctx.documents:
+        doc_el = ET.SubElement(
+            docs_el,
+            "document",
+            {
+                "document_id": _clean_xml_text(doc.get("document_id")),
+                "collection_name": _clean_xml_text(doc.get("collection_name")),
+                "kind": _clean_xml_text(doc.get("kind")),
+            },
+        )
+        for field_name in ("filename", "owner_user_id", "owner_email", "owner_name", "created_at"):
+            field_el = ET.SubElement(doc_el, field_name)
+            field_el.text = _clean_xml_text(doc.get(field_name))
+        chunks_el = ET.SubElement(doc_el, "chunks", {"count": str(len(doc.get("chunks") or []))})
+        for chunk in doc.get("chunks") or []:
+            attrs = {"chunk_id": _clean_xml_text(chunk.get("chunk_id"))}
+            if chunk.get("chunk_index") is not None:
+                attrs["chunk_index"] = str(chunk["chunk_index"])
+            chunk_el = ET.SubElement(chunks_el, "chunk", attrs)
+            content_el = ET.SubElement(chunk_el, "content")
+            content_el.text = _clean_xml_text(chunk.get("content"))
+            meta_el = ET.SubElement(chunk_el, "metadata")
+            meta_el.text = _clean_xml_text(
+                json.dumps(chunk.get("metadata") or {}, ensure_ascii=False, sort_keys=True)
+            )
+
+    skipped_el = ET.SubElement(root, "skipped")
+    for item in ctx.skipped:
+        skip_item = ET.SubElement(
+            skipped_el,
+            "item",
+            {
+                "collection_name": _clean_xml_text(item.get("collection_name")),
+                "document_id": _clean_xml_text(item.get("document_id")),
+            },
+        )
+        reason_el = ET.SubElement(skip_item, "reason")
+        reason_el.text = _clean_xml_text(item.get("reason"))
+
+    ET.indent(root, space="  ")
+    xml_payload = ET.tostring(root, encoding="unicode", xml_declaration=True)
+    return ChromaExportResult(
+        content=xml_payload,
+        media_type="application/xml; charset=utf-8",
+        filename=f"chromadb-export-{ctx.stamp}.xml",
+        fmt="xml",
+        document_count=len(ctx.documents),
+        chunk_count=ctx.chunk_count,
+        skipped_count=len(ctx.skipped),
+    )
+
+
+_STRUCTURED_FORMATTERS: dict[str, Callable[[_StructuredExportContext], ChromaExportResult]] = {
+    "json": _format_json_export,
+    "jsonl": _format_jsonl_export,
+    "csv": _format_csv_export,
+    "markdown": _format_markdown_export,
+    "xml": _format_xml_export,
+}
+
+
+def _export_original_files(
+    targets: list[ChromaDocumentTarget],
+    *,
+    user_lookup: dict[str, dict[str, str | None]] | None,
+    doc_lookup: dict[str, dict[str, Any]] | None,
+    requesting_user_id: str | None,
+    exported_at: str,
+    stamp: str,
+) -> ChromaExportResult:
+    db_docs = doc_lookup or {}
+    single_target = len(targets) == 1
+
+    if single_target:
+        target = targets[0]
+        try:
+            detail = get_chroma_document_detail(
+                target.collection_name,
+                target.document_id,
+                user_lookup=user_lookup,
+                doc_lookup=doc_lookup,
+                requesting_user_id=requesting_user_id,
+            )
+        except (ChromaCollectionNotFoundError, ChromaDocumentNotFoundError) as exc:
+            raise ChromaOriginalNotFoundError(str(exc)) from exc
+
+        db_doc = db_docs.get(_normalize_id_key(target.document_id) or "", {})
+        available, reason, resolved_path = _resolve_original_file_status(
+            detail.kind,
+            detail.owner_user_id,
+            requesting_user_id,
+            db_doc,
+        )
+        if not available or resolved_path is None:
+            if reason == _RESTRICTED_PRIVATE_REASON:
+                raise ChromaOriginalForbiddenError(reason)
+            raise ChromaOriginalNotFoundError(reason or _ORIGINAL_UNAVAILABLE_REASON)
+
+        try:
+            file_bytes = resolved_path.read_bytes()
+        except OSError as exc:
+            raise ChromaOriginalNotFoundError(_ORIGINAL_UNAVAILABLE_REASON) from exc
+
+        safe_name = _sanitize_download_filename(
+            detail.filename or resolved_path.name,
+            fallback=f"{target.document_id}.bin",
+        )
+        mime_type = str(db_doc.get("mime_type") or "application/octet-stream")
+        return ChromaExportResult(
+            content=file_bytes,
+            media_type=mime_type,
+            filename=safe_name,
+            fmt="original",
+            document_count=1,
+            chunk_count=0,
+            skipped_count=0,
+        )
+
+    included: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    used_names: set[str] = set()
+    zip_buffer = io.BytesIO()
+
+    with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for target in targets:
+            db_doc = db_docs.get(_normalize_id_key(target.document_id) or "", {})
+            try:
+                detail = get_chroma_document_detail(
+                    target.collection_name,
+                    target.document_id,
+                    user_lookup=user_lookup,
+                    doc_lookup=doc_lookup,
+                    requesting_user_id=requesting_user_id,
+                )
+            except (ChromaCollectionNotFoundError, ChromaDocumentNotFoundError) as exc:
+                skipped.append(
+                    {
+                        "document_id": target.document_id,
+                        "collection_name": target.collection_name,
+                        "filename": db_doc.get("filename"),
+                        "reason": str(exc),
+                    }
+                )
+                continue
+
+            available, reason, resolved_path = _resolve_original_file_status(
+                detail.kind,
+                detail.owner_user_id,
+                requesting_user_id,
+                db_doc,
+            )
+            if not available or resolved_path is None:
+                skipped.append(
+                    {
+                        "document_id": target.document_id,
+                        "collection_name": target.collection_name,
+                        "filename": detail.filename,
+                        "reason": reason or _ORIGINAL_UNAVAILABLE_REASON,
+                    }
+                )
+                continue
+
+            try:
+                file_bytes = resolved_path.read_bytes()
+            except OSError:
+                skipped.append(
+                    {
+                        "document_id": target.document_id,
+                        "collection_name": target.collection_name,
+                        "filename": detail.filename,
+                        "reason": _ORIGINAL_UNAVAILABLE_REASON,
+                    }
+                )
+                continue
+
+            safe_name = _sanitize_download_filename(
+                detail.filename or resolved_path.name,
+                fallback=f"{target.document_id}.bin",
+            )
+            unique_name = _allocate_unique_archive_name(safe_name, used_names)
+            archive_path = f"files/{unique_name}"
+            archive.writestr(archive_path, file_bytes)
+            included.append(
+                {
+                    "document_id": target.document_id,
+                    "collection_name": target.collection_name,
+                    "filename": detail.filename or safe_name,
+                    "archive_path": archive_path,
+                    "size_bytes": len(file_bytes),
+                    "mime_type": str(db_doc.get("mime_type") or "application/octet-stream"),
+                }
+            )
+
+        manifest = {
+            "exported_at": exported_at,
+            "format": "original",
+            "requested_count": len(targets),
+            "included_count": len(included),
+            "skipped_count": len(skipped),
+            "included": included,
+            "skipped": skipped,
+        }
+        archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    return ChromaExportResult(
+        content=zip_buffer.getvalue(),
+        media_type="application/zip",
+        filename=f"chromadb-originals-{stamp}.zip",
+        fmt="original",
+        document_count=len(included),
+        chunk_count=0,
+        skipped_count=len(skipped),
+    )
+
+
 def export_chroma_documents(
     targets: list[ChromaDocumentTarget],
     *,
-    fmt: str = "json",
+    fmt: ChromaExportFormat | str = "json",
     user_lookup: dict[str, dict[str, str | None]] | None = None,
     doc_lookup: dict[str, dict[str, Any]] | None = None,
-) -> tuple[str, str, str]:
-    """Export one or more documents (with full chunk text & metadata) as JSON or JSONL.
+    requesting_user_id: str | None = None,
+) -> ChromaExportResult:
+    """Export one or more documents in structured formats or as original source files."""
+    exported_at = _now_iso()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
-    Returns (payload_str, media_type, filename).
-    """
+    if fmt == "original":
+        return _export_original_files(
+            targets,
+            user_lookup=user_lookup,
+            doc_lookup=doc_lookup,
+            requesting_user_id=requesting_user_id,
+            exported_at=exported_at,
+            stamp=stamp,
+        )
+
+    formatter = _STRUCTURED_FORMATTERS.get(fmt)
+    if formatter is None:
+        raise ValueError(f"Unsupported export format: {fmt!r}")
+
     exported: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     for target in targets:
         try:
             detail = get_chroma_document_detail(
@@ -730,28 +1271,42 @@ def export_chroma_documents(
                 target.document_id,
                 user_lookup=user_lookup,
                 doc_lookup=doc_lookup,
+                requesting_user_id=requesting_user_id,
             )
+            if target.chunk_ids is not None:
+                wanted = set(target.chunk_ids)
+                filtered_chunks = [c for c in detail.chunks if c.chunk_id in wanted]
+                if not filtered_chunks:
+                    skipped.append(
+                        {
+                            "collection_name": target.collection_name,
+                            "document_id": target.document_id,
+                            "reason": "No matching chunks found",
+                        }
+                    )
+                    continue
+                detail = detail.model_copy(
+                    update={"chunks": filtered_chunks, "chunk_count": len(filtered_chunks)}
+                )
             exported.append(detail.model_dump())
-        except ChromaDocumentNotFoundError:
-            continue
-        except ChromaCollectionNotFoundError:
-            continue
+        except (ChromaDocumentNotFoundError, ChromaCollectionNotFoundError) as exc:
+            skipped.append(
+                {
+                    "collection_name": target.collection_name,
+                    "document_id": target.document_id,
+                    "reason": str(exc),
+                }
+            )
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    if fmt == "jsonl":
-        lines = [json.dumps(item, ensure_ascii=False) for item in exported]
-        return "\n".join(lines), "application/x-ndjson", f"chromadb-export-{stamp}.jsonl"
-
-    payload = json.dumps(
-        {
-            "exported_at": _now_iso(),
-            "document_count": len(exported),
-            "documents": exported,
-        },
-        ensure_ascii=False,
-        indent=2,
+    total_chunks = sum(len(doc.get("chunks") or []) for doc in exported)
+    ctx = _StructuredExportContext(
+        exported_at=exported_at,
+        stamp=stamp,
+        documents=exported,
+        skipped=skipped,
+        chunk_count=total_chunks,
     )
-    return payload, "application/json", f"chromadb-export-{stamp}.json"
+    return formatter(ctx)
 
 
 def get_latest_integrity_report() -> ChromaIntegrityReportResponse:

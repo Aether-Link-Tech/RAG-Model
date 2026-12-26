@@ -57,7 +57,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Retry-After", "Content-Disposition"],
+    expose_headers=[
+        "Retry-After",
+        "Content-Disposition",
+        "X-Export-Format",
+        "X-Export-Document-Count",
+        "X-Export-Chunk-Count",
+        "X-Export-Skipped-Count",
+    ],
 )
 
 

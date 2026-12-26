@@ -94,7 +94,10 @@ def health() -> dict:
 
 def _run_transcribe(audio_path: str, language: Optional[str], task: str) -> dict:
     start = time.perf_counter()
-    with _stt_lock:
+    acquired = _stt_lock.acquire(timeout=10.0)
+    if not acquired:
+        raise HTTPException(status_code=503, detail="Transcription service is busy; please try again")
+    try:
         segments, info = stt_model.transcribe(
             audio_path,
             language=language,
@@ -107,6 +110,8 @@ def _run_transcribe(audio_path: str, language: Optional[str], task: str) -> dict
             {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
             for s in segments                     # the generator does the decoding work here
         ]
+    finally:
+        _stt_lock.release()
     return {
         "text": " ".join(item["text"] for item in items).strip(),
         "language": info.language,
@@ -133,18 +138,24 @@ async def transcribe(
         raise HTTPException(status_code=413, detail="Audio file is too large")
 
     suffix = os.path.splitext(os.path.basename(file.filename or ""))[1][:8] or ".wav"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(data)
-        tmp_path = tmp.name
+    tmp_path: Optional[str] = None
     try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp_path = tmp.name
+            tmp.write(data)
         return await run_in_threadpool(_run_transcribe, tmp_path, language or None, task)
+    except HTTPException:
+        raise
+    except OSError:
+        raise HTTPException(status_code=507, detail="Temporary storage is full; please try again")
     except Exception:
         raise HTTPException(status_code=422, detail="Could not decode or transcribe the audio")
     finally:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
+        if tmp_path is not None:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- text to speech

@@ -32,7 +32,7 @@ vi.mock('../../hooks/useLiveVoice', () => ({
 // imported after the mock
 const { LiveVoiceOverlay } = await import('./LiveVoiceOverlay');
 
-function renderOverlay(onClose = vi.fn()) {
+function renderBar(onClose = vi.fn()) {
   render(
     <MemoryRouter initialEntries={['/chat']}>
       <Routes>
@@ -44,21 +44,22 @@ function renderOverlay(onClose = vi.fn()) {
   return onClose;
 }
 
-describe('LiveVoiceOverlay notices', () => {
+describe('LiveVoiceOverlay ambient bar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     current = { ...live };
   });
 
-  it('starts the session when opened and invites you to talk', () => {
-    renderOverlay();
+  it('starts the session when opened and renders non-blockingly with a listening prompt', () => {
+    renderBar();
     expect(live.start).toHaveBeenCalled();
+    expect(screen.getByRole('region', { name: /live voice conversation/i })).toBeInTheDocument();
     expect(screen.getByText(/just start talking/i)).toBeInTheDocument();
   });
 
   it('a blocked microphone shows what to do, and Try again restarts', async () => {
     current = { ...live, state: 'error', notice: Notices.micProblem(Object.assign(new Error(), { name: 'NotAllowedError' })) };
-    renderOverlay();
+    renderBar();
     expect(screen.getByRole('alert')).toHaveTextContent(/microphone access is blocked/i);
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(live.retry).toHaveBeenCalled();
@@ -66,7 +67,7 @@ describe('LiveVoiceOverlay notices', () => {
 
   it('Type instead closes live voice', async () => {
     current = { ...live, state: 'error', notice: Notices.micDisconnected() };
-    const onClose = renderOverlay();
+    const onClose = renderBar();
     await userEvent.click(screen.getByRole('button', { name: 'Type instead' }));
     expect(onClose).toHaveBeenCalled();
     expect(live.stop).toHaveBeenCalled();
@@ -74,31 +75,70 @@ describe('LiveVoiceOverlay notices', () => {
 
   it('signed out offers Sign in again, which goes to the login page', async () => {
     current = { ...live, state: 'error', notice: Notices.sessionExpired() };
-    renderOverlay();
+    renderBar();
     await userEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
     expect(screen.getByText('login page')).toBeInTheDocument();
   });
 
-  it('a non-fatal notice shows next to the conversation and can be dismissed', async () => {
+  it('a non-fatal notice shows above the pill alongside the transcript and can be dismissed', async () => {
     const notice = Notices.answerFailed(500, 'The AI assistant has reached its daily usage limit, so it cannot answer right now. Please try again later.');
     current = { ...live, youText: 'Tell me about Provenics', notice };
-    renderOverlay();
+    renderBar();
     expect(screen.getByText(/Tell me about Provenics/)).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(/daily limit/i);
     await userEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(live.dismissNotice).toHaveBeenCalled();
   });
 
-  it('when the browser paused the sound, any click resumes it', async () => {
+  it('when the browser paused the sound, clicking the bar resumes it', async () => {
     current = { ...live, notice: Notices.audioPaused() };
-    renderOverlay();
-    await userEvent.click(screen.getByRole('dialog'));
+    renderBar();
+    await userEvent.click(screen.getByRole('region', { name: /live voice conversation/i }));
     expect(live.resumeAudio).toHaveBeenCalled();
   });
 
   it('tells you when the microphone is off', () => {
     current = { ...live, muted: true };
-    renderOverlay();
+    renderBar();
     expect(screen.getByText(/microphone is off/i)).toBeInTheDocument();
+    expect(screen.getByText('Mic off')).toBeInTheDocument();
+  });
+
+  it('shows the Stop button only when busy', async () => {
+    current = { ...live, state: 'listening' };
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <LiveVoiceOverlay open onClose={vi.fn()} ask={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('button', { name: 'Stop the answer' })).not.toBeInTheDocument();
+
+    current = { ...live, state: 'speaking', replyText: 'Here is the summary.' };
+    rerender(
+      <MemoryRouter initialEntries={['/chat']}>
+        <LiveVoiceOverlay open onClose={vi.fn()} ask={vi.fn()} />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Stop the answer' }));
+    expect(live.interrupt).toHaveBeenCalled();
+  });
+
+  it('closes on Escape when no modal dialog is open', async () => {
+    const onClose = renderBar();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalled();
+    expect(live.stop).toHaveBeenCalled();
+  });
+
+  it('does not close on Escape when an aria-modal dialog is open', async () => {
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <div role="dialog" aria-modal="true" aria-label="Cited Sources" />
+        <LiveVoiceOverlay open onClose={onClose} ask={vi.fn()} />
+      </MemoryRouter>,
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

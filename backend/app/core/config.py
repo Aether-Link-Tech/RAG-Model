@@ -294,7 +294,7 @@ class Settings(BaseConfig):
     UPLOAD_BATCH_MAX_FILES: int = int(os.getenv("UPLOAD_BATCH_MAX_FILES", "10"))
     MAX_USER_STORAGE_BYTES: int = int(os.getenv("MAX_USER_STORAGE_BYTES", str(1024 * 1024 * 1024)))
     # Per-user upload rate limits, answered with HTTP 429 + Retry-After (0 turns a limit off).
-    UPLOAD_RATE_MAX_FILES: int = int(os.getenv("UPLOAD_RATE_MAX_FILES", "20"))
+    UPLOAD_RATE_MAX_FILES: int = int(os.getenv("UPLOAD_RATE_MAX_FILES", "100"))
     UPLOAD_RATE_FILES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_FILES_WINDOW_MINUTES", "10"))
     UPLOAD_RATE_MAX_BYTES: int = int(os.getenv("UPLOAD_RATE_MAX_BYTES", str(2 * 1024 * 1024 * 1024)))
     UPLOAD_RATE_BYTES_WINDOW_MINUTES: int = int(os.getenv("UPLOAD_RATE_BYTES_WINDOW_MINUTES", "60"))

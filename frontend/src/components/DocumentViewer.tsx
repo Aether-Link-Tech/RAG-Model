@@ -3,6 +3,9 @@ import { ArrowLeft, CircleAlert, Download, FileText } from 'lucide-react';
 import PdfViewer from './PdfViewer';
 import TxtViewer from './TxtViewer';
 import ImageViewer from './ImageViewer';
+import DocxViewer from './DocxViewer';
+import XlsxViewer from './XlsxViewer';
+import PptxViewer from './PptxViewer';
 import Button from './Button';
 import { useToast } from './Toast';
 import { downloadDocument } from '../services/documentService';
@@ -41,7 +44,15 @@ export default function DocumentViewer({
   const resolvedMime = (mimeType || doc?.mime_type || '').toLowerCase();
   const ext = doc ? extensionOf(doc.filename) : '';
   const isPdf = resolvedMime === 'application/pdf' || ext === '.pdf';
-  const isTxt = resolvedMime === 'text/plain' || ext === '.txt';
+  const isTxt =
+    resolvedMime === 'text/plain' ||
+    resolvedMime === 'text/markdown' ||
+    resolvedMime === 'text/csv' ||
+    resolvedMime === 'application/xml' ||
+    ext === '.txt' ||
+    ext === '.md' ||
+    ext === '.csv' ||
+    ext === '.xml';
   const isImage =
     resolvedMime === 'image/png' ||
     resolvedMime === 'image/jpeg' ||
@@ -51,18 +62,30 @@ export default function DocumentViewer({
   const isDocx =
     resolvedMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
     ext === '.docx';
+  const isXlsx =
+    resolvedMime === 'application/vnd.ms-excel' ||
+    resolvedMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    ext === '.xls' ||
+    ext === '.xlsx';
+  const isPptx =
+    resolvedMime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    ext === '.pptx';
 
   const badgeLabel = isPdf
     ? 'PDF'
     : isTxt
-      ? 'TXT'
+      ? ext ? ext.slice(1).toUpperCase() : 'TXT'
       : isImage
         ? ext === '.png' || resolvedMime === 'image/png'
           ? 'PNG'
           : 'JPG'
         : isDocx
           ? 'DOCX'
-          : null;
+          : isXlsx
+            ? ext === '.xls' ? 'XLS' : 'XLSX'
+            : isPptx
+              ? 'PPTX'
+              : null;
 
   async function handleDownload() {
     if (!doc) return;
@@ -147,32 +170,16 @@ export default function DocumentViewer({
           mimeType={resolvedMime || (ext === '.png' ? 'image/png' : 'image/jpeg')}
           filename={doc?.filename ?? 'image'}
         />
-      ) : isDocx && doc ? (
-        <div className="doc-viewer__state" data-testid="docx-preview">
-          <FileText size={28} aria-hidden="true" />
-          <p>
-            Rich inline rendering for Word (<strong>.docx</strong>) files is not yet enabled. Download the file to view its full formatting, or ask questions about it in Chat.
-          </p>
-          <div className="doc-viewer__state-actions">
-            {doc.is_owner && (
-              <Button
-                variant="primary"
-                onClick={() => void handleDownload()}
-                loading={downloading}
-                loadingText="Downloading"
-              >
-                <Download size={15} /> Download DOCX
-              </Button>
-            )}
-            <Button variant="ghost" onClick={onBack}>
-              Go back
-            </Button>
-          </div>
-        </div>
+      ) : data && isDocx ? (
+        <DocxViewer data={data} filename={doc?.filename ?? 'document.docx'} />
+      ) : data && isXlsx ? (
+        <XlsxViewer data={data} filename={doc?.filename ?? 'spreadsheet.xlsx'} />
+      ) : data && isPptx ? (
+        <PptxViewer data={data} filename={doc?.filename ?? 'presentation.pptx'} />
       ) : (
         <div className="doc-viewer__state doc-viewer__state--error" role="alert">
           <CircleAlert size={22} aria-hidden="true" />
-          <p>Inline viewing is supported for PDF, TXT, PNG, JPG, and DOCX files.</p>
+          <p>Inline viewing is supported for PDF, TXT, MD, CSV, XML, PNG, JPG, DOCX, XLS/XLSX, and PPTX files.</p>
           <Button variant="ghost" onClick={onBack}>
             Go back
           </Button>

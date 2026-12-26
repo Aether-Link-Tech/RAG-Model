@@ -269,8 +269,10 @@ async function sendPdfToRag(item, btn) {
     btn.textContent = await uploadPdfItem(item, collectionSelect.value);
   } catch (err) {
     btn.textContent = "Retry";
+    btn.title = err.message;
     btn.disabled = false;
     ragStatusEl.textContent = err.message;
+    statusEl.textContent = err.message;
   }
 }
 

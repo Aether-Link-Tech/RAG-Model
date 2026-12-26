@@ -126,6 +126,7 @@ ALLOWED_MIME_TYPES = {
     ".xml": "application/xml",
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     # FR-084 / AL-344: images are read with OCR inside the parser sandbox.
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -142,6 +143,9 @@ VIEWABLE_MIME_TYPES = frozenset(
         "image/png",
         "image/jpeg",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     }
 )
 
@@ -276,27 +280,35 @@ async def _validate_file_magic_bytes(file: UploadFile, suffix: str) -> None:
             except UnicodeDecodeError:
                 detected_mime = "application/octet-stream"
 
-    if suffix == ".docx":
+    if suffix in {".docx", ".xlsx", ".pptx"}:
+        ooxml_markers = {
+            ".docx": "word/document.xml",
+            ".xlsx": "xl/workbook.xml",
+            ".pptx": "ppt/presentation.xml",
+        }
         try:
             await file.seek(0)
             with zipfile.ZipFile(file.file) as archive:
                 entries = set(archive.namelist())
-            is_docx = "[Content_Types].xml" in entries and "word/document.xml" in entries
+            is_ooxml = "[Content_Types].xml" in entries and ooxml_markers[suffix] in entries
         except (OSError, zipfile.BadZipFile):
-            is_docx = False
+            is_ooxml = False
         finally:
             await file.seek(0)
-        if detected_mime in {"application/zip", expected_mime} and is_docx:
+        if detected_mime in {"application/zip", expected_mime} and is_ooxml:
             detected_mime = expected_mime
 
-    if suffix == ".txt":
+    if suffix == ".xls" and header.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        detected_mime = expected_mime
+
+    if suffix in {".txt", ".md", ".csv", ".xml"}:
         if b"\x00" in header:
             detected_mime = "application/octet-stream"
         try:
             codecs.getincrementaldecoder("utf-8")().decode(header, final=False)
         except UnicodeDecodeError:
             detected_mime = "application/octet-stream"
-        if detected_mime.startswith("text/"):
+        if detected_mime.startswith("text/") or detected_mime in {"application/xml", expected_mime}:
             detected_mime = expected_mime
 
     if detected_mime != expected_mime:

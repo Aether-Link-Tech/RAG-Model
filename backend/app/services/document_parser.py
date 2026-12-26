@@ -35,11 +35,28 @@ logger = logging.getLogger(__name__)
 # Images (FR-084 / AL-344) have no text layer: their text comes from OCR in layout mode.
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 IMAGE_MIME_TYPES = {"image/png", "image/jpeg"}
-SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx", *IMAGE_EXTENSIONS}
+SUPPORTED_EXTENSIONS = {
+    ".txt",
+    ".md",
+    ".csv",
+    ".xml",
+    ".pdf",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".pptx",
+    *IMAGE_EXTENSIONS,
+}
 SUPPORTED_MIME_TYPES = {
     "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/xml",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     *IMAGE_MIME_TYPES,
 }
 UNSUPPORTED_MESSAGE = "Only PDF, DOCX, TXT, PNG and JPG files can be indexed"

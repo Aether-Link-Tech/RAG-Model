@@ -161,24 +161,30 @@ describe('landing page', () => {
     expect(within(stackRegion).queryByText(/react bits/i)).not.toBeInTheDocument();
   });
 
+  it('starts a question when a published document is clicked', async () => {
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'library.txt' }));
+    expect(screen.getByLabelText(/ask a question/i)).toHaveValue('What is library.txt about?');
+  });
+
   it('displays all 6 pipeline steps, all 6 team members, and functional footer links', () => {
     renderAt('/');
 
     expect(screen.getByRole('heading', { name: /how it works/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /01 — upload/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /02 — parse/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /03 — index/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /04 — retrieve/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /05 — answer/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /06 — verify/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^1\. upload$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^2\. read$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^3\. index$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^4\. search$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^5\. answer$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^6\. check$/i })).toBeInTheDocument();
 
     ['Muhammad Ayyan', 'Muhammad Usman', 'Musaab Mohamed', 'Ahmed Sultan', 'Faisal Saleh', 'Muhammad Umair'].forEach(
       (name) => expect(screen.getByText(name)).toBeInTheDocument(),
     );
 
     const footerNav = screen.getByRole('navigation', { name: /footer/i });
-    expect(within(footerNav).getByRole('link', { name: 'Technology Stack' })).toHaveAttribute('href', '#stack');
-    expect(within(footerNav).getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how');
+    expect(within(footerNav).getByRole('link', { name: 'Technologies' })).toHaveAttribute('href', '#stack');
+    expect(within(footerNav).getByRole('link', { name: 'How it works' })).toHaveAttribute('href', '#how');
     expect(within(footerNav).getByRole('link', { name: 'Team' })).toHaveAttribute('href', '#team');
   });
 

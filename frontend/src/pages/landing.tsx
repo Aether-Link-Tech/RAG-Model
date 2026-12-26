@@ -39,43 +39,13 @@ import {
   type PublicSource,
 } from '../services/publicService';
 
-const PIPELINE = [
-  {
-    icon: FileText,
-    step: '01',
-    title: 'Upload',
-    text: 'Documents are validated, virus-scanned, and deduplicated.',
-  },
-  {
-    icon: ScanText,
-    step: '02',
-    title: 'Parse',
-    text: 'Text is extracted safely in a sandbox, with OCR for scanned images.',
-  },
-  {
-    icon: Fingerprint,
-    step: '03',
-    title: 'Index',
-    text: 'Content is split into chunks and indexed with local embeddings.',
-  },
-  {
-    icon: FileSearch,
-    step: '04',
-    title: 'Retrieve',
-    text: 'Hybrid semantic and keyword search runs under row-level security.',
-  },
-  {
-    icon: MessageSquareText,
-    step: '05',
-    title: 'Answer',
-    text: 'The local LLM generates a grounded answer strictly from retrieved passages.',
-  },
-  {
-    icon: ShieldCheck,
-    step: '06',
-    title: 'Verify',
-    text: 'Each claim is checked against the cited sources for clear verification.',
-  },
+const STEPS = [
+  { icon: FileText, title: 'Upload', text: 'Add a PDF, Word, text or image file. It is scanned for viruses first.' },
+  { icon: ScanText, title: 'Read', text: 'The text is taken out safely, even from scanned pages and pictures.' },
+  { icon: Fingerprint, title: 'Index', text: 'The text is split into small parts, so the right one is quick to find.' },
+  { icon: FileSearch, title: 'Search', text: 'Your question is matched by meaning and by exact words.' },
+  { icon: MessageSquareText, title: 'Answer', text: 'The local AI writes an answer using only the parts it found.' },
+  { icon: ShieldCheck, title: 'Check', text: 'Every statement is compared with its source and gets a page link.' },
 ];
 
 const TEAM = [
@@ -195,6 +165,7 @@ function GuestAskBox() {
   const [result, setResult] = useState<PublicAnswer | null>(null);
   const [activeSource, setActiveSource] = useState<number | null>(null);
   const sourcesRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     listShowcase()
@@ -249,22 +220,34 @@ function GuestAskBox() {
   const usedUp = quota !== null && quota.free_questions_left <= 0;
 
   return (
-    <div className="landing-qa">
+    <div className="landing-qa glass">
       <div className="landing-qa__documents">
-        <span className="landing-qa__label">Ask about published documents</span>
+        <span className="landing-qa__label">
+          {documents?.length ? 'Published documents. Pick one to start a question.' : 'Published documents'}
+        </span>
         {documents === null && !documentsError && <span>Loading documents…</span>}
         {documentsError && <p className="landing-qa__error" role="alert">{documentsError}</p>}
         {noDocuments && <span>No public documents are available yet.</span>}
         {documents?.map((name) => (
-          <span key={name} className="landing-qa__document">
-            <FileText size={14} aria-hidden="true" /> {name}
-          </span>
+          <button
+            key={name}
+            type="button"
+            className="landing-qa__document"
+            disabled={usedUp}
+            onClick={() => {
+              setQuestion(`What is ${name} about?`);
+              inputRef.current?.focus();
+            }}
+          >
+            <FileText size={14} aria-hidden="true" /> <span>{name}</span>
+          </button>
         ))}
       </div>
 
       <form className="landing-qa__form" onSubmit={submit}>
-        <MessageSquareText size={19} aria-hidden="true" />
+        <MessageSquareText size={20} aria-hidden="true" />
         <input
+          ref={inputRef}
           aria-label="Ask a question"
           placeholder={
             noDocuments
@@ -283,7 +266,7 @@ function GuestAskBox() {
           className="button button--primary"
           disabled={!question.trim() || loading || documents === null || noDocuments || Boolean(documentsError) || usedUp}
         >
-          {loading ? 'Thinking…' : 'Ask'} <Send size={15} aria-hidden="true" />
+          <span>{loading ? 'Thinking…' : 'Ask'}</span> <Send size={16} aria-hidden="true" />
         </button>
       </form>
 
@@ -536,68 +519,54 @@ export default function LandingPage() {
           <HeroExample />
         </section>
 
-        <section id="guest-qa" className="landing-band landing-band--surface" aria-labelledby="guest-qa-heading">
-          <div className="landing-section">
-            <div className="landing-section__head">
-              <span className="eyebrow">Guest questions</span>
-              <h2 id="guest-qa-heading">Ask the published documents</h2>
-              <p>
-                No account needed. Get a few free questions each day, with cited excerpts from documents selected for public access.
-              </p>
-            </div>
-            <GuestAskBox />
+        <section id="guest-qa" className="landing-section" aria-labelledby="guest-qa-heading">
+          <div className="landing-section__head">
+            <h2 id="guest-qa-heading">Ask the published documents</h2>
+            <p>Try it now without an account. You get a few free questions each day.</p>
           </div>
+          <GuestAskBox />
+        </section>
+
+        <section id="how" className="landing-section" aria-labelledby="how-heading">
+          <div className="landing-section__head">
+            <h2 id="how-heading">How it works</h2>
+            <p>What happens between adding a file and getting an answer you can check.</p>
+          </div>
+          <ol className="home-steps">
+            {STEPS.map(({ icon: Icon, title, text }, index) => (
+              <li key={title} className="home-step glass">
+                <span className="home-step__icon" aria-hidden="true">
+                  <Icon size={20} />
+                </span>
+                <h3>
+                  <span className="home-step__number">{index + 1}.</span> {title}
+                </h3>
+                <p>{text}</p>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section id="stack" className="landing-stack" aria-labelledby="stack-heading">
-          <div className="landing-section__head landing-stack__head">
-            <span className="eyebrow">Technology Stack</span>
-            <h2 id="stack-heading">Built with modern open-source technologies</h2>
+          <div className="landing-section__head">
+            <h2 id="stack-heading">Technologies we use</h2>
+            <p>Open tools that run on our own server. Click one to visit its site.</p>
           </div>
-          <div className="landing-stack__loop">
-            <LogoLoop
-              logos={AETHER_TECH_LOGOS}
-              speed={44}
-              direction="left"
-              logoHeight={24}
-              gap={44}
-              pauseOnHover
-              fadeOut={false}
-              scaleOnHover={false}
-              labels="inline"
-              draggable={false}
-              intro={false}
-              ariaLabel="Technologies powering Aether Link"
-            />
-          </div>
-        </section>
-
-        <section id="how" className="landing-band landing-band--pipeline">
-          <div className="landing-section">
-            <div className="landing-section__head landing-section__head--left">
-              <span className="eyebrow">Pipeline</span>
-              <h2>How it works</h2>
-              <p>Six transparent stages from file ingestion to verified citations on local infrastructure.</p>
-            </div>
-            <ol className="pipeline-rail">
-              {PIPELINE.map(({ icon: Icon, step, title, text }) => (
-                <li key={title} className="pipeline-step">
-                  <div className="pipeline-step__marker" aria-hidden="true">
-                    <span className="pipeline-step__badge">
-                      <Icon size={15} />
-                    </span>
-                    <span className="pipeline-step__num tabular-nums">{step}</span>
-                  </div>
-                  <div className="pipeline-step__body">
-                    <h3>
-                      <span className="pipeline-step__code tabular-nums">{step} —</span> {title}
-                    </h3>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </div>
+          <LogoLoop
+            className="home-logos"
+            logos={AETHER_TECH_LOGOS}
+            speed={38}
+            direction="left"
+            logoHeight={26}
+            gap={16}
+            pauseOnHover
+            fadeOut={false}
+            scaleOnHover={false}
+            labels="inline"
+            draggable={false}
+            intro={false}
+            ariaLabel="Technologies powering Aether Link"
+          />
         </section>
 
         <section id="team" className="landing-band landing-band--surface">
@@ -636,8 +605,8 @@ export default function LandingPage() {
           </div>
 
           <nav className="landing-footer__nav" aria-label="Footer">
-            <a href="#stack">Technology Stack</a>
-            <a href="#how">How It Works</a>
+            <a href="#stack">Technologies</a>
+            <a href="#how">How it works</a>
             <a href="#team">Team</a>
             {isAuthenticated ? (
               <>

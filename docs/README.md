@@ -36,6 +36,7 @@ Everything here describes the code on `develop`. Start with the [project README]
 |---|---|
 | [EVALUATION.md](EVALUATION.md) · [evaluation_results.json](evaluation_results.json) | RAG evaluation run (FR-052 – FR-056) |
 | [OCR_ACCURACY_ADAPTIVE.md](OCR_ACCURACY_ADAPTIVE.md) | Adaptive OCR accuracy |
+| [HANDWRITING_OCR_SPIKE.md](HANDWRITING_OCR_SPIKE.md) | Handwriting OCR engines compared (AL-425): accuracy, speed, RAM, decision |
 | [FR-057_SECURITY_ISOLATION_REPORT.md](FR-057_SECURITY_ISOLATION_REPORT.md) | Security and isolation test coverage |
 
 ## Diagrams and slides

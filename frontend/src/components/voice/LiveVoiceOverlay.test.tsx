@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ const live: UseLiveVoiceResult = {
   state: 'listening',
   youText: '',
   replyText: '',
+  speakingSentence: '',
   notice: null,
   muted: false,
   usingBrowserVoice: false,
@@ -89,11 +90,12 @@ describe('LiveVoiceOverlay notices', () => {
     expect(live.dismissNotice).toHaveBeenCalled();
   });
 
-  it('when the browser paused the sound, any click resumes it', async () => {
+  it('when the browser paused the sound, any click resumes it instead of closing', async () => {
     current = { ...live, notice: Notices.audioPaused() };
-    renderOverlay();
+    const onClose = renderOverlay();
     await userEvent.click(screen.getByRole('dialog'));
     expect(live.resumeAudio).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('tells you when the microphone is off', () => {
@@ -115,8 +117,93 @@ describe('LiveVoiceOverlay notices', () => {
     current = { ...live, youText: 'Tell me about leave', replyText: 'You have 20 days.' };
     const onClose = renderOverlay();
     await userEvent.click(screen.getByText(/Tell me about leave/));
-    await userEvent.click(screen.getByText('days.'));
+    await userEvent.click(screen.getByText('You have 20 days.'));
     await userEvent.click(screen.getByRole('button', { name: 'Turn microphone off' }));
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('LiveVoiceOverlay closing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    current = { ...live };
+  });
+
+  it('a click outside the orb, the text and the buttons ends live voice', async () => {
+    const onClose = renderOverlay();
+    await userEvent.click(screen.getByText(/press any key to end/i));
+    expect(live.stop).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('the buttons and the text keep it open', async () => {
+    current = { ...live, youText: 'What is RAG?', replyText: 'Retrieval augmented generation.' };
+    const onClose = renderOverlay();
+    await userEvent.click(screen.getByRole('button', { name: 'Turn microphone off' }));
+    await userEvent.click(screen.getByText(/What is RAG/));
+    await userEvent.click(screen.getByText(/Retrieval augmented generation/));
+    expect(live.toggleMute).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a right click does not end it', () => {
+    const onClose = renderOverlay();
+    fireEvent.pointerDown(screen.getByText(/press any key to end/i), { button: 2 });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('any key ends live voice', async () => {
+    const onClose = renderOverlay();
+    await userEvent.keyboard('k');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('Tab and modifier keys do not end it', async () => {
+    const onClose = renderOverlay();
+    await userEvent.keyboard('{Tab}{Shift}{Control}');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('Enter on a focused button presses the button instead of ending', async () => {
+    const onClose = renderOverlay();
+    screen.getByRole('button', { name: 'Turn microphone off' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(live.toggleMute).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('LiveVoiceOverlay long replies', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('highlights the sentence being spoken', () => {
+    current = {
+      ...live,
+      state: 'speaking',
+      replyText: 'First point is here. Second point follows now. Third point closes it.',
+      speakingSentence: 'Second point follows now.',
+    };
+    const { container } = render(
+      <MemoryRouter>
+        <LiveVoiceOverlay open onClose={vi.fn()} ask={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const root = container.ownerDocument;
+    expect(root.querySelector('.lv-reply__done')).toHaveTextContent('First point is here.');
+    expect(root.querySelector('.lv-reply__now')).toHaveTextContent('Second point follows now.');
+    expect(root.querySelector('.lv-reply__next')).toHaveTextContent('Third point closes it.');
+  });
+
+  it('a long reply gets the long-text layout and the orb steps back', () => {
+    current = { ...live, state: 'speaking', replyText: 'word '.repeat(80).trim() };
+    render(
+      <MemoryRouter>
+        <LiveVoiceOverlay open onClose={vi.fn()} ask={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('dialog')).toHaveAttribute('data-has-reply', 'true');
+    expect(document.querySelector('.lv-reply')).toHaveAttribute('data-long', 'true');
   });
 });

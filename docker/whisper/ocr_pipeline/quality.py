@@ -81,6 +81,30 @@ def text_quality(tokens: list[str], confidences: list[float]) -> float:
     return max(0.0, min(1.0, score))
 
 
+# Handwriting check (AL-426, from the AL-425 spike): the quality score above rates Tesseract's
+# garbage on handwriting as fine (0.73-0.90), but Tesseract's own word confidence does not lie.
+# On 40 handwritten photos the page's mean word confidence never went above 64 (median 33); on
+# printed pages the median was 95. A page that matches goes straight to RapidOCR, whole page.
+HW_MAX_MEAN_CONF = float(os.getenv("OCR_HANDWRITING_MAX_CONF", "65"))
+HW_MIN_LOW_SHARE = float(os.getenv("OCR_HANDWRITING_MIN_LOW_SHARE", "0.3"))
+HW_LOW_CONF = 60.0
+HW_MIN_WORDS = int(os.getenv("OCR_HANDWRITING_MIN_WORDS", "5"))
+
+
+def looks_handwritten(confidences: list[float]) -> bool:
+    """True when Tesseract could not read the page with confidence, as on handwriting.
+
+    Needs at least HW_MIN_WORDS words, a mean confidence under HW_MAX_MEAN_CONF and at least
+    HW_MIN_LOW_SHARE of the words under 60. Costs nothing: it reuses the page pass's words.
+    """
+    confs = [c for c in confidences if c >= 0]
+    if len(confs) < HW_MIN_WORDS:
+        return False
+    mean = sum(confs) / len(confs)
+    low_share = sum(c < HW_LOW_CONF for c in confs) / len(confs)
+    return mean < HW_MAX_MEAN_CONF and low_share >= HW_MIN_LOW_SHARE
+
+
 def lines_quality(lines) -> float:
     words = [w for l in lines for w in l.words if w.text]
     return text_quality([w.text for w in words], [w.conf for w in words if w.conf >= 0])

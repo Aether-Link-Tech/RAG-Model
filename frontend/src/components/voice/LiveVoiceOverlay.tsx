@@ -1,10 +1,11 @@
 // Live voice session (AL-428), styled after the Dawn AI orb. It takes the place of the chat page:
 // the chat fades out, the orb sits in the middle, a state label, what you said and the agent's reply under it.
-// Talk at any time to interrupt; tap the orb or press "Stop" to cut the agent off;
-// Esc, End or a click outside the orb and the buttons closes.
+// Talk at any time to interrupt; tap the orb or press "Stop" to cut the agent off. A click anywhere
+// else, or any key, ends the session. A long reply scrolls in its own panel that follows the voice:
+// the sentence being spoken is highlighted and kept in view.
 // Problems are shown as a plain-language notice with buttons for what to do next; a crash inside this
 // screen is caught so it can never take the chat page down with it.
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Info, Mic, MicOff, PhoneOff, Square, XCircle } from 'lucide-react';
@@ -12,6 +13,7 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useLiveVoice, type LiveAskFn, type LiveVoiceState } from '../../hooks/useLiveVoice';
 import type { LiveNotice, LiveNoticeAction } from '../../services/liveVoiceErrors';
 import { DawnOrb, type OrbState } from './dawnOrb';
+import { keyEndsSession, locateSpoken } from './replyFollow';
 import '../../styles/live-voice.css';
 
 export interface LiveVoiceOverlayProps {
@@ -113,7 +115,11 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
   stateRef.current = live.state;
   const mutedRef = useRef(live.muted);
   mutedRef.current = live.muted;
-  const replyRef = useRef<HTMLParagraphElement>(null);
+  const replyRef = useRef<HTMLDivElement>(null);
+  const nowRef = useRef<HTMLSpanElement>(null);
+  const spokenFromRef = useRef(0); // where the last spoken sentence was found in the reply
+  const userScrolledAtRef = useRef(0); // you scrolled the reply yourself: stop following for a moment
+  const [edges, setEdges] = useState({ above: false, below: false });
   const debugRef = useRef<HTMLPreElement>(null);
   const showDebug = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('voicedebug');
   const [webglFailed, setWebglFailed] = useState(false);
@@ -210,11 +216,55 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
     };
   }, [shown, live.levelRef, live.debugLine]);
 
-  // Keep the newest part of a long reply in view.
+  // Any key ends the session (except focus/modifier keys and Enter/Space on a focused button).
   useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !keyEndsSession(e)) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  // Which part of the reply is being spoken right now.
+  if (!live.replyText) spokenFromRef.current = 0;
+  const parts = useMemo(
+    () => locateSpoken(live.replyText, live.speakingSentence, spokenFromRef.current),
+    [live.replyText, live.speakingSentence],
+  );
+  useEffect(() => {
+    if (parts) spokenFromRef.current = parts.start;
+  }, [parts]);
+
+  const updateEdges = () => {
     const el = replyRef.current;
-    el?.scrollTo?.({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [live.replyText]);
+    if (!el) return;
+    const above = el.scrollTop > 4;
+    const below = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+    setEdges((prev) => (prev.above === above && prev.below === below ? prev : { above, below }));
+  };
+
+  // Follow the voice: keep the sentence being spoken in the upper third of the panel. While the
+  // answer is still being written and nothing is spoken yet, follow the newest text. Never fight
+  // you: for 4 s after you scroll the panel yourself, it stays where you put it.
+  useLayoutEffect(() => {
+    const el = replyRef.current;
+    if (!el) return;
+    if (Date.now() - userScrolledAtRef.current > 4000) {
+      const now = nowRef.current;
+      if (now) {
+        const top = Math.max(0, now.offsetTop - el.clientHeight * 0.3);
+        const calm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof el.scrollTo === 'function') el.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
+        else el.scrollTop = top;
+      } else if (live.state === 'thinking') {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+    updateEdges();
+  }, [live.replyText, parts, live.state]);
 
   if (!open && !shown) return null;
 
@@ -235,24 +285,26 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
     }
   };
 
+  // On the orb: stop the answer. Around it (the empty part of the canvas): end, like any other click.
   const onOrbClick = (e: React.MouseEvent<HTMLCanvasElement | HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const radius = (orbRef.current?.radiusCss() ?? Math.min(rect.width, rect.height) * 0.27) * 1.6; // sphere + rings
     const dx = e.clientX - (rect.left + rect.width / 2);
     const dy = e.clientY - (rect.top + rect.height / 2);
-    // The canvas is much wider than the orb: only a click on the orb itself counts as one.
-    if (dx * dx + dy * dy > radius * radius) return;
-    e.stopPropagation();
-    if (busy) live.interrupt();
+    if (dx * dx + dy * dy > radius * radius) close();
+    else if (busy) live.interrupt();
   };
 
-  const onScreenClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    // The first click only brings paused sound back.
+  // A click anywhere except the orb, the text panels and the buttons ends the session.
+  const onBackdropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (live.notice?.code === 'audio-paused') {
+      // the browser paused audio (tab switch, device change): this click brings it back instead
       void live.resumeAudio();
       return;
     }
-    if ((e.target as HTMLElement).closest('button, .lv-notice, .lv-you, .lv-reply')) return;
+    if (e.button !== 0) return; // right/middle click: leave it
+    const target = e.target as Element;
+    if (target.closest('[data-lv-keep], .lv-orb, .lv-orb-fallback')) return;
     close();
   };
 
@@ -265,7 +317,8 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
       aria-label="Live voice conversation"
       data-state={live.state}
       data-talking={Boolean(live.replyText || live.notice)}
-      onClick={onScreenClick}
+      data-has-reply={live.replyText ? 'true' : undefined}
+      onPointerDown={onBackdropPointerDown}
     >
       <div className="lv-stage">
         <div className="lv-orb-wrap">
@@ -281,10 +334,12 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
           </div>
 
           {fatal && live.notice ? (
-            <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+            <div data-lv-keep>
+              <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+            </div>
           ) : (
             <>
-              <p className="lv-you">
+              <p className="lv-you" data-lv-keep>
                 {live.youText
                   ? `“${live.youText}”`
                   : live.state === 'listening' && !live.muted
@@ -293,16 +348,49 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
                       ? 'Your microphone is off. Press the microphone button to talk.'
                       : ''}
               </p>
-              <p ref={replyRef} className="lv-reply">
-                <FadingWords key={live.youText} text={live.replyText} />
-              </p>
-              {live.notice ? <NoticePanel notice={live.notice} onAction={onNoticeAction} /> : null}
+              {live.replyText ? (
+                <div
+                  className="lv-reply-panel"
+                  data-lv-keep
+                  data-above={edges.above ? 'true' : undefined}
+                  data-below={edges.below ? 'true' : undefined}
+                >
+                  <div
+                    ref={replyRef}
+                    className="lv-reply"
+                    data-long={live.replyText.length > 180 ? 'true' : undefined}
+                    onScroll={updateEdges}
+                    onWheel={() => (userScrolledAtRef.current = Date.now())}
+                    onTouchMove={() => (userScrolledAtRef.current = Date.now())}
+                    aria-live="off"
+                  >
+                    {parts ? (
+                      <>
+                        <span className="lv-reply__done">{parts.before}</span>
+                        <span ref={nowRef} className="lv-reply__now">
+                          {parts.current}
+                        </span>
+                        <span className="lv-reply__next">{parts.after}</span>
+                      </>
+                    ) : live.state === 'thinking' ? (
+                      <FadingWords key={live.youText} text={live.replyText} />
+                    ) : (
+                      live.replyText
+                    )}
+                  </div>
+                </div>
+              ) : null}
+              {live.notice ? (
+                <div data-lv-keep>
+                  <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+                </div>
+              ) : null}
             </>
           )}
         </div>
       </div>
 
-      <div className="lv-controls">
+      <div className="lv-controls" data-lv-keep>
         <button
           type="button"
           className={`lv-btn${live.muted ? ' lv-btn--on' : ''}`}
@@ -335,8 +423,8 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
         </button>
       </div>
 
-      <div className="lv-hint">Talk anytime to interrupt · Click outside or press Esc to end</div>
-      {showDebug ? <pre ref={debugRef} className="lv-debug" /> : null}
+      <div className="lv-hint">Talk anytime to interrupt · click anywhere or press any key to end</div>
+      {showDebug ? <pre ref={debugRef} className="lv-debug" data-lv-keep /> : null}
     </div>,
     // Inside the page area, so the sidebar stays in view.
     document.querySelector('.ws-main') ?? document.body,

@@ -1,11 +1,7 @@
-"""Unit tests for authenticated Speech-to-Text endpoint, WhisperSTTClient, and Whisper app."""
+"""Unit tests for the authenticated Speech-to-Text endpoint and WhisperSTTClient."""
 from __future__ import annotations
 
-import importlib.util
-import sys
-import types
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -17,8 +13,6 @@ from backend.app.core.config import settings
 from backend.app.main import app
 from backend.app.services import speech as speech_service
 from backend.app.services.speech import WhisperSTTClient
-
-_WHISPER_DIR = Path(__file__).resolve().parents[2] / "docker" / "whisper"
 
 
 @pytest.fixture
@@ -205,39 +199,10 @@ def test_transcribe_whisper_500_returns_clean_502(authed_client):
     assert "torch" not in resp.json()["detail"].lower()
 
 
-def test_whisper_container_app_transcribe_contract(monkeypatch):
-    """Verify docker/whisper/app.py /transcribe uses threadpool helper and returns contract."""
-    if str(_WHISPER_DIR) not in sys.path:
-        sys.path.insert(0, str(_WHISPER_DIR))
-    if "whisper" not in sys.modules:
-        stub = types.ModuleType("whisper")
-        stub.load_model = lambda _name: None
-        monkeypatch.setitem(sys.modules, "whisper", stub)
-    if "ocr_pipeline" not in sys.modules:
-        monkeypatch.setitem(sys.modules, "ocr_pipeline", types.ModuleType("ocr_pipeline"))
-    if "pdf_ocr" not in sys.modules:
-        monkeypatch.setitem(sys.modules, "pdf_ocr", types.ModuleType("pdf_ocr"))
-
-    spec = importlib.util.spec_from_file_location("whisper_stt_test_app", _WHISPER_DIR / "app.py")
-    whisper_app = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
-    spec.loader.exec_module(whisper_app)
-
-    calls: list[dict] = []
-
-    class FakeModel:
-        def transcribe(self, path: str, **opts):
-            calls.append({"path": path, "opts": opts})
-            return {"text": "  hello world  ", "language": opts.get("language") or "en", "segments": []}
-
-    whisper_app.model = FakeModel()
-    client = TestClient(whisper_app.app)
-    resp = client.post(
-        "/transcribe",
-        files={"file": ("sample.webm", b"fake-bytes", "audio/webm")},
-        data={"task": "transcribe"},
-    )
-    assert resp.status_code == 200
-    assert resp.json() == {"text": "hello world", "language": "en", "segments": []}
-    assert len(calls) == 1
-    assert calls[0]["opts"] == {"task": "transcribe"}
+def test_stt_url_defaults_to_whisper_voice_not_the_ocr_container(monkeypatch):
+    """AL-426: the OCR container has no speech model, so an empty URL must not fall back to it."""
+    monkeypatch.setattr(settings, "WHISPER_STT_URL", "")
+    assert settings.whisper_stt_url == "http://whisper-voice:9000"
+    assert settings.whisper_stt_url != settings.WHISPER_OCR_URL.rstrip("/")
+    monkeypatch.setattr(settings, "WHISPER_STT_URL", "http://localhost:9001/")
+    assert settings.whisper_stt_url == "http://localhost:9001"

@@ -79,6 +79,11 @@ body > .lv-overlay {
   transform: translate(-50%, -76%) scale(0.84);
 }
 
+/* A reply is on screen: the orb steps back further, so the text has room. */
+.lv-overlay[data-has-reply] .lv-orb-wrap {
+  transform: translate(-50%, -92%) scale(0.62);
+}
+
 .lv-orb {
   width: 100%;
   height: 100%;
@@ -99,6 +104,10 @@ body > .lv-overlay {
 
 .lv-overlay[data-talking='true'] .lv-text {
   transform: translateY(max(-17vh, -34vw));
+}
+
+.lv-overlay[data-has-reply] .lv-text {
+  transform: translateY(max(-27vh, -46vw));
 }
 
 /* No WebGL: a simple glowing sphere that pulses with the level. */
@@ -146,23 +155,69 @@ body > .lv-overlay {
   color: var(--lv-soft);
 }
 
+/* The reply sits on glass and scrolls in its own panel, which follows the voice. Fades at the top
+   and bottom show that there is more text. */
+.lv-reply-panel {
+  display: flex;
+  width: min(720px, 100%);
+  max-height: max(110px, calc(52vh - 240px));
+  overflow: hidden;
+  border: 1px solid var(--lv-glass-border);
+  border-radius: 18px;
+  background: var(--lv-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: lv-word 0.35s ease both;
+}
+
 .lv-reply {
-  max-width: min(720px, 100%);
-  max-height: 23vh;
-  margin: 0;
-  padding: 6px 4px;
+  position: relative; /* offsetTop of the spoken sentence is measured from here */
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   text-align: center;
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 500;
   line-height: 1.55;
   white-space: pre-wrap;
-  scrollbar-width: none;
-  mask-image: linear-gradient(transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--lv-text) 28%, transparent) transparent;
+  --lv-fade-top: #000;
+  --lv-fade-bottom: #000;
+  -webkit-mask-image: linear-gradient(to bottom, var(--lv-fade-top) 0, #000 32px, #000 calc(100% - 32px), var(--lv-fade-bottom) 100%);
+  mask-image: linear-gradient(to bottom, var(--lv-fade-top) 0, #000 32px, #000 calc(100% - 32px), var(--lv-fade-bottom) 100%);
 }
 
-.lv-reply:empty {
-  display: none;
+.lv-reply-panel[data-above] .lv-reply {
+  --lv-fade-top: transparent;
+}
+
+.lv-reply-panel[data-below] .lv-reply {
+  --lv-fade-bottom: transparent;
+}
+
+/* Long answers read better left-aligned and a little smaller. */
+.lv-reply[data-long] {
+  text-align: left;
+  font-size: 16.5px;
+}
+
+/* What has been said steps back, the sentence being spoken stands out, the rest waits. */
+.lv-reply__done {
+  color: color-mix(in srgb, var(--lv-text) 58%, transparent);
+}
+
+.lv-reply__now {
+  color: var(--lv-text);
+  font-weight: 600;
+}
+
+.lv-reply__next {
+  color: color-mix(in srgb, var(--lv-text) 78%, transparent);
 }
 
 .lv-word {
@@ -171,10 +226,6 @@ body > .lv-overlay {
 
 @keyframes lv-word {
   from { opacity: 0; }
-}
-
-.lv-reply::-webkit-scrollbar {
-  display: none;
 }
 
 .lv-controls {
@@ -289,6 +340,7 @@ body > .lv-overlay {
 @media (prefers-reduced-motion: reduce) {
   .lv-overlay,
   .lv-label > span,
+  .lv-reply-panel,
   .lv-word {
     animation: none;
   }

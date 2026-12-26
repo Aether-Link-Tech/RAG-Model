@@ -414,6 +414,15 @@ export function cleanForSpeech(text: string): string {
     .trim();
 }
 
+/**
+ * Text still to speak when an answer is final. Answers the backend sends whole, with no streamed
+ * words (such as "The uploaded documents do not contain enough information..."), are spoken in
+ * full; a streamed answer was already spoken sentence by sentence, so nothing is added.
+ */
+export function unstreamedAnswer(streamed: string, answer: string): string {
+  return streamed.trim() ? '' : answer.trim();
+}
+
 const SENTENCE_END = /[.!?…]+["')\]]*(?=\s)|\n+/g;
 const MIN_SENTENCE = 12; // very short pieces ("Yes.") are joined with the next one
 const SOFT_LIMIT = 220; // no sentence end in sight: break at a comma or space

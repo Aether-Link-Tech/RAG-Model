@@ -26,7 +26,8 @@ reach the app only through Caddy on HTTPS.
 | `redis` (`rag_redis`) | Redis 7 | 6379 | Celery broker, token blacklist, rate limits, guest question counters |
 | `chromadb` (`rag_chromadb`) | ChromaDB | 8001 | Vectors: `public_knowledge` + one `user_{id}_private` collection per user |
 | `ollama` (`rag_ollama`) | Ollama | 11434 | **Embeddings only** (`nomic-embed-text`); optional offline answer model |
-| `whisper` (`rag_whisper`) | FastAPI service | 9000 | OCR (`POST /ocr`, adaptive Tesseract + RapidOCR) and speech-to-text (`POST /transcribe`, Whisper) |
+| `whisper` (`rag_whisper`) | FastAPI service, ONNX Runtime | 9000 | OCR only (`POST /ocr`): Tesseract, RapidOCR PP-OCRv6 small as fallback, handwritten pages straight to PP-OCRv6 (AL-426). No speech model, no PyTorch |
+| `whisper-voice` (`rag_whisper_voice`) | FastAPI service, faster-whisper + Kokoro | 9001 | Speech-to-text (`POST /transcribe`) and text-to-speech (`POST /synthesize`) for dictation and live voice |
 | `clamav` (`rag_clamav`) | ClamAV 1.4 | 3310 | Malware scan of every upload |
 | `parser-sandbox` | `rag-parser-sandbox:latest` | – | Image only (`--profile parser-build`); the backend/worker start one throwaway container per file |
 | `integrity-check` | backend image | – | Opt-in (`--profile ops`): daily PostgreSQL ↔ ChromaDB ↔ file storage check |
@@ -55,7 +56,7 @@ flowchart LR
     WK -->|scan| AV[ClamAV]
     WK -->|docker run| SB[[Parser sandbox<br/>no network]]
     WK -->|images| WH[whisper: OCR]
-    API -->|audio| WH2[whisper: STT]
+    API -->|audio| WH2[whisper-voice: STT + TTS]
     API -->|prompts + passages| LLM[[Groq / Alibaba<br/>hosted LLM APIs]]
     API --> FS[[File storage<br/>uploads volume]]
     WK --> FS

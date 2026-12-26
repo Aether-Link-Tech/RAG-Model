@@ -38,6 +38,7 @@ import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import ContentSkeleton from '../components/al-edrisy/content-skeleton';
 import { useToast } from '../components/Toast';
+import { useRefresh } from '../hooks/useRefresh';
 import { useSession } from '../hooks/useSession';
 import {
   deleteDocument,
@@ -94,7 +95,6 @@ export default function DocumentsPage() {
   const [sortBy, setSortBy] = useState<SortBy>('newest');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
-  const [refreshing, setRefreshing] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [collection, setCollection] = useState<CollectionFilter>('all');
@@ -115,17 +115,17 @@ export default function DocumentsPage() {
     }
   }, []);
 
-  const load = useCallback(async (quiet = false) => {
-    if (!quiet) setRefreshing(true);
+  const load = useCallback(async () => {
     try {
       setDocs(await listDocuments());
       setLoadError('');
     } catch (error) {
       setLoadError(getErrorMessage(error, 'Could not load your documents.'));
-    } finally {
-      setRefreshing(false);
     }
   }, []);
+
+  const refreshAll = useCallback(() => Promise.all([load(), loadCollections()]), [load, loadCollections]);
+  const [refreshing, refresh] = useRefresh(refreshAll);
 
   useEffect(() => {
     const col = searchParams.get('collection');
@@ -150,7 +150,7 @@ export default function DocumentsPage() {
     docs?.filter((d) => ['pending', 'queued', 'scanning', 'processing'].includes(d.status)).length ?? 0;
   useEffect(() => {
     if (!busyCount) return;
-    const timer = setInterval(() => void load(true), 3000);
+    const timer = setInterval(() => void load(), 3000);
     return () => clearInterval(timer);
   }, [busyCount, load]);
 
@@ -370,7 +370,7 @@ export default function DocumentsPage() {
     try {
       const updated = await retryDocument(doc.id);
       upsert(updated);
-      await load(true);
+      await load();
       toast.success('Retry queued', `${doc.filename} is being processed again.`);
     } catch (error) {
       toast.error('Could not retry document', getErrorMessage(error, 'Please try again.'));
@@ -452,7 +452,7 @@ export default function DocumentsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void load()}
+                onClick={refresh}
                 disabled={refreshing}
                 className="rounded-lg"
               >
@@ -467,7 +467,7 @@ export default function DocumentsPage() {
           }
         />
 
-      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 pb-12 sm:px-6 lg:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 pb-12 sm:px-6 lg:px-8">
 
         <section className="docs-bar" aria-label="Find documents">
           <CollectionsBar
@@ -478,7 +478,7 @@ export default function DocumentsPage() {
             onSelect={setCollection}
             onChanged={() => {
               void loadCollections();
-              void load(true);
+              void load();
               void outlet?.refreshSidebar();
             }}
           />
@@ -584,118 +584,121 @@ export default function DocumentsPage() {
           </div>
         </div>
 
+        {/* The numbers and messages take the full width, so the cards and the upload box start on one line. */}
+        <div className="flex flex-col gap-4">
+          {collectionsError && (
+            <GlassErrorBanner
+              message={collectionsError}
+              onRetry={() => void loadCollections()}
+              retryLabel="Retry collections"
+            />
+          )}
+
+          <div className="docs-summary" aria-live="polite">
+            {docs ? (
+              <>
+                <span>
+                  <b data-testid="stat-Documents">{stats.total}</b> {stats.total === 1 ? 'document' : 'documents'}
+                </span>
+                <span>
+                  <b data-testid="stat-Private">{stats.privateCount}</b> private
+                </span>
+                <span>
+                  <b data-testid="stat-Public">{stats.publicCount}</b> public
+                </span>
+                {stats.failed > 0 && (
+                  <button type="button" onClick={() => setFilter(filter === 'failed' ? 'all' : 'failed')}>
+                    <b data-testid="stat-Needs attention">{stats.failed}</b> to check
+                  </button>
+                )}
+                {hasActiveFilters && (
+                  <span className="docs-summary__end">
+                    Showing {visible.length}
+                    <button type="button" onClick={resetAllFilters}>
+                      Clear filters
+                    </button>
+                  </span>
+                )}
+              </>
+            ) : (
+              <span>Loading documents…</span>
+            )}
+          </div>
+
+          {checkedDocs.length > 0 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-subtle px-4 py-2.5 text-xs"
+              role="region"
+              aria-label="Bulk actions"
+            >
+              <label className="inline-flex cursor-pointer items-center gap-2.5 font-semibold tabular-nums text-foreground">
+                <Checkbox
+                  checked={allVisibleSelected ? true : someVisibleSelected ? 'indeterminate' : false}
+                  onCheckedChange={(val) => toggleSelectAll(val === true)}
+                  aria-label="Select all visible documents"
+                />
+                {checkedDocs.length} document{checkedDocs.length === 1 ? '' : 's'} selected
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {canBulkMove && collections.length > 0 && (
+                  <select
+                    aria-label="Move selected documents to collection"
+                    defaultValue=""
+                    disabled={bulkMoving || deleting}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      void handleBulkMove(val === '__none__' ? null : val);
+                      e.target.value = '';
+                    }}
+                    className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+                  >
+                    <option value="" disabled>
+                      {bulkMoving ? 'Moving…' : 'Move to collection…'}
+                    </option>
+                    <option value="__none__">Uncategorized</option>
+                    {collections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deleting || bulkMoving}
+                  onClick={() => setBulkDeleteConfirm(true)}
+                  className="h-8 rounded-lg"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Delete selected
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={deleting || bulkMoving}
+                  onClick={() => setCheckedIds(new Set())}
+                  className="h-8 rounded-lg"
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {loadError && (
+            <GlassErrorBanner message={loadError} onRetry={refresh} retryLabel="Try again" />
+          )}
+        </div>
+
         <div className="docs-layout">
-          <section className="flex min-w-0 flex-col gap-4" aria-label="Document library">
+          <section className="min-w-0" aria-label="Document library">
             <h2 className="sr-only">Document library</h2>
 
-            {collectionsError && (
-              <GlassErrorBanner
-                message={collectionsError}
-                onRetry={() => void loadCollections()}
-                retryLabel="Retry collections"
-              />
-            )}
-
-            <div className="docs-summary" aria-live="polite">
-              {docs ? (
-                <>
-                  <span>
-                    <b data-testid="stat-Documents">{stats.total}</b> {stats.total === 1 ? 'document' : 'documents'}
-                  </span>
-                  <span>
-                    <b data-testid="stat-Private">{stats.privateCount}</b> private
-                  </span>
-                  <span>
-                    <b data-testid="stat-Public">{stats.publicCount}</b> public
-                  </span>
-                  {stats.failed > 0 && (
-                    <button type="button" onClick={() => setFilter(filter === 'failed' ? 'all' : 'failed')}>
-                      <b data-testid="stat-Needs attention">{stats.failed}</b> to check
-                    </button>
-                  )}
-                  {hasActiveFilters && (
-                    <span className="docs-summary__end">
-                      Showing {visible.length}
-                      <button type="button" onClick={resetAllFilters}>
-                        Clear filters
-                      </button>
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span>Loading documents…</span>
-              )}
-            </div>
-
-            {checkedDocs.length > 0 && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-subtle px-4 py-2.5 text-xs"
-                role="region"
-                aria-label="Bulk actions"
-              >
-                <label className="inline-flex cursor-pointer items-center gap-2.5 font-semibold tabular-nums text-foreground">
-                  <Checkbox
-                    checked={allVisibleSelected ? true : someVisibleSelected ? 'indeterminate' : false}
-                    onCheckedChange={(val) => toggleSelectAll(val === true)}
-                    aria-label="Select all visible documents"
-                  />
-                  {checkedDocs.length} document{checkedDocs.length === 1 ? '' : 's'} selected
-                </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canBulkMove && collections.length > 0 && (
-                    <select
-                      aria-label="Move selected documents to collection"
-                      defaultValue=""
-                      disabled={bulkMoving || deleting}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (!val) return;
-                        void handleBulkMove(val === '__none__' ? null : val);
-                        e.target.value = '';
-                      }}
-                      className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
-                    >
-                      <option value="" disabled>
-                        {bulkMoving ? 'Moving…' : 'Move to collection…'}
-                      </option>
-                      <option value="__none__">Uncategorized</option>
-                      {collections.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={deleting || bulkMoving}
-                    onClick={() => setBulkDeleteConfirm(true)}
-                    className="h-8 rounded-lg"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    Delete selected
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={deleting || bulkMoving}
-                    onClick={() => setCheckedIds(new Set())}
-                    className="h-8 rounded-lg"
-                  >
-                    Clear
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {loadError && (
-              <GlassErrorBanner message={loadError} onRetry={() => void load()} retryLabel="Try again" />
-            )}
-
-            {!docs && !loadError && (
+            {(refreshing || (!docs && !loadError)) && (
               <ul className={`docs-grid docs-grid--${view}`} aria-busy="true" aria-label="Loading documents">
                 {[0, 1, 2, 3, 4, 5].map((i) => (
                   <li key={i} className="doc-card doc-card--loading">
@@ -707,7 +710,7 @@ export default function DocumentsPage() {
               </ul>
             )}
 
-            {docs && visible.length === 0 && (
+            {!refreshing && docs && visible.length === 0 && (
               <GlassEmptyState
                 icon={<FileStack className="size-5" aria-hidden="true" />}
                 title={
@@ -734,7 +737,7 @@ export default function DocumentsPage() {
               />
             )}
 
-            {docs && visible.length > 0 && (
+            {!refreshing && docs && visible.length > 0 && (
               <ul className={`docs-grid docs-grid--${view}`} aria-label="Documents">
                 {visible.map((doc) => (
                   <DocumentCard

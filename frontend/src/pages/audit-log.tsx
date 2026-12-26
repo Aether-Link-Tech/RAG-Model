@@ -30,6 +30,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/al-edrisy/table';
+import { useRefresh } from '../hooks/useRefresh';
 import { fetchAuditLog, type AuditQuery } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
 import { formatDate, relativeTime } from '../utils/format';
@@ -161,6 +162,9 @@ export default function AuditLogPage() {
     void load();
   }, [load]);
 
+  const refreshAll = useCallback(() => Promise.all([load(), loadCounts()]), [load, loadCounts]);
+  const [refreshing, refresh] = useRefresh(refreshAll);
+
   // Debounce free-text search
   useEffect(() => {
     const id = setTimeout(() => {
@@ -222,14 +226,11 @@ export default function AuditLogPage() {
               variant="outline"
               size="sm"
               className="rounded-lg"
-              onClick={() => {
-                void load();
-                void loadCounts();
-              }}
-              disabled={loading}
+              onClick={refresh}
+              disabled={loading || refreshing}
             >
-              <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
-              <span className="max-sm:sr-only">Refresh</span>
+              <RefreshCw className={loading || refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+              <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
             </Button>
             <ThemeToggle />
           </>
@@ -338,7 +339,7 @@ export default function AuditLogPage() {
             </div>
           )}
 
-          {loading && !page ? (
+          {refreshing || (loading && !page) ? (
             <div className="space-y-2.5 p-4" aria-busy="true">
               {Array.from({ length: 6 }, (_, i) => (
                 <ContentSkeleton key={i} className="h-11 w-full rounded-md" />

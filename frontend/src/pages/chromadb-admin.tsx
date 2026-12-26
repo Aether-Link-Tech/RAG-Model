@@ -47,6 +47,7 @@ import {
   getChromaStatus,
   reconnectChroma,
 } from '../services/adminService';
+import { useRefresh } from '../hooks/useRefresh';
 import { getErrorMessage } from '../services/api';
 import { formatDate, relativeTime } from '../utils/format';
 import type {
@@ -231,6 +232,8 @@ export default function ChromaDbAdminPage() {
     ]);
   }
 
+  const [refreshing, refresh] = useRefresh(handleRefresh);
+
   async function handleReconnect() {
     setReconnecting(true);
     setStatusError('');
@@ -386,11 +389,11 @@ export default function ChromaDbAdminPage() {
               variant="outline"
               size="sm"
               className="rounded-lg"
-              onClick={() => void handleRefresh()}
-              disabled={statusLoading || docsLoading}
+              onClick={refresh}
+              disabled={statusLoading || docsLoading || refreshing}
             >
-              <RefreshCw className={statusLoading || docsLoading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
-              <span className="max-sm:sr-only">Refresh</span>
+              <RefreshCw className={statusLoading || docsLoading || refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+              <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
             </Button>
             <Button
               type="button"
@@ -653,7 +656,7 @@ export default function ChromaDbAdminPage() {
               </div>
             )}
 
-            {docsLoading ? (
+            {docsLoading || refreshing ? (
               <div className="space-y-2.5" aria-busy="true">
                 {Array.from({ length: 5 }, (_, i) => (
                   <ContentSkeleton key={i} className="h-12 w-full rounded-md" />

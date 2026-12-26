@@ -56,6 +56,8 @@ export interface UseLiveVoiceResult {
   youText: string;
   /** The agent's reply so far (current turn), without markdown or citation markers. */
   replyText: string;
+  /** The sentence being spoken right now (cleaned like replyText); '' when nothing is playing. */
+  speakingSentence: string;
   /** The current problem, in plain language, with what to do about it (null when all is well). */
   notice: LiveNotice | null;
   muted: boolean;
@@ -87,6 +89,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
   const [state, setStateRaw] = useState<LiveVoiceState>('idle');
   const [youText, setYouText] = useState('');
   const [replyText, setReplyText] = useState('');
+  const [speakingSentence, setSpeakingSentence] = useState('');
   const [notice, setNoticeState] = useState<LiveNotice | null>(null);
   const [muted, setMuted] = useState(false);
   const [usingBrowserVoice, setUsingBrowserVoice] = useState(false);
@@ -189,6 +192,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
     pausedFromRef.current = null;
     clearSlowTimer();
     playerRef.current?.cancel();
+    setSpeakingSentence('');
     splitterRef.current.reset();
     spokenRef.current = '';
     if (!askDoneRef.current) askAbortRef.current?.abort();
@@ -294,6 +298,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
       clearPassingNotice();
       setYouText(question);
       setReplyText('');
+      setSpeakingSentence('');
       setState('thinking');
       pausedFromRef.current = null;
       splitterRef.current.reset();
@@ -353,6 +358,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
         }
         playerRef.current?.cancel();
         setReplyText('');
+        setSpeakingSentence('');
         showNotice(n);
         speakNotice(n.speak); // so you know what happened without looking at the screen
         return;
@@ -453,6 +459,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
     showNotice(null);
     setYouText('');
     setReplyText('');
+    setSpeakingSentence('');
     setUsingBrowserVoice(false);
     setEchoCancelled(true);
     emptyCountRef.current = 0;
@@ -476,7 +483,9 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
           if (pausedFromRef.current) pausedFromRef.current = 'speaking';
           else setState('speaking');
         },
+        onSentenceStart: (text) => setSpeakingSentence(cleanForSpeech(text)),
         onIdle: () => {
+          setSpeakingSentence('');
           if (pausedFromRef.current) return; // decided when your words are transcribed
           if (stateRef.current === 'speaking' || (stateRef.current === 'thinking' && askDoneRef.current)) {
             backToListening();
@@ -609,6 +618,7 @@ export function useLiveVoice({ ask, language = 'en' }: UseLiveVoiceOptions): Use
     state,
     youText,
     replyText: cleanForSpeech(replyText),
+    speakingSentence,
     notice,
     muted,
     usingBrowserVoice,

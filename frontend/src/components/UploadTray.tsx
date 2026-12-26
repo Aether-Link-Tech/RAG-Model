@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronUp, CloudUpload, X } from 'lucide-react';
 import FileIcon from './FileIcon';
 import { Button } from './ui/button';
+import UploadProgress from './UploadProgress';
 import { StatusBadge } from './Badges';
 import { useUploadManager } from './UploadManager';
 import { isFollowed, isSending, type UploadItem } from '../hooks/useUploadQueue';
@@ -113,21 +114,7 @@ function TrayRow({ item }: { item: UploadItem }) {
         <span className="block text-[11px] tabular-nums text-muted-foreground" data-testid="tray-row-stage">
           {stageText(item)}
         </span>
-        {item.status === 'uploading' && (
-          <div
-            className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-label={`Uploading ${item.name}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={item.progress}
-          >
-            <div
-              className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-200 ease-[var(--ease-out)]"
-              style={{ transform: `scaleX(${Math.max(0, Math.min(100, item.progress)) / 100})` }}
-            />
-          </div>
-        )}
+        <UploadProgress item={item} />
         {problem && (
           <span className="block text-[11px] leading-snug text-destructive" data-testid="tray-row-error">
             {problem}

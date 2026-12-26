@@ -54,8 +54,12 @@ import { describeUploadError, precheck, type UploadRejection } from '../utils/up
 import { extensionOf, fileKind, formatBytes, formatDate } from '../utils/format';
 import type { Collection, Document } from '../types';
 
+/** Something to start as soon as the panel opens (chosen in a card's menu). */
+export type DrawerAction = 'rename' | 'replace' | 'publish';
+
 interface Props {
   doc: Document | null;
+  action?: DrawerAction | null;
   canDelete: boolean;
   collections?: Collection[];
   onClose: () => void;
@@ -68,6 +72,7 @@ interface Props {
 
 export default function DocumentDrawer({
   doc,
+  action = null,
   canDelete,
   collections = [],
   onClose,
@@ -92,12 +97,15 @@ export default function DocumentDrawer({
   const [rejection, setRejection] = useState<(UploadRejection & { filename: string }) | null>(null);
 
   useEffect(() => {
-    setRenaming(false);
+    setRenaming(action === 'rename');
     setConfirmDelete(false);
-    setConfirmPublish(false);
+    setConfirmPublish(action === 'publish');
     setCopiedHash(false);
     setName(doc?.filename ?? '');
-  }, [doc?.id]);
+    if (doc && action === 'replace') replaceInput.current?.click();
+    // Runs once per opened document.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.id, action]);
 
   const trapActive = Boolean(doc) && !confirmDelete && !confirmPublish && !rejection;
   useFocusTrap(drawerRef, trapActive, onClose, true);

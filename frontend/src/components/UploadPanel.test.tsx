@@ -105,7 +105,8 @@ describe('UploadPanel: multi-file upload (AL-359)', () => {
 
     const bar = await screen.findByRole('progressbar', { name: 'Uploading a.pdf' });
     expect(bar).toHaveAttribute('aria-valuenow', '40');
-    expect(within(rows()[0]).getByTestId('upload-row-stage')).toHaveTextContent('Uploading… 40%');
+    expect(within(rows()[0]).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
+    expect(rows()[0]).toHaveTextContent('40%');
     expect(within(rows()[1]).getByTestId('upload-row-stage')).toHaveTextContent('Waiting');
     expect(docs.uploadDocument).toHaveBeenCalledTimes(1);
 

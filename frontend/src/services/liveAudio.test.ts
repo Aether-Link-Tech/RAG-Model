@@ -7,6 +7,7 @@ import {
   encodeWav,
   looksLikeEcho,
   resample,
+  unstreamedAnswer,
 } from './liveAudio';
 
 const FRAME_MS = 20;
@@ -152,6 +153,23 @@ describe('SentenceSplitter', () => {
     const out = s.push(long);
     expect(out.length).toBe(1);
     expect(out[0].length).toBeLessThanOrEqual(221);
+  });
+});
+
+describe('unstreamedAnswer', () => {
+  const noInfo = 'The uploaded documents do not contain enough information to answer this question.';
+
+  it('speaks an answer that arrived whole, with no streamed words', () => {
+    expect(unstreamedAnswer('', noInfo)).toBe(noInfo);
+    expect(unstreamedAnswer('  \n', `  ${noInfo} `)).toBe(noInfo);
+  });
+
+  it('adds nothing when the answer was streamed (already spoken)', () => {
+    expect(unstreamedAnswer('Paris is the capital.', 'Paris is the capital [1].')).toBe('');
+  });
+
+  it('speaks nothing for an empty answer', () => {
+    expect(unstreamedAnswer('', '   ')).toBe('');
   });
 });
 

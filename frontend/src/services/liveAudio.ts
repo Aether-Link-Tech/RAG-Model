@@ -403,19 +403,21 @@ export class MicVad {
 
 // ------------------------------------------------------------------ text helpers
 
-/** Remove markdown, links and [1]-style citations so they are neither shown under the orb nor spoken. */
+/** Remove markdown, links, code blocks, and [1]-style citations so they are neither shown under the orb nor spoken. */
 export function cleanForSpeech(text: string): string {
   return text
+    .replace(/```[\s\S]*?```/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/\[(?:\d+(?:\s*[,-]\s*\d+)*)\]/g, '')
-    .replace(/[*_`#>|~]+/g, ' ')
+    .replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, '')
+    .replace(/[*_`#>|~$]+/g, ' ')
     .replace(/\s+([.,!?;:])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-const SENTENCE_END = /[.!?…]+["')\]]*(?=\s)|\n+/g;
-const MIN_SENTENCE = 12; // very short pieces ("Yes.") are joined with the next one
+const SENTENCE_END = /[.!?…]+["')\]]*(?=\s)|\n{2,}/g;
+const MIN_SENTENCE = 18; // very short pieces ("Yes.") are joined with the next one
 const SOFT_LIMIT = 220; // no sentence end in sight: break at a comma or space
 
 export class SentenceSplitter {

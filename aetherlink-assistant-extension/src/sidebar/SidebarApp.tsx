@@ -8,23 +8,31 @@ import {
   LogIn,
   LogOut,
   MessageSquare,
+  MessageSquarePlus,
   Moon,
+  PanelLeft,
   Plus,
   RefreshCw,
   Sun,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
 import { ScrollArea } from "../components/ui/scroll-area";
 import ChatInput from "../components/ChatInput";
+import { useLiveVoice } from "../hooks/useLiveVoice";
+import { Volume2, VolumeX, Square } from "lucide-react";
 import ChatMessage from "../components/ChatMessage";
 import { CollectionsPanel } from "../components/CollectionsPanel";
 import {
   askRag,
   clearOpenRagTabs,
   createRagCollection,
+  deleteBackendConversation,
   fetchCollections,
+  fetchConversationMessages,
+  fetchConversations,
   fetchCourseResources,
   fetchEnrolledCourses,
   getMoodleSessionFromActiveTab,
@@ -68,6 +76,78 @@ export default function SidebarApp() {
 
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [asking, setAsking] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [sessions, setSessions] = useState<{ id: string; title: string; updatedAt: number; messages: ChatItem[] }[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSignedIn) return;
+    fetchConversations().then((remote) => {
+      if (remote.length === 0) return;
+      setSessions((prev) => {
+        const localMap = new Map(prev.map((s) => [s.id, s]));
+        return remote.map((r) => ({
+          id: r.id,
+          title: r.title || "Untitled chat",
+          updatedAt: r.updated_at ? Date.parse(r.updated_at) : Date.now(),
+          messages: localMap.get(r.id)?.messages || [],
+        }));
+      });
+    });
+  }, [isSignedIn, historyOpen]);
+
+  useEffect(() => {
+    if (messages.length === 0) return;
+    setSessions((prev) => {
+      const firstUser = messages.find((m) => m.role === "user")?.content || "New chat";
+      const title = firstUser.slice(0, 40) + (firstUser.length > 40 ? "…" : "");
+      const id = activeSessionId || `chat-${Date.now()}`;
+      if (!activeSessionId) setActiveSessionId(id);
+      const next = [
+        { id, title, updatedAt: Date.now(), messages },
+        ...prev.filter((s) => s.id !== id),
+      ].slice(0, 30);
+      chrome.storage.local.set({ aetherlink_chat_sessions: next });
+      return next;
+    });
+  }, [messages]);
+
+  function startNewChat() {
+    setActiveSessionId(`chat-${Date.now()}`);
+    setMessages([]);
+    setHistoryOpen(false);
+  }
+
+  async function selectSession(id: string) {
+    setActiveSessionId(id);
+    setHistoryOpen(false);
+    const found = sessions.find((s) => s.id === id);
+    if (found && found.messages.length > 0) {
+      setMessages(found.messages);
+      return;
+    }
+    const msgs = await fetchConversationMessages(id);
+    setMessages(
+      msgs.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+      })),
+    );
+  }
+
+  function deleteSession(id: string) {
+    deleteBackendConversation(id).catch(() => {});
+    setSessions((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      chrome.storage.local.set({ aetherlink_chat_sessions: next });
+      if (activeSessionId === id) {
+        setActiveSessionId(next[0]?.id ?? null);
+        setMessages(next[0]?.messages ?? []);
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -225,6 +305,23 @@ export default function SidebarApp() {
       setCoursesStatus(err instanceof Error ? err.message : "Sync failed");
     }
   }
+
+  const liveVoice = useLiveVoice({
+    ask: async (question, { onToken }) => {
+      setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", content: question }]);
+      try {
+        const answer = await askRag(question, {
+          collectionId: selectedCollectionId || undefined,
+        });
+        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: "assistant", content: answer }]);
+        onToken(answer);
+        return { answer, error: null };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to get answer.";
+        return { answer: null, error: msg };
+      }
+    },
+  });
 
   async function handleAsk(text: string) {
     const userMsg: ChatItem = { id: crypto.randomUUID(), role: "user", content: text };
@@ -482,9 +579,79 @@ export default function SidebarApp() {
           />
         </ScrollArea>
       ) : (
-        <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="relative flex flex-1 flex-col overflow-hidden">
+          {historyOpen && (
+            <>
+              <div
+                className="absolute inset-0 z-20 bg-black/40"
+                onClick={() => setHistoryOpen(false)}
+              />
+              <div className="absolute inset-y-0 left-0 z-30 flex w-60 flex-col border-r border-border bg-background shadow-lg">
+                <div className="flex items-center justify-between border-b border-border px-3 py-2">
+                  <span className="text-xs font-semibold">Chat History</span>
+                  <button
+                    type="button"
+                    onClick={startNewChat}
+                    title="New chat"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                  >
+                    <MessageSquarePlus className="size-3.5" />
+                    New
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
+                  {sessions.length === 0 ? (
+                    <p className="px-2 py-4 text-center text-[11px] text-muted-foreground">
+                      No saved chats yet.
+                    </p>
+                  ) : (
+                    sessions.map((s) => (
+                      <div
+                        key={s.id}
+                        className={`group flex items-center justify-between rounded-md px-2 py-1.5 text-xs cursor-pointer ${
+                          s.id === activeSessionId ? "bg-muted font-medium" : "hover:bg-muted/60"
+                        }`}
+                        onClick={() => selectSession(s.id)}
+                      >
+                        <span className="truncate flex-1">{s.title}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteSession(s.id);
+                          }}
+                          title="Delete chat"
+                          className="ml-1 hidden rounded p-0.5 text-muted-foreground hover:text-red-500 group-hover:inline-flex"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </>
+          )}
           <div className="flex items-center justify-between border-b border-border px-3 py-1.5 text-[11px]">
-            <span className="text-muted-foreground">Scope:</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((v) => !v)}
+                title="Chat history"
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <PanelLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={startNewChat}
+                title="New chat"
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <MessageSquarePlus className="size-3.5" />
+              </button>
+              <span className="text-muted-foreground ml-1">Scope:</span>
+            </div>
             <div className="flex items-center gap-1">
               {(["all", "private", "public"] as const).map((v) => (
                 <Button
@@ -512,7 +679,48 @@ export default function SidebarApp() {
             </div>
           </ScrollArea>
           <div className="border-t border-border p-2">
-            <ChatInput onSend={handleAsk} onUploadFile={handleChatUpload} disabled={asking} />
+            {liveVoice.state !== "idle" && (
+              <div className="mx-3 mb-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium capitalize text-foreground">
+                    Live Voice: {liveVoice.state}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={liveVoice.toggleMute}
+                      className="p-1 rounded hover:bg-muted"
+                      title={liveVoice.muted ? "Unmute" : "Mute"}
+                    >
+                      {liveVoice.muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={liveVoice.stop}
+                      className="p-1 rounded text-red-500 hover:bg-muted"
+                      title="Stop Live Voice"
+                    >
+                      <Square className="size-3.5 fill-current" />
+                    </button>
+                  </div>
+                </div>
+                {liveVoice.youText && (
+                  <p className="text-muted-foreground truncate">You: {liveVoice.youText}</p>
+                )}
+                {liveVoice.replyText && (
+                  <p className="text-foreground line-clamp-2">{liveVoice.replyText}</p>
+                )}
+                {liveVoice.notice && (
+                  <p className="text-red-500">{liveVoice.notice.message}</p>
+                )}
+              </div>
+            )}
+            <ChatInput
+              onSend={handleAsk}
+              onUploadFile={handleChatUpload}
+              onStartLiveVoice={liveVoice.start}
+              disabled={asking || liveVoice.state !== "idle"}
+            />
           </div>
         </div>
       )}

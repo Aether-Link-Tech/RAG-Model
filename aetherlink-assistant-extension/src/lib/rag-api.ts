@@ -326,3 +326,144 @@ export async function uploadMoodleResource(
   }
   return "Sent ✓";
 }
+
+export interface TranscriptionResponse {
+  text: string;
+  language: string | null;
+}
+
+export class TranscriptionError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+  ) {
+    super(message);
+    this.name = "TranscriptionError";
+  }
+}
+
+export class SynthesisError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+  ) {
+    super(message);
+    this.name = "SynthesisError";
+  }
+}
+
+function extensionForAudioMime(mimeType: string): string {
+  const base = mimeType.split(";", 1)[0].trim().toLowerCase();
+  if (base === "audio/mp4" || base === "audio/m4a" || base === "audio/x-m4a") return ".m4a";
+  if (base === "audio/ogg") return ".ogg";
+  if (base === "audio/wav" || base === "audio/x-wav") return ".wav";
+  if (base === "audio/mpeg" || base === "audio/mp3") return ".mp3";
+  return ".webm";
+}
+
+export async function transcribeAudio(
+  blob: Blob,
+  options: { language?: string | null; filename?: string; signal?: AbortSignal } = {},
+): Promise<TranscriptionResponse> {
+  if (!blob || blob.size === 0) {
+    throw new Error("No audio was captured. Please try speaking again.");
+  }
+  if (blob.size > 10 * 1024 * 1024) {
+    throw new Error("Recording exceeds the 10 MB upload limit. Please keep recordings shorter.");
+  }
+
+  const filename = options.filename ?? `recording${extensionForAudioMime(blob.type || "audio/webm")}`;
+  const language = options.language === undefined ? "en" : options.language;
+
+  const formData = new FormData();
+  formData.append("file", blob, filename);
+  if (language) {
+    formData.append("language", language);
+  }
+
+  let res: Response;
+  try {
+    res = await ragFetch("/api/v1/speech/transcribe", {
+      method: "POST",
+      body: formData,
+      signal: options.signal,
+    });
+  } catch (err) {
+    throw new TranscriptionError(err instanceof Error ? err.message : "Failed to reach speech service.");
+  }
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new TranscriptionError(
+      errData.detail || `Failed to transcribe audio (${res.status}).`,
+      res.status,
+    );
+  }
+
+  const data = (await res.json()) as TranscriptionResponse;
+  return {
+    text: typeof data?.text === "string" ? data.text.trim() : "",
+    language: data?.language ?? null,
+  };
+}
+
+export async function synthesizeSpeech(
+  text: string,
+  options: { voice?: string; speed?: number; signal?: AbortSignal } = {},
+): Promise<ArrayBuffer> {
+  let res: Response;
+  try {
+    res = await ragFetch("/api/v1/speech/synthesize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        voice: options.voice,
+        speed: options.speed ?? 1.0,
+      }),
+      signal: options.signal,
+    });
+  } catch {
+    throw new SynthesisError("Voice reply failed.");
+  }
+
+  if (!res.ok) {
+    throw new SynthesisError("Voice reply failed.", res.status);
+  }
+  return res.arrayBuffer();
+}
+
+export interface BackendConversationSummary {
+  id: string;
+  title: string;
+  updated_at?: string;
+}
+
+export interface BackendConversationMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
+export async function fetchConversations(): Promise<BackendConversationSummary[]> {
+  const res = await ragFetch("/api/v1/chat/conversations");
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function fetchConversationMessages(
+  conversationId: string,
+): Promise<BackendConversationMessage[]> {
+  const res = await ragFetch(`/api/v1/chat/conversations/${conversationId}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.messages) ? data.messages : [];
+}
+
+export async function deleteBackendConversation(conversationId: string): Promise<boolean> {
+  const res = await ragFetch(`/api/v1/chat/conversations/${conversationId}`, {
+    method: "DELETE",
+  });
+  return res.ok;
+}

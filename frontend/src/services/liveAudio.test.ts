@@ -158,7 +158,7 @@ describe('SentenceSplitter', () => {
 describe('cleanForSpeech', () => {
   it('strips links, citations and markdown symbols', () => {
     expect(cleanForSpeech('See [the policy](http://x) and `code` [3, 4].')).toBe('See the policy and code.');
-    expect(cleanForSpeech('## Title\n- item')).toBe('Title - item');
+    expect(cleanForSpeech('## Title\n- item')).toBe('Title item');
   });
 });
 

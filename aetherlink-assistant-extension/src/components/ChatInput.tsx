@@ -1,17 +1,35 @@
 import {useState, useRef, useEffect} from 'react'
-import {Paperclip, SendHorizontal} from 'lucide-react'
-import {Button} from './ui/button'
+import {ArrowUp, AudioLines, Loader2, Mic, Plus, Square} from 'lucide-react'
+import {useVoiceRecorder} from '../hooks/useVoiceRecorder'
 
 interface ChatInputProps {
   onSend: (message: string) => void
   onUploadFile?: (file: File) => void
+  onStartLiveVoice?: () => void
   disabled?: boolean
 }
 
-export default function ChatInput({onSend, onUploadFile, disabled}: ChatInputProps) {
+export default function ChatInput({onSend, onUploadFile, onStartLiveVoice, disabled}: ChatInputProps) {
   const [input, setInput] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const {
+    status: recStatus,
+    elapsedSeconds,
+    error: recError,
+    isSupported: recSupported,
+    startRecording,
+    stopRecording,
+    clearError,
+  } = useVoiceRecorder({
+    onTranscribed: (text) => {
+      if (text) {
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text))
+        textareaRef.current?.focus()
+      }
+    },
+  })
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -38,51 +56,101 @@ export default function ChatInput({onSend, onUploadFile, disabled}: ChatInputPro
     }
   }
 
+  const hasText = input.trim().length > 0
+
   return (
-    <form onSubmit={handleSubmit} className="flex items-end gap-2 p-3">
-      {onUploadFile && (
-        <>
-          <input
-            ref={fileRef}
-            type="file"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) onUploadFile(f)
-              e.target.value = ''
-            }}
-          />
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            disabled={disabled}
-            onClick={() => fileRef.current?.click()}
-            title="Upload file to collection"
-            className="shrink-0"
-          >
-            <Paperclip className="size-4" />
-          </Button>
-        </>
+    <div className="px-3 pb-3 pt-1">
+      {recError && (
+        <div className="mb-1.5 flex items-center justify-between gap-2 px-2 text-[11px] text-red-500">
+          <span>{recError}</span>
+          <button type="button" onClick={clearError} className="underline">Dismiss</button>
+        </div>
       )}
-      <textarea
-        ref={textareaRef}
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder="Message AetherLink..."
-        disabled={disabled}
-        rows={1}
-        className="flex min-h-9 max-h-[120px] flex-1 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
-      />
-      <Button
-        type="submit"
-        size="icon"
-        disabled={disabled || !input.trim()}
-        aria-label="Send message"
+      <form
+        onSubmit={handleSubmit}
+        className="flex items-end gap-1 rounded-3xl border border-border bg-muted/40 px-2 py-1.5 shadow-xs focus-within:border-ring/60"
       >
-        <SendHorizontal className="size-4" />
-      </Button>
-    </form>
+        {onUploadFile && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) onUploadFile(f)
+                e.target.value = ''
+              }}
+            />
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => fileRef.current?.click()}
+              title="Upload file to collection"
+              className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              <Plus className="size-4" />
+            </button>
+          </>
+        )}
+        <textarea
+          ref={textareaRef}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Message AetherLink..."
+          disabled={disabled}
+          rows={1}
+          className="max-h-[120px] min-h-[32px] flex-1 resize-none overflow-hidden bg-transparent px-2 py-1.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
+        />
+        {recSupported && (
+          <button
+            type="button"
+            disabled={disabled || recStatus === 'transcribing'}
+            onClick={() => (recStatus === 'recording' ? stopRecording() : startRecording())}
+            title={
+              recStatus === 'recording'
+                ? `Stop recording (${elapsedSeconds}s)`
+                : recStatus === 'transcribing'
+                  ? 'Transcribing...'
+                  : 'Speech to text'
+            }
+            className={`flex size-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+              recStatus === 'recording'
+                ? 'bg-red-500 text-white hover:bg-red-600'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            {recStatus === 'transcribing' ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : recStatus === 'recording' ? (
+              <Square className="size-3.5 fill-current" />
+            ) : (
+              <Mic className="size-4" />
+            )}
+          </button>
+        )}
+        {hasText || !onStartLiveVoice ? (
+          <button
+            type="submit"
+            disabled={disabled || !hasText}
+            aria-label="Send message"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-35"
+          >
+            <ArrowUp className="size-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={disabled || recStatus === 'recording'}
+            onClick={onStartLiveVoice}
+            title="Start Live Voice chat"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-35"
+          >
+            <AudioLines className="size-4" />
+          </button>
+        )}
+      </form>
+    </div>
   )
 }

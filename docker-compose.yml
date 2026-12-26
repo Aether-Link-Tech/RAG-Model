@@ -69,6 +69,8 @@ services:
       - CLAMD_CONF_MaxFileSize=1100M
       - CLAMD_CONF_MaxScanSize=2000M
 
+  # OCR only since AL-426 (Tesseract + RapidOCR PP-OCRv6 small, no PyTorch); the name stays
+  # `whisper` so the backend URL (WHISPER_OCR_URL) does not change. Speech is in whisper-voice.
   whisper:
     build:
       context: docker/whisper
@@ -78,9 +80,9 @@ services:
     ports:
       - "127.0.0.1:${WHISPER_PORT:-9000}:9000"
     environment:
-      WHISPER_MODEL: ${WHISPER_MODEL:-base}
-    volumes:
-      - whisper_cache:/root/.cache/whisper
+      OCR_RAPID_VERSION: ${OCR_RAPID_VERSION:-PP-OCRv6}
+      OCR_RAPID_MODEL: ${OCR_RAPID_MODEL:-small}
+      OCR_RAPID_THREADS: ${OCR_RAPID_THREADS:-4}
 
   # Live voice + dictation (faster-whisper STT, Kokoro TTS). Kept apart from `whisper` (OCR) so a
   # heavy OCR job can never slow down a voice conversation. Models are baked into the image.
@@ -354,4 +356,3 @@ volumes:
   caddy_data:
   caddy_config:
   integrity_reports:
-  whisper_cache:

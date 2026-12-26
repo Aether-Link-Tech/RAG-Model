@@ -217,13 +217,116 @@ def test_rapidocr_phrase_split_preserves_word_spaces(monkeypatch):
     from ocr_pipeline.engines import RapidOCREngine
 
     eng = RapidOCREngine()
-    fake_boxes = [
-        ([[[10, 10], [410, 10], [410, 34], [10, 34]], "Smart Home or IoT System", 0.98]),
-    ]
-    monkeypatch.setattr(eng, "_get", lambda: (lambda img: (fake_boxes, None)))
+    fake_output = types.SimpleNamespace(  # RapidOCR 3.x output: parallel boxes / txts / scores
+        boxes=[[[10, 10], [410, 10], [410, 34], [10, 34]]],
+        txts=("Smart Home or IoT System",),
+        scores=(0.98,),
+    )
+    monkeypatch.setattr(eng, "_get", lambda: (lambda img: fake_output))
     lines = eng.read_region(np.full((60, 450), 255, dtype=np.uint8), (0, 0), "eng")
     merged = [structure.merge_close_tokens(l) for l in lines]
     assert merged[0].text == "Smart Home or IoT System"
+    assert lines[0].words[0].conf == pytest.approx(98.0)
+
+
+def test_rapidocr_empty_output_reads_nothing(monkeypatch):
+    from ocr_pipeline.engines import RapidOCREngine
+
+    eng = RapidOCREngine()
+    empty = types.SimpleNamespace(boxes=None, txts=None, scores=None)
+    monkeypatch.setattr(eng, "_get", lambda: (lambda img: empty))
+    assert eng.read_region(np.full((60, 450), 255, dtype=np.uint8), (0, 0), "eng") == []
+
+
+def test_rapidocr_defaults_to_pp_ocrv6_small():
+    from ocr_pipeline import engines as eng_mod
+
+    assert eng_mod.RAPID_VERSION == "PP-OCRv6"
+    assert eng_mod.RAPID_MODEL == "small"
+
+
+@pytest.mark.parametrize(
+    "confs, expected",
+    [
+        ([33, 20, 55, 61, 40, 12], True),     # handwriting: low mean, most words under 60
+        ([95, 96, 94, 97, 93, 95], False),    # clean print
+        ([84, 90, 40, 95, 88, 91], False),    # print with one bad word (decorative heading)
+        ([30, 20, 10, 40], False),            # too few words to decide
+        ([64, 66, 62, 63, 65, 61], False),    # low mean, but almost no word under 60
+        ([], False),
+    ],
+)
+def test_looks_handwritten(confs, expected):
+    assert quality.looks_handwritten(confs) is expected
+
+
+def _fake_engines(page_conf: float, calls: dict, tables: bool = False):
+    class FakeTess:
+        name = "tesseract"
+
+        def available(self):
+            return True
+
+        def page_words(self, img, lang, psm=3):
+            return [Word(f"w{i}", 40 + 70 * i, 40, 60, 24, page_conf, (1, 1, 1)) for i in range(8)]
+
+        def read_region(self, crop, offset, lang, single_line=False):
+            calls["tess_region"] += 1
+            return [Line(self.page_words(crop, lang))]
+
+    class FakeRapid:
+        name = "rapidocr"
+
+        def available(self):
+            return True
+
+        def read_region(self, crop, offset, lang, single_line=False):
+            calls["rapid"] += 1
+            return [Line([Word("Dear", 40, 40, 60, 24, 90), Word("Sara", 110, 40, 60, 24, 88)])]
+
+    engines_by_name = {"tesseract": FakeTess(), "rapidocr": FakeRapid()}
+    return lambda name: engines_by_name.get(name)
+
+
+def test_handwritten_page_goes_to_rapidocr_whole_page(monkeypatch):
+    calls = {"rapid": 0, "tess_region": 0}
+    monkeypatch.setattr(pipeline, "get_engine", _fake_engines(30, calls))
+    res = pipeline.run(_clean_text_image(), lang="eng", engine="auto")
+    assert "handwriting_route" in res.steps
+    assert calls == {"rapid": 1, "tess_region": 0}  # one whole-page read, no region re-reads
+    assert res.engines == {"rapidocr": 1}
+    assert "Dear Sara" in formatter.render(res, "plain")
+
+
+def test_printed_page_never_takes_the_handwriting_route(monkeypatch):
+    calls = {"rapid": 0, "tess_region": 0}
+    monkeypatch.setattr(pipeline, "get_engine", _fake_engines(95, calls))
+    res = pipeline.run(_clean_text_image(), lang="eng", engine="auto")
+    assert "handwriting_route" not in res.steps
+    assert calls["rapid"] == 0
+    assert res.primary_engine == "tesseract"
+
+
+def test_page_with_a_table_keeps_the_normal_path(monkeypatch):
+    calls = {"rapid": 0, "tess_region": 0}
+    monkeypatch.setattr(pipeline, "get_engine", _fake_engines(30, calls))
+    real_plan = pipeline.plan_regions
+
+    def plan_with_table(words, gray):
+        _tables, groups, h = real_plan(words, gray)
+        return [types.SimpleNamespace(cells=[], bbox=(0, 0, 10, 10))], groups, h
+
+    monkeypatch.setattr(pipeline, "plan_regions", plan_with_table)
+    res = pipeline.run(_clean_text_image(), lang="eng", engine="auto")
+    assert "handwriting_route" not in res.steps
+
+
+def test_forced_tesseract_engine_skips_the_handwriting_route(monkeypatch):
+    calls = {"rapid": 0, "tess_region": 0}
+    monkeypatch.setattr(pipeline, "get_engine", _fake_engines(30, calls))
+    res = pipeline.run(_clean_text_image(), lang="eng", engine="tesseract")
+    assert "handwriting_route" not in res.steps
+    assert calls["rapid"] == 0
 
 
 def test_florence_removed_from_engines_and_fallback():
@@ -248,11 +351,8 @@ def _make_sample_png() -> bytes:
 
 
 def _load_whisper_app(monkeypatch):
-    if "whisper" not in sys.modules:
-        stub = types.ModuleType("whisper")
-        stub.load_model = lambda name: object()
-        monkeypatch.setitem(sys.modules, "whisper", stub)
-
+    # The OCR service has no speech model since AL-426: it must import without `whisper`.
+    monkeypatch.setitem(sys.modules, "whisper", None)
     spec = importlib.util.spec_from_file_location("whisper_ocr_app", _WHISPER_DIR / "app.py")
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -366,6 +466,16 @@ def test_app_ocr_engines_excludes_florence_and_easyocr(monkeypatch):
     assert "florence-2" not in body["available"]
     assert "florence-2" not in body["modes"]
     assert "easyocr" not in body["available"]
+
+
+def test_ocr_service_has_no_speech_endpoint_and_reports_engines(monkeypatch):
+    whisper_app = _load_whisper_app(monkeypatch)
+    client = TestClient(whisper_app.app)
+    assert client.post("/transcribe", files={"file": ("a.webm", b"x", "audio/webm")}).status_code == 404
+    health = client.get("/health").json()
+    assert set(health) == {"status", "engines"}
+    assert set(health["engines"]) <= {"tesseract", "rapidocr"}
+    assert health["status"] == ("ok" if health["engines"] else "degraded")
 
 
 def test_app_ocr_endpoint_handles_png_and_pdf(monkeypatch):

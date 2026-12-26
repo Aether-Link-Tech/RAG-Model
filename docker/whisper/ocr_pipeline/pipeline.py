@@ -1,6 +1,8 @@
 """Adaptive, layout-aware, multi-engine OCR pipeline.
 
-    analyse -> conditional preprocessing -> page pass (Tesseract) -> layout (tables, XY-cut)
+    analyse -> conditional preprocessing -> page pass (Tesseract)
+    -> handwriting check (low Tesseract confidence, no tables): whole page to RapidOCR, done
+    -> layout (tables, XY-cut)
     -> region OCR (reuse page words when already reliable, otherwise re-read the region)
     -> quality score -> per-region fallback (RapidOCR) only when needed
     -> generic post-processing -> block classification -> OCRResult
@@ -26,7 +28,7 @@ from .analysis import analyze  # noqa: E402
 from .engines import get_engine, group_into_lines  # noqa: E402
 from .layout import _line_count, crop_box, plan_regions  # noqa: E402
 from .preprocess import prepare  # noqa: E402
-from .quality import lines_quality  # noqa: E402
+from .quality import lines_quality, looks_handwritten  # noqa: E402
 from .structure import classify, drop_noise_lines, merge_close_tokens  # noqa: E402
 from .types import Block, Line, OCRResult, Word, bbox_of  # noqa: E402
 
@@ -129,10 +131,19 @@ def run(image: ImageInput, lang: str = "eng", engine: str = "auto") -> OCRResult
     page_words = tess.page_words(gray, lang, psm=3)
     tables, groups, h = plan_regions(page_words, gray)
 
-    if not groups and not tables and engine == "auto":
-        rapid = get_engine("rapidocr")  # nothing readable for Tesseract (stylised/scene text)
-        if rapid is not None:
-            return _finish_forced(result, rapid, gray, lang, started)
+    if engine == "auto" and not tables:
+        # Nothing readable for Tesseract (stylised/scene text), or a page it reads with low
+        # confidence (handwriting): read the whole page with RapidOCR. Re-reading Tesseract's
+        # regions does not help there, because its layout of handwriting is wrong too
+        # (AL-425 spike: CER 0.73 region by region vs 0.41 whole page). Pages with tables keep
+        # the normal path, which reads tables cell by cell.
+        handwritten = bool(groups) and looks_handwritten([w.conf for w in page_words])
+        if not groups or handwritten:
+            rapid = get_engine("rapidocr")
+            if rapid is not None:
+                if handwritten:
+                    result.steps.append("handwriting_route")
+                return _finish_forced(result, rapid, gray, lang, started)
 
     def process(group: list[Word]) -> tuple[Block, int]:
         bbox = crop_box(group, h, gray.shape)

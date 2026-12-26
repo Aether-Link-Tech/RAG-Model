@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import shutil
 import threading
 from typing import Optional, Protocol
@@ -94,8 +95,18 @@ class TesseractEngine:
 
 
 # --------------------------------------------------------------------------- RapidOCR
+RAPID_VERSION = os.getenv("OCR_RAPID_VERSION", "PP-OCRv6")
+RAPID_MODEL = os.getenv("OCR_RAPID_MODEL", "small")
+RAPID_THREADS = int(os.getenv("OCR_RAPID_THREADS", "4"))
+
+
 class RapidOCREngine:
-    """PaddleOCR detection+recognition models in ONNX (Apache-2.0, ~15 MB, CPU)."""
+    """PaddleOCR detection + recognition in ONNX via RapidOCR 3.x (Apache-2.0, CPU).
+
+    Default PP-OCRv6 small: in the AL-425 spike it halved the character errors of PP-OCRv4 on
+    handwritten pages at the same speed (docs/HANDWRITING_OCR_SPIKE.md). The models are baked
+    into the image at build time, so nothing is downloaded at run time.
+    """
 
     name = "rapidocr"
 
@@ -105,28 +116,45 @@ class RapidOCREngine:
         self._failed = False
 
     def available(self) -> bool:
-        return not self._failed and importlib.util.find_spec("rapidocr_onnxruntime") is not None
+        return not self._failed and importlib.util.find_spec("rapidocr") is not None
 
     def _get(self):
         with self._lock:
             if self._ocr is None and not self._failed:
                 try:
-                    from rapidocr_onnxruntime import RapidOCR
+                    from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
 
-                    self._ocr = RapidOCR()
-                except Exception as exc:  # missing native libs, bad install
+                    version, model = OCRVersion(RAPID_VERSION), ModelType(RAPID_MODEL)
+                    self._ocr = RapidOCR(params={
+                        "Global.log_level": "warning",
+                        "EngineConfig.onnxruntime.intra_op_num_threads": RAPID_THREADS,
+                        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                        "Det.ocr_version": version, "Det.model_type": model, "Det.lang_type": LangDet.CH,
+                        "Rec.ocr_version": version, "Rec.model_type": model, "Rec.lang_type": LangRec.CH,
+                    })
+                except Exception as exc:  # missing native libs, bad install, unknown model name
                     logger.warning("RapidOCR unavailable: %s", exc)
                     self._failed = True
             return self._ocr
+
+    def warm(self) -> None:
+        self._get()
+
+    @staticmethod
+    def _results(output) -> list:
+        """RapidOCR 3.x output -> [(points, text, score), ...]."""
+        boxes, txts, scores = getattr(output, "boxes", None), getattr(output, "txts", None), getattr(output, "scores", None)
+        if boxes is None or txts is None:
+            return []
+        return list(zip(boxes, txts, scores if scores is not None else [1.0] * len(txts)))
 
     def read_region(self, crop, offset, lang, single_line=False) -> list[Line]:
         ocr = self._get()
         if ocr is None:
             return []
         dx, dy = offset
-        boxes, _ = ocr(cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR))
         words: list[Word] = []
-        for points, text, score in boxes or []:
+        for points, text, score in self._results(ocr(cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR))):
             xs = [p[0] for p in points]
             ys = [p[1] for p in points]
             x0, y0 = int(min(xs)), int(min(ys))

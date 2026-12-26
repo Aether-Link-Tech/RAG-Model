@@ -1,76 +1,42 @@
-import io
-import os
-import tempfile
-import threading
-from typing import Optional
+"""OCR service (the `whisper` container): adaptive, layout-aware OCR for images and PDFs.
 
-import whisper
+GET  /health        -> which OCR engines are ready
+GET  /ocr/engines   -> available engines and modes
+POST /ocr           -> text, blocks, engines used, quality
+
+Speech moved to the `whisper-voice` container (AL-428); this service no longer has a speech model
+(AL-426), so it needs no PyTorch. Only the backend and worker call it.
+"""
+import os
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 import ocr_pipeline
 import pdf_ocr
-
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
+from ocr_pipeline.engines import get_engine
 
 app = FastAPI(
-    title="OpenAI Whisper ASR Service",
-    description="Speech-to-text API powered by openai/whisper",
-    version="1.0.0",
+    title="OCR service",
+    description="Adaptive multi-engine OCR (Tesseract + RapidOCR PP-OCRv6) for images and PDFs",
+    version="2.0.0",
 )
 
-model = None
-_transcribe_lock = threading.Lock()
-
-
-def _run_transcribe(audio_path: str, options: dict) -> dict:
-    with _transcribe_lock:
-        return model.transcribe(audio_path, **options)
+ENGINE_NAMES = ["tesseract", "rapidocr"]
 
 
 @app.on_event("startup")
-def load_model() -> None:
-    global model
-    model = whisper.load_model(WHISPER_MODEL)
+def warm_engines() -> None:
+    """Load the RapidOCR models once at startup, so the first page does not pay the load time."""
+    engine = get_engine("rapidocr")
+    if engine is not None and hasattr(engine, "warm"):
+        engine.warm()
 
 
 @app.get("/health")
 def health() -> dict:
-    return {
-        "status": "ok" if model is not None else "loading",
-        "model": WHISPER_MODEL,
-    }
-
-
-@app.post("/transcribe")
-async def transcribe(
-    file: UploadFile = File(...),
-    language: Optional[str] = Form(default=None),
-    task: str = Form(default="transcribe"),
-) -> dict:
-    if model is None:
-        raise HTTPException(status_code=503, detail="Model is still loading")
-    if task not in {"transcribe", "translate"}:
-        raise HTTPException(status_code=400, detail="task must be 'transcribe' or 'translate'")
-
-    suffix = os.path.splitext(file.filename or "audio.wav")[1] or ".wav"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await file.read())
-        tmp_path = tmp.name
-
-    try:
-        options = {"task": task}
-        if language:
-            options["language"] = language
-        result = await run_in_threadpool(_run_transcribe, tmp_path, options)
-        return {
-            "text": result.get("text", "").strip(),
-            "language": result.get("language"),
-            "segments": result.get("segments", []),
-        }
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+    available = [name for name in ENGINE_NAMES if get_engine(name) is not None]
+    return {"status": "ok" if available else "degraded", "engines": available}
 
 
 ENGINES = {"auto", "tesseract", "rapidocr"}
@@ -81,10 +47,7 @@ DEFAULT_MIN_CHARS = int(os.getenv("OCR_MIN_TEXT_CHARS", os.getenv("IMAGE_MIN_TEX
 @app.get("/ocr/engines")
 def list_ocr_engines() -> dict:
     """List all registered OCR engines and their availability in this container."""
-    from ocr_pipeline.engines import get_engine
-
-    names = ["tesseract", "rapidocr"]
-    available = [name for name in names if get_engine(name) is not None]
+    available = [name for name in ENGINE_NAMES if get_engine(name) is not None]
     return {
         "available": available,
         "modes": ["auto", *available],
@@ -105,7 +68,8 @@ async def ocr_image(
 ) -> dict:
     """Adaptive, layout-aware OCR for images and PDFs.
 
-    - engine: auto (Tesseract + quality-triggered fallback), tesseract, rapidocr.
+    - engine: auto (Tesseract + quality-triggered fallback; handwritten pages go to RapidOCR
+      directly), tesseract, rapidocr.
     - format: plain (lines joined with ' - ', default), markdown, lines, blocks.
     - min_chars: minimum alphanumeric characters required (default 20); 0 skips the 422 check.
     """

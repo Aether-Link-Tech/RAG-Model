@@ -153,7 +153,7 @@ Never commit `.env`. Outside `ENV=development`, the backend refuses to start wit
 | `PARSER_INPUT_MODE` | `stdin` | `stdin` streams the file into the sandbox; `mount` bind-mounts it read-only (needs read access for UID 10001) |
 | `PARSER_MAX_OUTPUT_BYTES` / `PARSER_LAYOUT_MAX_OUTPUT_BYTES` / `PARSER_PREVIEW_MAX_OUTPUT_BYTES` | 200 / 400 / 48 MB | Output caps |
 
-## OCR and speech (`whisper` service)
+## OCR (`whisper` service) and speech (`whisper-voice` service)
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -162,8 +162,10 @@ Never commit `.env`. Outside `ENV=development`, the backend refuses to start wit
 | `OCR_PIPELINE` / `OCR_ADAPTIVE_LANG` / `OCR_ADAPTIVE_FORMAT` | `adaptive` / `eng` / `markdown` | |
 | `OCR_DOCUMENT_BUDGET_SECONDS` / `OCR_BATCH_SIZE` | `300` / `1` | |
 | `IMAGE_MIN_TEXT_CHARS` | `20` | An uploaded image needs at least this many letters/digits of OCR text to be indexed |
+| `OCR_RAPID_VERSION` / `OCR_RAPID_MODEL` / `OCR_RAPID_THREADS` | `PP-OCRv6` / `small` / `4` | RapidOCR models in the `whisper` service (AL-426); other choices must be baked into the image |
+| `OCR_HANDWRITING_MAX_CONF` / `OCR_HANDWRITING_MIN_LOW_SHARE` / `OCR_HANDWRITING_MIN_WORDS` | `65` / `0.3` / `5` | Handwriting check: a page Tesseract reads with lower confidence goes to RapidOCR whole ([HANDWRITING_OCR_SPIKE.md](HANDWRITING_OCR_SPIKE.md)) |
 | `STT_ENABLED` | `True` | Voice questions |
-| `WHISPER_STT_URL` | empty = `WHISPER_OCR_URL` | Speech-to-text service |
+| `WHISPER_STT_URL` | empty = `http://whisper-voice:9000` | Speech-to-text service (the `whisper` service has no speech model since AL-426) |
 | `STT_TIMEOUT_SECONDS` / `STT_MAX_UPLOAD_BYTES` | `60` / 10 MB | |
 
 > **Upgrade slot: live voice conversation.** Its settings (for example text-to-speech service, voice and
@@ -175,7 +177,7 @@ Never commit `.env`. Outside `ENV=development`, the backend refuses to start wit
 |---|---|---|
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_PORT` | `rag_db` / `postgres` / `postgres` / `5432` | Database container |
 | `REDIS_PORT`, `OLLAMA_PORT`, `WHISPER_PORT`, `BACKEND_PORT` | `6379`, `11434`, `9000`, `8000` | Laptop-side ports (loopback only) |
-| `WHISPER_MODEL` | `base` | Whisper speech model |
+| `VOICE_WHISPER_MODEL` | `base` | Speech model baked into `whisper-voice` |
 | `BACKEND_CPUS` / `BACKEND_MEMORY`, `WORKER_CPUS` / `WORKER_MEMORY` | `4` / `4g` | Resource caps |
 | `WORKER_CONCURRENCY` | `1` | Celery processes |
 | `PUBLIC_BIND` / `HTTP_PORT` / `HTTPS_PORT` / `SITE_ADDRESS` | `127.0.0.1` / `80` / `443` / `localhost` | Caddy |

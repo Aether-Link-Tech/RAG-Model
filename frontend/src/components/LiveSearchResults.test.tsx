@@ -165,12 +165,12 @@ describe('live search (FR-097)', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/chat'); // did not navigate
   });
 
-  it('previews an owned file the viewer cannot open (e.g. DOCX)', async () => {
-    vi.mocked(liveSearch).mockResolvedValue(response([hit({ filename: 'Plan.docx' })]));
+  it('previews an owned file the viewer cannot open (e.g. ODT)', async () => {
+    vi.mocked(liveSearch).mockResolvedValue(response([hit({ filename: 'Plan.odt' })]));
     const { box } = renderSidebar();
     await userEvent.type(box, 'handb');
     await userEvent.click(await screen.findByTestId('live-hit'));
-    const dialog = await screen.findByRole('dialog', { name: 'Plan.docx' });
+    const dialog = await screen.findByRole('dialog', { name: 'Plan.odt' });
     await userEvent.click(within(dialog).getByRole('button', { name: /go to my documents/i }));
     expect(screen.getByTestId('location')).toHaveTextContent('/documents');
   });

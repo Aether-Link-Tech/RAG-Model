@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { splitPinned, usePinnedChats } from '../hooks/usePinnedChats';
+import { splitSections, useChatOrganizer } from '../hooks/useChatOrganizer';
+import AetherMark from './AetherMark';
+import ChatRow from './ChatRow';
+import SectionHeading from './SectionHeading';
+import StorageCard from './StorageCard';
 import {
   Activity,
   Bell,
@@ -9,22 +15,17 @@ import {
   FileText,
   LogOut,
   MessageSquare,
-  Monitor,
-  Moon,
   MoreHorizontal,
+  PanelLeftClose,
   Plus,
   Search,
   Settings,
   ShieldAlert,
-  Sun,
-  Trash2,
   User as UserIcon,
 } from 'lucide-react';
 import LiveSearchResults from './LiveSearchResults';
 import { LIVE_SEARCH_MIN_CHARS, useLiveSearch } from '../hooks/useLiveSearch';
-import { useTheme, type ThemePreference } from '../hooks/useTheme';
 import type { Collection, ConversationSummary, UploadCheckResponse, User } from '../types';
-import { formatBytes } from '../utils/format';
 
 const LIVE_RESULTS_ID = 'live-search-results';
 
@@ -45,6 +46,10 @@ interface WorkspaceSidebarProps {
   onDeleteConversation: (id: string) => void;
   onOpenAccount: (tab: 'account' | 'settings') => void;
   onLogout: () => void;
+  /** Hide the sidebar (desktop) or close it (mobile). */
+  onCollapse?: () => void;
+  /** Snow is on: the logo wears a little snow too. */
+  snowOn?: boolean;
 }
 
 export default function WorkspaceSidebar({
@@ -62,11 +67,13 @@ export default function WorkspaceSidebar({
   onDeleteConversation,
   onOpenAccount,
   onLogout,
+  onCollapse,
+  snowOn = false,
 }: WorkspaceSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { preference, setTheme } = useTheme();
   const searchRef = useRef<HTMLInputElement>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState('');
   const isChatRoute = location.pathname.startsWith('/chat');
   const isDocsRoute = location.pathname.startsWith('/documents');
@@ -74,6 +81,34 @@ export default function WorkspaceSidebar({
   const [historyOpen, setHistoryOpen] = useState(isChatRoute);
   const [collectionsOpen, setCollectionsOpen] = useState(isDocsRoute);
   const [menuOpen, setMenuOpen] = useState(false);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  // Close the account menu on a click outside it, or with Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (footerRef.current && !footerRef.current.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  // Close it when the page changes too.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatar_url]);
 
   // Adapt expanded sidebar sections to the active page context.
   useEffect(() => {
@@ -109,31 +144,76 @@ export default function WorkspaceSidebar({
   const filteredConversations = q
     ? conversations.filter((c) => c.title.toLowerCase().includes(q))
     : conversations;
+  const { pinned } = usePinnedChats(user?.id);
+  const { unread, sections, sectionOf, setUnread } = useChatOrganizer(user?.id);
+  const { pinnedItems, others } = splitPinned(filteredConversations, pinned);
+  const { groups, rest } = splitSections(others, sections, sectionOf);
+  // While searching, only sections with a match are shown.
+  const shownGroups = q ? groups.filter((g) => g.items.length > 0) : groups;
+  // The sidebar shows the latest chats; "View all chats" opens the full list.
+  const SIDEBAR_CHAT_LIMIT = 30;
+  const recentItems = rest.slice(0, SIDEBAR_CHAT_LIMIT);
+
+  const renderChat = (c: ConversationSummary) => (
+    <ChatRow
+      key={c.id}
+      chat={c}
+      userId={user?.id}
+      active={location.pathname === '/chat' && activeConversationId === c.id}
+      pinned={pinned.includes(c.id)}
+      unread={unread.includes(c.id)}
+      onOpen={(id) => {
+        setUnread(id, false);
+        onSelectConversation(id);
+        onCloseMobile();
+      }}
+      onDelete={onDeleteConversation}
+    />
+  );
   const filteredCollections = q
     ? collections.filter((c) => c.name.toLowerCase().includes(q))
     : collections;
 
   const initials = (user?.full_name?.trim() || user?.email || '?').slice(0, 2).toUpperCase();
-  const rawStoragePct =
-    quota && quota.storage_limit > 0
-      ? Math.min(100, Math.max(0, (quota.storage_used / quota.storage_limit) * 100))
-      : 0;
-  const storagePct = Math.round(rawStoragePct);
-  const storageBarWidth =
-    quota && quota.storage_used > 0 ? Math.max(2, rawStoragePct) : 0;
-  const storagePctLabel =
-    quota && quota.storage_used > 0 && rawStoragePct < 1 ? '<1%' : `${storagePct}%`;
-  const storageTone =
-    storagePct >= 90 ? 'danger' : storagePct >= 75 ? 'warn' : 'normal';
+  const displayName = user?.full_name?.trim() || user?.email || 'Account';
+  const avatar = (size: 'sm' | 'lg') =>
+    user?.avatar_url && !avatarFailed ? (
+      <img
+        src={user.avatar_url}
+        alt=""
+        className={`ws-avatar ws-avatar--img${size === 'lg' ? ' ws-avatar--lg' : ''}`}
+        referrerPolicy="no-referrer"
+        onError={() => setAvatarFailed(true)}
+      />
+    ) : (
+      <span className={`ws-avatar${size === 'lg' ? ' ws-avatar--lg' : ''}`} aria-hidden="true">
+        {initials}
+      </span>
+    );
 
   return (
     <>
-      {mobileOpen && <div className="ws-backdrop" onClick={onCloseMobile} aria-hidden="true" />}
-      <aside className={`ws-sidebar${mobileOpen ? ' ws-sidebar--open' : ''}`} aria-label="Workspace navigation">
+      <div className={`ws-backdrop${mobileOpen ? ' is-open' : ''}`} onClick={onCloseMobile} aria-hidden="true" />
+      <aside
+        className={`ws-sidebar${mobileOpen ? ' ws-sidebar--open' : ''}`}
+        aria-label="Workspace navigation"
+        onTouchStart={(event) => {
+          const { clientX: x, clientY: y } = event.touches[0];
+          swipeStart.current = { x, y };
+        }}
+        onTouchEnd={(event) => {
+          // On a phone, a swipe to the left closes the sidebar.
+          const start = swipeStart.current;
+          swipeStart.current = null;
+          if (!mobileOpen || !start) return;
+          const { clientX, clientY } = event.changedTouches[0];
+          if (start.x - clientX > 60 && Math.abs(start.y - clientY) < 50) onCloseMobile();
+        }}
+      >
         {/* Header */}
         <div className="ws-sidebar__header">
           <Link to="/chat" className="ws-sidebar__brand" onClick={onCloseMobile}>
-            <span className="ws-sidebar__mark" aria-hidden="true">A</span>
+            <AetherMark size={30} snowing={snowOn} />
             <span>Aether Link</span>
           </Link>
           <button
@@ -154,6 +234,17 @@ export default function WorkspaceSidebar({
             <Bell size={16} aria-hidden="true" />
             {(busyDocsCount > 0 || failedDocsCount > 0) && <span className="ws-icon-btn__dot" />}
           </button>
+          {onCollapse && (
+            <button
+              type="button"
+              className="ws-icon-btn"
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+              onClick={onCollapse}
+            >
+              <PanelLeftClose size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Search */}
@@ -241,41 +332,42 @@ export default function WorkspaceSidebar({
             </button>
 
             {historyOpen && (
-              <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div className="ws-history">
                 {filteredConversations.length === 0 ? (
-                  <div style={{ fontSize: 12, color: 'var(--ws-muted)', padding: '4px 8px' }}>
-                    {q ? 'No matching chats' : 'No past conversations'}
-                  </div>
+                  <div className="ws-history__empty">{q ? 'No matching chats' : 'No past conversations'}</div>
                 ) : (
-                  filteredConversations.slice(0, 20).map((c) => {
-                    const active = location.pathname === '/chat' && activeConversationId === c.id;
-                    return (
-                      <div key={c.id} className={`ws-thread-row${active ? ' ws-thread-row--active' : ''}`}>
-                        <button
-                          type="button"
-                          className="ws-thread-row__btn"
-                          title={c.title}
-                          onClick={() => {
-                            onSelectConversation(c.id);
-                            onCloseMobile();
-                          }}
-                        >
-                          {c.title}
-                        </button>
-                        <button
-                          type="button"
-                          className="ws-thread-row__del"
-                          aria-label={`Delete ${c.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteConversation(c.id);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                  <div className="ws-history__scroll">
+                    {pinnedItems.length > 0 && (
+                      <>
+                        <div className="ws-history__label">Pinned</div>
+                        {pinnedItems.map(renderChat)}
+                      </>
+                    )}
+                    {shownGroups.map(({ section, items }) => (
+                      <div key={section.id} role="group" aria-label={section.name}>
+                        <SectionHeading section={section} userId={user?.id} />
+                        {items.length > 0 ? (
+                          items.map(renderChat)
+                        ) : (
+                          <div className="ws-history__empty">No chats here</div>
+                        )}
                       </div>
-                    );
-                  })
+                    ))}
+                    {recentItems.length > 0 && (pinnedItems.length > 0 || shownGroups.length > 0) && (
+                      <div className="ws-history__label">Recent</div>
+                    )}
+                    {recentItems.map(renderChat)}
+                  </div>
+                )}
+                {conversations.length > 0 && (
+                  <Link
+                    to="/chats"
+                    className={`ws-history__all${location.pathname === '/chats' ? ' is-active' : ''}`}
+                    onClick={onCloseMobile}
+                  >
+                    View all chats
+                    <span className="ws-history__count">{conversations.length}</span>
+                  </Link>
                 )}
               </div>
             )}
@@ -358,56 +450,10 @@ export default function WorkspaceSidebar({
         </div>
 
         {/* Real Storage & Upload Quota Card (from POST /api/v1/documents/upload-check) */}
-        {quota && (
-          <div className="ws-quota-card">
-            <div className="ws-quota-card__head">
-              <span
-                className={`ws-quota-card__title${
-                  storageTone === 'danger'
-                    ? ' ws-quota-card__title--danger'
-                    : storageTone === 'warn'
-                      ? ' ws-quota-card__title--warn'
-                      : ''
-                }`}
-              >
-                Storage
-              </span>
-              {quota.storage_limit > 0 && (
-                <span className="ws-quota-card__pct tabular-nums">{storagePctLabel}</span>
-              )}
-            </div>
-            <div className="ws-quota-card__desc tabular-nums">
-              {quota.storage_limit > 0
-                ? `${formatBytes(quota.storage_used)} of ${formatBytes(quota.storage_limit)} used`
-                : `${formatBytes(quota.storage_used)} used`}
-              {quota.uploads_left !== null ? ` · ${quota.uploads_left} uploads left` : ''}
-            </div>
-            {quota.storage_limit > 0 && (
-              <div
-                className="ws-quota-bar"
-                role="progressbar"
-                aria-label="Storage used"
-                aria-valuenow={storagePct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className={`ws-quota-bar__fill${
-                    storageTone === 'danger'
-                      ? ' ws-quota-bar__fill--danger'
-                      : storageTone === 'warn'
-                        ? ' ws-quota-bar__fill--warn'
-                        : ''
-                  }`}
-                  style={{ width: `${storageBarWidth}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
+        {quota && <StorageCard quota={quota} />}
 
         {/* User Footer */}
-        <div className="ws-user-footer" style={{ position: 'relative' }}>
+        <div className="ws-user-footer" style={{ position: 'relative' }} ref={footerRef}>
           <button
             type="button"
             className="ws-user-footer__btn"
@@ -415,7 +461,7 @@ export default function WorkspaceSidebar({
             aria-haspopup="menu"
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <span className="ws-avatar" aria-hidden="true">{initials}</span>
+            {avatar('sm')}
             <span className="ws-user-meta">
               <span className="ws-user-name">{user?.full_name?.trim() || user?.email}</span>
               <span className="ws-user-role">
@@ -437,19 +483,28 @@ export default function WorkspaceSidebar({
           {menuOpen && (
             <div
               role="menu"
-              style={{
-                position: 'absolute',
-                bottom: '48px',
-                right: '4px',
-                background: 'var(--ws-surface)',
-                border: '1px solid var(--ws-border-strong)',
-                borderRadius: 10,
-                padding: 4,
-                minWidth: 180,
-                boxShadow: 'var(--shadow-float)',
-                zIndex: 50,
-              }}
+              className="ws-account-menu"
             >
+              <div className="ws-account-card">
+                {avatar('lg')}
+                <span className="ws-account-card__text">
+                  <span className="ws-account-card__name" title={displayName}>
+                    {displayName}
+                  </span>
+                  {user?.email && (
+                    <span className="ws-account-card__email" title={user.email}>
+                      {user.email}
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div
+                style={{
+                  height: 1,
+                  background: 'var(--ws-border)',
+                  margin: '4px 6px',
+                }}
+              />
               <button
                 type="button"
                 role="menuitem"
@@ -495,68 +550,6 @@ export default function WorkspaceSidebar({
                   </span>
                 </button>
               )}
-              <div
-                style={{
-                  height: 1,
-                  background: 'var(--ws-border)',
-                  margin: '4px 6px',
-                }}
-              />
-              <div style={{ padding: '4px 8px 6px' }}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 500,
-                    color: 'var(--ws-muted)',
-                    marginBottom: 4,
-                  }}
-                >
-                  Theme
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-label="Theme"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: 4,
-                  }}
-                >
-                  {(
-                    [
-                      { id: 'light', label: 'Light', icon: Sun },
-                      { id: 'dark', label: 'Dark', icon: Moon },
-                      { id: 'system', label: 'System', icon: Monitor },
-                    ] as const satisfies readonly { id: ThemePreference; label: string; icon: typeof Sun }[]
-                  ).map(({ id, label, icon: Icon }) => {
-                    const active = preference === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        aria-label={label}
-                        title={label}
-                        onClick={() => setTheme(id)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          height: 28,
-                          borderRadius: 6,
-                          border: active ? '1px solid var(--ws-accent)' : '1px solid var(--ws-border)',
-                          background: active ? 'var(--ws-accent-subtle)' : 'transparent',
-                          color: active ? 'var(--ws-accent)' : 'var(--ws-text-soft)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Icon size={14} aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
               <div
                 style={{
                   height: 1,

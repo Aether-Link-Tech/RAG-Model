@@ -1,6 +1,7 @@
 // AL-359 (FR-087): multi-file upload list.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import UploadPanel from './UploadPanel';
 import { ToastProvider } from './Toast';
@@ -48,6 +49,7 @@ function renderPanel() {
         <UploadPanel onUploaded={onUploaded} onUpdated={onUpdated} />
       </UploadManagerProvider>
     </ToastProvider>,
+    { wrapper: MemoryRouter },
   );
   return { onUploaded, onUpdated, input: screen.getByTestId('file-input') };
 }
@@ -105,7 +107,8 @@ describe('UploadPanel: multi-file upload (AL-359)', () => {
 
     const bar = await screen.findByRole('progressbar', { name: 'Uploading a.pdf' });
     expect(bar).toHaveAttribute('aria-valuenow', '40');
-    expect(within(rows()[0]).getByTestId('upload-row-stage')).toHaveTextContent('Uploading… 40%');
+    expect(within(rows()[0]).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
+    expect(rows()[0]).toHaveTextContent('40%');
     expect(within(rows()[1]).getByTestId('upload-row-stage')).toHaveTextContent('Waiting');
     expect(docs.uploadDocument).toHaveBeenCalledTimes(1);
 

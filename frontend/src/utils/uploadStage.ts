@@ -8,7 +8,7 @@ export function stageText(item: UploadItem): string {
     case 'waiting':
       return 'Waiting…';
     case 'uploading':
-      return item.progress < 100 ? `Uploading… ${item.progress}%` : 'Saving…';
+      return item.progress < 100 ? 'Uploading…' : 'Saving…';
     case 'queued':
     case 'processing':
     case 'indexed':

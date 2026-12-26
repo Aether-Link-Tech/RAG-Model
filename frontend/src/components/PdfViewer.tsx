@@ -20,14 +20,47 @@ import {
   type RenderTask,
 } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { locateInPieces } from '../utils/passage';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+export interface PdfPassage {
+  /** The cited chunk: shown with a light highlight. */
+  text: string;
+  /** The sentence that supports the answer: shown with a stronger highlight. */
+  highlight?: string | null;
+}
 
 interface PdfViewerProps {
   data: ArrayBuffer;
   filename: string;
   initialPage?: number;
   onPageChange?: (page: number) => void;
+  /** Highlight this passage on the page and scroll to it. */
+  passage?: PdfPassage | null;
+  /** Called after each page render: was the passage found on this page? */
+  onPassageResult?: (found: boolean, page: number) => void;
+}
+
+/** Mark the text layer spans that hold the cited passage; returns the first one. */
+function markPassage(container: HTMLElement, passage: PdfPassage): HTMLElement | null {
+  const spans = Array.from(container.querySelectorAll<HTMLElement>('span')).filter(
+    (span) => !span.querySelector('span') && (span.dataset.rawText ?? span.textContent ?? '').trim(),
+  );
+  spans.forEach((span) => span.classList.remove('pdf-cited', 'pdf-cited--key'));
+  const pieces = spans.map((span) => span.dataset.rawText ?? span.textContent ?? '');
+  const soft = locateInPieces(pieces, passage.text);
+  const strong = passage.highlight ? locateInPieces(pieces, passage.highlight) : null;
+  let first: HTMLElement | null = null;
+  spans.forEach((span, index) => {
+    const isKey = strong?.ranges.has(index) ?? false;
+    if (soft?.ranges.has(index) || isKey) {
+      span.classList.add('pdf-cited');
+      if (isKey) span.classList.add('pdf-cited--key');
+      first = first ?? span;
+    }
+  });
+  return first;
 }
 
 interface SearchMatch {
@@ -100,7 +133,14 @@ function highlightTextLayer(container: HTMLElement, query: string, activeOccurre
   activeEl?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
 }
 
-export default function PdfViewer({ data, filename, initialPage = 1, onPageChange }: PdfViewerProps) {
+export default function PdfViewer({
+  data,
+  filename,
+  initialPage = 1,
+  onPageChange,
+  passage = null,
+  onPassageResult,
+}: PdfViewerProps) {
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(() => Math.max(1, Math.trunc(initialPage) || 1));
@@ -121,6 +161,10 @@ export default function PdfViewer({ data, filename, initialPage = 1, onPageChang
   const scrollWrapRef = useRef<HTMLDivElement>(null);
   const pageTextCacheRef = useRef<Map<number, string>>(new Map());
   const textLayerReadyRef = useRef(0);
+  const passageRef = useRef(passage);
+  passageRef.current = passage;
+  const onPassageResultRef = useRef(onPassageResult);
+  onPassageResultRef.current = onPassageResult;
 
   // Load the PDF document from the authenticated ArrayBuffer (sliced to avoid StrictMode detachment).
   useEffect(() => {
@@ -220,6 +264,9 @@ export default function PdfViewer({ data, filename, initialPage = 1, onPageChang
           textContainer.style.width = `${viewport.width}px`;
           textContainer.style.height = `${viewport.height}px`;
           textContainer.style.setProperty('--scale-factor', String(viewport.scale));
+          // pdf.js sizes and places each text piece with these values; without them
+          // the invisible text (and its highlights) did not line up with the page.
+          textContainer.style.setProperty('--total-scale-factor', String(viewport.scale));
 
           const textContent = await pdfPage.getTextContent();
           if (cancelled) return;
@@ -238,6 +285,12 @@ export default function PdfViewer({ data, filename, initialPage = 1, onPageChang
           const activeOccurrence =
             trimmed && currentMatch && currentMatch.page === page ? currentMatch.occurrenceOnPage : null;
           highlightTextLayer(textContainer, trimmed, activeOccurrence);
+
+          if (passageRef.current) {
+            const first = markPassage(textContainer, passageRef.current);
+            onPassageResultRef.current?.(Boolean(first), page);
+            if (first && !trimmed) first.scrollIntoView?.({ block: 'center' });
+          }
         }
       } catch (err) {
         if (cancelled) return;

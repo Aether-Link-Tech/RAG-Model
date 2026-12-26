@@ -6,6 +6,12 @@
 @import "./styles/auth.css";
 @import "./styles/app.css";
 @import "./styles/workspace.css";
+@import "./styles/chat-menu.css";
+@import "./styles/welcome-storage.css";
+@import "./styles/documents.css";
+@import "./styles/chat-answers.css";
+@import "./styles/admin.css";
+@import "./styles/phone.css";
 @import "./styles/sources.css";
 @import "./styles/admin-pages.css";
 @import "./styles/landing.css";

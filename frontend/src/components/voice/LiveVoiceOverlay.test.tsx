@@ -103,6 +103,24 @@ describe('LiveVoiceOverlay notices', () => {
     renderOverlay();
     expect(screen.getByText(/microphone is off/i)).toBeInTheDocument();
   });
+
+  it('closes on a click outside the orb and the buttons, or anywhere else on the page', async () => {
+    const onClose = renderOverlay();
+    await userEvent.click(screen.getByRole('dialog'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(live.stop).toHaveBeenCalled();
+    await userEvent.click(document.body);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays open when you click the words or the microphone button', async () => {
+    current = { ...live, youText: 'Tell me about leave', replyText: 'You have 20 days.' };
+    const onClose = renderOverlay();
+    await userEvent.click(screen.getByText(/Tell me about leave/));
+    await userEvent.click(screen.getByText('You have 20 days.'));
+    await userEvent.click(screen.getByRole('button', { name: 'Turn microphone off' }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 describe('LiveVoiceOverlay closing', () => {

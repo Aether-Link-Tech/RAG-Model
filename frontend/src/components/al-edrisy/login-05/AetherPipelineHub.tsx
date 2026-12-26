@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { BookOpenCheck, FileText, Lock, ScanText } from 'lucide-react';
-import logo from '@/assets/images/aether-link-logo.jpg';
+import AetherMark from '@/components/AetherMark';
 import { AnimatedBeam02, AnimatedBeam02Node } from '@/components/al-edrisy/animated-beam-02';
 import { ChromaIcon, FastApiIcon, OllamaIcon, PostgresIcon } from '@/components/TechLogos';
 import { cn } from '@/lib/utils';
@@ -15,18 +15,18 @@ interface PipelineStage {
 const STAGES: PipelineStage[] = [
   {
     id: 0,
-    label: 'Ingest & OCR',
-    description: 'Sandboxed parsing and adaptive OCR for PDF, DOCX, TXT, PNG & JPG.',
+    label: 'Read',
+    description: 'PDF, Word, text and image files, even scanned pages.',
   },
   {
     id: 1,
-    label: 'Hybrid RLS Retrieval',
-    description: 'Dense vectors and keyword search scoped strictly to your permissions.',
+    label: 'Search',
+    description: 'By meaning and by words, only in files you may see.',
   },
   {
     id: 2,
-    label: 'Verifiable Citations',
-    description: 'Local LLM answers linked directly to page numbers and passages.',
+    label: 'Answer',
+    description: 'From the local AI, linked to the page it came from.',
   },
 ];
 
@@ -188,10 +188,10 @@ export function AetherPipelineHub() {
         onFocus={() => setHoveredNode(node)}
         onBlur={() => setHoveredNode(null)}
         className={cn(
-          'size-12 cursor-default rounded-2xl transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] sm:size-[54px]',
+          'login-node size-12 cursor-default rounded-2xl transition-[border-color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] sm:size-[54px]',
           node.tone === 'dark'
-            ? 'border-[var(--tile-dark-border)] bg-[var(--tile-dark)] text-white shadow-[var(--shadow-tile)]'
-            : 'border-border bg-card text-foreground shadow-[var(--shadow-node)]',
+            ? 'login-node--dark text-white'
+            : 'text-foreground',
           isActive &&
             'ring-2 ring-[var(--accent-border)] scale-[1.05] motion-reduce:scale-100',
         )}
@@ -270,13 +270,9 @@ export function AetherPipelineHub() {
             size="lg"
             role="img"
             aria-label="Aether Link Hub"
-            className="size-16 rounded-[20px] border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 text-white shadow-[var(--shadow-tile)] ring-[6px] ring-[var(--bg-stage)] sm:size-[72px]"
+            className="size-16 rounded-[20px] border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 text-white shadow-[var(--shadow-tile)] sm:size-[72px]"
           >
-            <img
-              src={logo}
-              alt="Aether Link"
-              className="size-full rounded-[12px] object-cover"
-            />
+            <AetherMark size={48} animate={false} className="size-full [&>svg]:size-full" />
           </AnimatedBeam02Node>
 
           {renderTile(NODE_ORDER[4])}

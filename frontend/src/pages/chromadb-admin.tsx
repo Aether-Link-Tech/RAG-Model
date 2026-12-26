@@ -3,11 +3,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   AlertTriangle,
+  Boxes,
   ChevronDown,
   Database,
   Download,
   Eye,
   FileText,
+  Folder,
   Lock,
   PanelLeft,
   Plug,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { GlassToolbar } from '../components/glass';
+import AdminStats from '../components/AdminStats';
 import ConfirmActionDialog from '../components/ConfirmActionDialog';
 import Modal from '../components/Modal';
 import OcrOutcomesPanel from '@/components/admin/OcrOutcomesPanel';
@@ -44,6 +47,7 @@ import {
   getChromaStatus,
   reconnectChroma,
 } from '../services/adminService';
+import { useRefresh } from '../hooks/useRefresh';
 import { getErrorMessage } from '../services/api';
 import { formatDate, relativeTime } from '../utils/format';
 import type {
@@ -53,6 +57,7 @@ import type {
   ChromaIntegrityReport,
   ChromaStatus,
 } from '../types';
+import ThemeToggle from '../components/ThemeToggle';
 
 type TabKey = 'public' | 'private' | 'config' | 'integrity' | 'ocr';
 type DateFilterMode = 'range' | 'before' | 'after';
@@ -227,6 +232,8 @@ export default function ChromaDbAdminPage() {
     ]);
   }
 
+  const [refreshing, refresh] = useRefresh(handleRefresh);
+
   async function handleReconnect() {
     setReconnecting(true);
     setStatusError('');
@@ -361,6 +368,7 @@ export default function ChromaDbAdminPage() {
               variant="outline"
               size="icon"
               className="size-8 rounded-lg"
+              data-sidebar-toggle
               aria-label="Toggle sidebar"
               onClick={() => outlet?.toggleSidebar()}
             >
@@ -381,11 +389,11 @@ export default function ChromaDbAdminPage() {
               variant="outline"
               size="sm"
               className="rounded-lg"
-              onClick={() => void handleRefresh()}
-              disabled={statusLoading || docsLoading}
+              onClick={refresh}
+              disabled={statusLoading || docsLoading || refreshing}
             >
-              <RefreshCw className={statusLoading || docsLoading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
-              <span>Refresh</span>
+              <RefreshCw className={statusLoading || docsLoading || refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+              <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
             </Button>
             <Button
               type="button"
@@ -397,11 +405,12 @@ export default function ChromaDbAdminPage() {
               <Plug className={reconnecting ? 'size-3.5 animate-pulse' : 'size-3.5'} aria-hidden="true" />
               <span>{reconnecting ? 'Reconnecting…' : 'Reconnect'}</span>
             </Button>
+            <ThemeToggle />
           </>
         }
       />
 
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 pb-24 sm:px-8">
         <p className="text-sm text-muted-foreground fade-up">
           Browse, inspect, filter, export, and manage public and private vector documents.
         </p>
@@ -417,45 +426,18 @@ export default function ChromaDbAdminPage() {
         )}
 
         {/* KPI summary strip */}
-        <section className="rounded-xl border border-border bg-card" aria-label="Vector summary">
-          <div className="grid grid-cols-2 divide-y divide-border md:grid-cols-4 md:divide-x md:divide-y-0">
-            <div className="flex flex-col justify-center gap-1 px-5 py-3.5">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Total vectors
-              </span>
-              <strong className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
-                {status ? status.total_vectors.toLocaleString() : '–'}
-              </strong>
-            </div>
-            <div className="flex flex-col justify-center gap-1 border-l border-border px-5 py-3.5 md:border-l-0">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Public vectors
-              </span>
-              <strong className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
-                {status ? status.public_vectors.toLocaleString() : '–'}
-              </strong>
-            </div>
-            <div className="flex flex-col justify-center gap-1 px-5 py-3.5">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Private vectors
-              </span>
-              <strong className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
-                {status ? status.private_vectors.toLocaleString() : '–'}
-              </strong>
-            </div>
-            <div className="flex flex-col justify-center gap-1 border-l border-border px-5 py-3.5 md:border-l-0">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Collections
-              </span>
-              <strong className="text-xl font-semibold tracking-tight text-foreground tabular-nums">
-                {status ? status.collection_count.toLocaleString() : '–'}
-              </strong>
-            </div>
-          </div>
-        </section>
+        <AdminStats
+          label="Vector summary"
+          stats={[
+            { label: 'Total vectors', value: status?.total_vectors.toLocaleString() ?? '–', icon: <Boxes size={19} /> },
+            { label: 'Public vectors', value: status?.public_vectors.toLocaleString() ?? '–', icon: <Database size={19} /> },
+            { label: 'Private vectors', value: status?.private_vectors.toLocaleString() ?? '–', icon: <Lock size={19} /> },
+            { label: 'Collections', value: status?.collection_count.toLocaleString() ?? '–', icon: <Folder size={19} /> },
+          ]}
+        />
 
         {/* Tabs */}
-        <nav className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2" aria-label="ChromaDB sections">
+        <nav className="admin-tabs flex flex-wrap items-center gap-1.5 border-b border-border pb-2" aria-label="ChromaDB sections">
           {tabs.map((t) => {
             const active = tab === t.key;
             return (
@@ -545,7 +527,7 @@ export default function ChromaDbAdminPage() {
                         aria-label="From date"
                         value={dateFrom}
                         onChange={(e) => setDateFrom(e.target.value)}
-                        className="h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
+                        className="admin-date h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
                       />
                     </label>
                     <label className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -555,7 +537,7 @@ export default function ChromaDbAdminPage() {
                         aria-label="To date"
                         value={dateTo}
                         onChange={(e) => setDateTo(e.target.value)}
-                        className="h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
+                        className="admin-date h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
                       />
                     </label>
                   </>
@@ -674,7 +656,7 @@ export default function ChromaDbAdminPage() {
               </div>
             )}
 
-            {docsLoading ? (
+            {docsLoading || refreshing ? (
               <div className="space-y-2.5" aria-busy="true">
                 {Array.from({ length: 5 }, (_, i) => (
                   <ContentSkeleton key={i} className="h-12 w-full rounded-md" />
@@ -694,7 +676,7 @@ export default function ChromaDbAdminPage() {
               </div>
             ) : (
               <div className="-mx-1 overflow-x-auto px-1">
-                <Table>
+                <Table className="admin-table admin-table--files">
                   <TableHeader>
                     <TableRow>
                       <TableHead scope="col" className="w-[40px]">

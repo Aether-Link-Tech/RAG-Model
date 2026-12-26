@@ -64,14 +64,14 @@ describe('routing & auth', () => {
   it('sends signed-out users to the login page', async () => {
     session.clear();
     renderAt('/documents');
-    expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /continue with google/i })).toBeInTheDocument();
   });
 
   it('logs out from the sidebar user menu', async () => {
     renderAt('/documents');
     await userEvent.click(await screen.findByRole('button', { name: /account menu/i }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /log out/i }));
-    expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /continue with google/i })).toBeInTheDocument();
     expect(session.isAuthenticated()).toBe(false);
   });
 });
@@ -89,6 +89,7 @@ describe('documents page', () => {
   it('filters and searches', async () => {
     renderAt('/documents');
     await screen.findAllByTestId('doc-row');
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
     const filterGroup = within(screen.getByRole('group', { name: /document filter/i }));
     await userEvent.click(filterGroup.getByRole('button', { name: /needs attention/i }));
     expect(screen.getAllByTestId('doc-row')).toHaveLength(1);
@@ -122,6 +123,32 @@ describe('documents page', () => {
     });
     expect(docs.listDocuments).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('button', { name: /retry processing notes\.txt/i })).not.toBeInTheDocument();
+  });
+
+  it('has every action in the card menu, and Rename opens ready to type', async () => {
+    renderAt('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: 'Options for Annual report.pdf' }));
+    const names = (await screen.findAllByRole('menuitem')).map((item) => item.textContent);
+    expect(names).toEqual([
+      'View document', 'Ask in chat', 'Details', 'Download', 'Rename', 'Replace file', 'Publish to everyone', 'Select', 'Delete',
+    ]);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+    const drawer = await screen.findByRole('dialog', { name: /annual report/i });
+    expect(within(drawer).getByDisplayValue('Annual report.pdf')).toBeInTheDocument();
+  });
+
+  it('opens the details of the document named in the address, and closing them stays closed', async () => {
+    renderAt('/documents?doc=c');
+    const drawer = await screen.findByRole('dialog', { name: /notes\.txt/i });
+    await userEvent.click(within(drawer).getByRole('button', { name: /close details/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('offers only what is allowed for a document shared by someone else', async () => {
+    renderAt('/documents');
+    await userEvent.click(await screen.findByRole('button', { name: 'Options for Handbook.docx' }));
+    const names = (await screen.findAllByRole('menuitem')).map((item) => item.textContent);
+    expect(names).toEqual(['Ask in chat', 'Details']);
   });
 
   it('does not offer retry for a failed public document owned by someone else', async () => {

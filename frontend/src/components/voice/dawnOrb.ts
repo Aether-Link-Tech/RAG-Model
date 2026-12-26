@@ -162,6 +162,13 @@ export class DawnOrb {
   private reduceMotion: boolean;
   private p: Program;
   private quad: WebGLBuffer | null;
+  private aPos: number;
+  // Canvas size in CSS pixels, kept up to date by the observer so drawing never has to measure the page.
+  private box = { w: 0, h: 0 };
+  private observer: ResizeObserver | null = null;
+  // Picture quality: drops a step when the computer cannot keep up, so the ball stays smooth.
+  private quality = 1;
+  private slowFrames = 0;
 
   /** Throws if WebGL is unavailable; callers fall back to a CSS orb. */
   constructor(canvas: HTMLCanvasElement, { size = 0.27 }: { size?: number } = {}) {
@@ -179,6 +186,12 @@ export class DawnOrb {
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    this.aPos = gl.getAttribLocation(this.p.prog, 'aPos');
+    this.measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => this.measure());
+      this.observer.observe(canvas);
+    }
   }
 
   /** Grow-in animation (call when the orb opens). */
@@ -194,16 +207,30 @@ export class DawnOrb {
 
   dispose(): void {
     const { gl } = this;
+    this.observer?.disconnect();
     if (this.quad) gl.deleteBuffer(this.quad);
     gl.deleteProgram(this.p.prog);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 
+  private measure(): void {
+    this.box = { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+  }
+
+  /** Lower the picture quality one step after a run of slow frames. */
+  private watchSpeed(ms: number): void {
+    if (ms > 200) return; // the tab was in the background
+    this.slowFrames = ms > 24 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.5);
+    if (this.slowFrames > 12 && this.quality > 0.4) {
+      this.quality *= 0.75;
+      this.slowFrames = 0;
+    }
+  }
+
   private resize(): [number, number] {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rc = this.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rc.width * dpr));
-    const h = Math.max(1, Math.round(rc.height * dpr));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75) * this.quality;
+    const w = Math.max(1, Math.round(this.box.w * dpr));
+    const h = Math.max(1, Math.round(this.box.h * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -215,6 +242,7 @@ export class DawnOrb {
   render(level = 0, state: OrbState = 'listening'): void {
     const { gl } = this;
     const now = performance.now();
+    if (this.last) this.watchSpeed(now - this.last);
     const dt = Math.min(0.05, (now - (this.last || now)) / 1000);
     this.last = now;
     const e = Math.max(0, Math.min(1, level));
@@ -242,9 +270,8 @@ export class DawnOrb {
     const { prog, u } = this.p;
     gl.useProgram(prog);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-    const ap = gl.getAttribLocation(prog, 'aPos');
-    gl.enableVertexAttribArray(ap);
-    gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(this.aPos);
+    gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
     gl.uniform2f(u.uRes, w, h);
     gl.uniform1f(u.uTime, this.time);
     gl.uniform1f(u.uRadius, radius);

@@ -1,5 +1,5 @@
-// Full-screen live voice session (AL-428), styled after the Dawn AI orb:
-// dimmed screen, the orb in the middle, a state label, what you said and the agent's reply under it.
+// Live voice session (AL-428), styled after the Dawn AI orb. It takes the place of the chat page:
+// the chat fades out, the orb sits in the middle, a state label, what you said and the agent's reply under it.
 // Talk at any time to interrupt; tap the orb or press "Stop" to cut the agent off. A click anywhere
 // else, or any key, ends the session. A long reply scrolls in its own panel that follows the voice:
 // the sentence being spoken is highlighted and kept in view.
@@ -45,6 +45,33 @@ const ACTION_LABELS: Record<LiveNoticeAction, string> = {
   signin: 'Sign in again',
   dismiss: 'OK',
 };
+
+/** Closing plays a short fade, so the screen stays mounted this long (same as lv-leave in the CSS). */
+const LEAVE_MS = 240;
+
+/** Smooth the sound level the same way at every frame rate: quick to rise, slow to fall. */
+function easeLevel(level: number, want: number, dt: number): number {
+  const seconds = want > level ? 0.09 : 0.32;
+  return level + (want - level) * (1 - Math.exp(-dt / seconds));
+}
+
+/** The reply, word by word: each new word fades in instead of the text jumping. */
+function FadingWords({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\s+)/).map((part, i) =>
+        /^\s*$/.test(part) ? (
+          part
+        ) : (
+          // Words are only added at the end, so the position is a stable key.
+          <span key={i} className="lv-word">
+            {part}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
 
 function NoticePanel({ notice, onAction }: { notice: LiveNotice; onAction: (a: LiveNoticeAction) => void }) {
   const Icon = notice.kind === 'error' ? XCircle : notice.kind === 'warning' ? AlertTriangle : Info;
@@ -96,6 +123,8 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
   const debugRef = useRef<HTMLPreElement>(null);
   const showDebug = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('voicedebug');
   const [webglFailed, setWebglFailed] = useState(false);
+  // Stays true a moment after closing, for the fade out.
+  const [shown, setShown] = useState(open);
 
   const { start, stop } = live;
 
@@ -103,10 +132,40 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
     stop();
     onClose();
   };
-  const closeRef = useRef(close);
-  closeRef.current = close;
 
   useFocusTrap(dialogRef, open, close);
+
+  useEffect(() => {
+    if (open) {
+      setShown(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setShown(false), LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  // The chat page fades out while live voice is open (see live-voice.css).
+  useEffect(() => {
+    const page = document.querySelector<HTMLElement>('.ws-main');
+    if (!open || !page) return;
+    page.dataset.live = 'on';
+    return () => {
+      delete page.dataset.live;
+    };
+  }, [open]);
+
+  // A click outside this screen, for example on the sidebar, ends the session too.
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && dialogRef.current && !dialogRef.current.contains(target)) closeRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
 
   // Start the session when opened (the Live button click is the user gesture that allows audio).
   useEffect(() => {
@@ -117,7 +176,7 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
 
   // Orb render loop: level eases up fast and falls back slowly, like the Dawn orb page.
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const canvas = canvasRef.current;
     if (canvas && !orbRef.current) {
       try {
@@ -129,15 +188,21 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
       }
     }
     let level = 0;
+    let sound = 0;
     let raf = 0;
-    const frame = () => {
+    let last = performance.now();
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
+      last = now;
       const s = stateRef.current;
       const target = mutedRef.current && s === 'listening' ? 0 : live.levelRef.current;
       const want =
         s === 'thinking' || s === 'transcribing'
           ? 0.1 + 0.06 * (1 + Math.sin(performance.now() / 260))
           : Math.min(1, Math.sqrt(target) * 1.25);
-      level += (want - level) * (want > level ? 0.6 : 0.12);
+      // Eased twice, so sharp peaks in the voice become one soft swell.
+      sound = easeLevel(sound, want, dt);
+      level = easeLevel(level, sound, dt * 1.6);
       if (debugRef.current) debugRef.current.textContent = live.debugLine();
       if (orbRef.current) orbRef.current.render(level, orbStateFor(s));
       else if (fallbackRef.current) fallbackRef.current.style.transform = `scale(${(1 + level * 0.18).toFixed(3)})`;
@@ -149,7 +214,7 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
       orbRef.current?.dispose();
       orbRef.current = null;
     };
-  }, [open, live.levelRef, live.debugLine]);
+  }, [shown, live.levelRef, live.debugLine]);
 
   // Any key ends the session (except focus/modifier keys and Enter/Space on a focused button).
   useEffect(() => {
@@ -201,7 +266,7 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
     updateEdges();
   }, [live.replyText, parts, live.state]);
 
-  if (!open) return null;
+  if (!open && !shown) return null;
 
   const busy = live.state === 'thinking' || live.state === 'speaking' || live.state === 'transcribing';
   const label = live.muted && live.state === 'listening' ? 'Microphone off' : LABELS[live.state];
@@ -246,84 +311,83 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
   return createPortal(
     <div
       ref={dialogRef}
-      className="lv-overlay"
+      className={`lv-overlay${open ? '' : ' lv-overlay--leaving'}`}
       role="dialog"
       aria-modal="true"
       aria-label="Live voice conversation"
       data-state={live.state}
+      data-talking={Boolean(live.replyText || live.notice)}
       data-has-reply={live.replyText ? 'true' : undefined}
       onPointerDown={onBackdropPointerDown}
     >
       <div className="lv-stage">
         <div className="lv-orb-wrap">
-          <canvas
-            ref={canvasRef}
-            className="lv-orb"
-            onClick={onOrbClick}
-            aria-hidden="true"
-            hidden={webglFailed}
-          />
+          <canvas ref={canvasRef} className="lv-orb" onClick={onOrbClick} aria-hidden="true" hidden={webglFailed} />
           {webglFailed ? (
             <div ref={fallbackRef} className="lv-orb-fallback" onClick={onOrbClick} aria-hidden="true" />
           ) : null}
         </div>
 
-        <div className={`lv-label lv-label--${live.state}`} aria-live="polite">
-          {label}
-        </div>
-
-        {fatal && live.notice ? (
-          <div data-lv-keep>
-            <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+        <div className="lv-text" data-snow-soft>
+          <div className={`lv-label lv-label--${live.state}`} aria-live="polite">
+            <span key={label}>{label}</span>
           </div>
-        ) : (
-          <>
-            <p className="lv-you" data-lv-keep>
-              {live.youText
-                ? `“${live.youText}”`
-                : live.state === 'listening' && !live.muted
-                  ? 'Ask anything about your documents, just start talking'
-                  : live.muted
-                    ? 'Your microphone is off. Press the microphone button to talk.'
-                    : ''}
-            </p>
-            {live.replyText ? (
-              <div
-                className="lv-reply-panel"
-                data-lv-keep
-                data-above={edges.above ? 'true' : undefined}
-                data-below={edges.below ? 'true' : undefined}
-              >
+
+          {fatal && live.notice ? (
+            <div data-lv-keep>
+              <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+            </div>
+          ) : (
+            <>
+              <p className="lv-you" data-lv-keep>
+                {live.youText
+                  ? `“${live.youText}”`
+                  : live.state === 'listening' && !live.muted
+                    ? 'Ask anything about your documents, just start talking'
+                    : live.muted
+                      ? 'Your microphone is off. Press the microphone button to talk.'
+                      : ''}
+              </p>
+              {live.replyText ? (
                 <div
-                  ref={replyRef}
-                  className="lv-reply"
-                  data-long={live.replyText.length > 180 ? 'true' : undefined}
-                  onScroll={updateEdges}
-                  onWheel={() => (userScrolledAtRef.current = Date.now())}
-                  onTouchMove={() => (userScrolledAtRef.current = Date.now())}
-                  aria-live="off"
+                  className="lv-reply-panel"
+                  data-lv-keep
+                  data-above={edges.above ? 'true' : undefined}
+                  data-below={edges.below ? 'true' : undefined}
                 >
-                  {parts ? (
-                    <>
-                      <span className="lv-reply__done">{parts.before}</span>
-                      <span ref={nowRef} className="lv-reply__now">
-                        {parts.current}
-                      </span>
-                      <span className="lv-reply__next">{parts.after}</span>
-                    </>
-                  ) : (
-                    live.replyText
-                  )}
+                  <div
+                    ref={replyRef}
+                    className="lv-reply"
+                    data-long={live.replyText.length > 180 ? 'true' : undefined}
+                    onScroll={updateEdges}
+                    onWheel={() => (userScrolledAtRef.current = Date.now())}
+                    onTouchMove={() => (userScrolledAtRef.current = Date.now())}
+                    aria-live="off"
+                  >
+                    {parts ? (
+                      <>
+                        <span className="lv-reply__done">{parts.before}</span>
+                        <span ref={nowRef} className="lv-reply__now">
+                          {parts.current}
+                        </span>
+                        <span className="lv-reply__next">{parts.after}</span>
+                      </>
+                    ) : live.state === 'thinking' ? (
+                      <FadingWords key={live.youText} text={live.replyText} />
+                    ) : (
+                      live.replyText
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : null}
-            {live.notice ? (
-              <div data-lv-keep>
-                <NoticePanel notice={live.notice} onAction={onNoticeAction} />
-              </div>
-            ) : null}
-          </>
-        )}
+              ) : null}
+              {live.notice ? (
+                <div data-lv-keep>
+                  <NoticePanel notice={live.notice} onAction={onNoticeAction} />
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
 
       <div className="lv-controls" data-lv-keep>
@@ -348,7 +412,13 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
         >
           <Square size={15} fill="currentColor" />
         </button>
-        <button type="button" className="lv-btn lv-btn--end" onClick={close} aria-label="End live voice" title="End (Esc)">
+        <button
+          type="button"
+          className="lv-btn lv-btn--end"
+          onClick={close}
+          aria-label="End live voice"
+          title="End (Esc)"
+        >
           <PhoneOff size={18} />
         </button>
       </div>
@@ -356,7 +426,8 @@ function LiveVoiceScreen({ open, onClose, ask, language = 'en' }: LiveVoiceOverl
       <div className="lv-hint">Talk anytime to interrupt · click anywhere or press any key to end</div>
       {showDebug ? <pre ref={debugRef} className="lv-debug" data-lv-keep /> : null}
     </div>,
-    document.body,
+    // Inside the page area, so the sidebar stays in view.
+    document.querySelector('.ws-main') ?? document.body,
   );
 }
 
@@ -395,8 +466,8 @@ class LiveVoiceErrorBoundary extends Component<BoundaryProps, { crashed: boolean
             <div className="lv-notice__body">
               <p className="lv-notice__title">Live voice stopped working</p>
               <p className="lv-notice__message">
-                Something went wrong on this screen. Your conversation is safe. Close this and type your
-                question, or open live voice again.
+                Something went wrong on this screen. Your conversation is safe. Close this and type your question, or
+                open live voice again.
               </p>
               <div className="lv-notice__actions">
                 <button type="button" className="lv-notice__btn lv-notice__btn--primary" onClick={this.props.onClose}>

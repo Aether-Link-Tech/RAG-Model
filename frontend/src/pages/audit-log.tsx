@@ -1,5 +1,5 @@
 // /admin/audit — security audit log viewer for admins (FR-069 / AL-168)
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -8,12 +8,17 @@ import {
   ChevronRight,
   PanelLeft,
   RefreshCw,
+  FileX,
+  ScrollText,
   Search,
+  ShieldAlert,
   ShieldCheck,
+  UserX,
   X,
 } from 'lucide-react';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { GlassToolbar } from '../components/glass';
+import AdminStats from '../components/AdminStats';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import ContentSkeleton from '@/components/al-edrisy/content-skeleton';
@@ -25,10 +30,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/al-edrisy/table';
+import { useRefresh } from '../hooks/useRefresh';
 import { fetchAuditLog, type AuditQuery } from '../services/adminService';
 import { getErrorMessage } from '../services/api';
 import { formatDate, relativeTime } from '../utils/format';
 import type { AuditEventType, AuditLogPage } from '../types';
+import ThemeToggle from '../components/ThemeToggle';
 
 const PAGE_SIZE = 25;
 
@@ -43,13 +50,15 @@ export const EVENT_LABELS: Record<AuditEventType, string> = {
 
 const EXTRA_EVENT_LABELS: Record<string, string> = {
   auth_login_succeeded: 'Signed in',
-  auth_login_failed: 'Sign-in failed',
+  auth_login_rejected: 'Sign-in refused',
   auth_logout: 'Signed out',
   auth_signup_succeeded: 'Account created',
   account_deleted: 'Account deleted',
   user_quarantined: 'User quarantined',
   user_unquarantined: 'Quarantine lifted',
-  user_wiped: 'User data wiped',
+  user_wipe_completed: 'User data wiped',
+  user_wipe_failed: 'User wipe failed',
+  user_storage_limit_changed: 'Storage limit changed',
 };
 
 const ALL_EVENT_FILTER_OPTIONS: Array<[string, string]> = [
@@ -84,20 +93,32 @@ function formatReasonLabel(reason: string): string {
   return trimmed;
 }
 
-const EVENT_BADGE_CLASSES: Record<AuditEventType, string> = {
-  upload_rejected:
-    'inline-flex items-center rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-medium text-[var(--danger)]',
-  replace_rejected:
-    'inline-flex items-center rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-medium text-[var(--danger)]',
-  access_denied:
-    'inline-flex items-center rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-medium text-[var(--danger)]',
-  download_blocked:
-    'inline-flex items-center rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-0.5 text-xs font-medium text-[var(--warn)]',
-  document_published:
-    'inline-flex items-center rounded-md border border-[var(--success-border)] bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]',
-  ocr_image_skipped:
-    'inline-flex items-center rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--accent-text)]',
+type Tone = 'danger' | 'warn' | 'success' | 'info' | 'normal';
+
+const EVENT_TONES: Record<string, Tone> = {
+  upload_rejected: 'danger',
+  replace_rejected: 'danger',
+  access_denied: 'danger',
+  auth_login_rejected: 'danger',
+  user_quarantined: 'danger',
+  user_wipe_failed: 'danger',
+  download_blocked: 'warn',
+  user_wipe_completed: 'warn',
+  document_published: 'success',
+  auth_login_succeeded: 'success',
+  auth_signup_succeeded: 'success',
+  user_unquarantined: 'success',
+  ocr_image_skipped: 'info',
+  user_storage_limit_changed: 'info',
 };
+
+/** The number cards: every event, then the three kinds an admin checks first. */
+const SUMMARY: { label: string; eventType: string; icon: ReactNode; tone: 'normal' | 'danger' | 'warn' }[] = [
+  { label: 'All events', eventType: '', icon: <ScrollText size={19} />, tone: 'normal' },
+  { label: 'Uploads rejected', eventType: 'upload_rejected', icon: <FileX size={19} />, tone: 'danger' },
+  { label: 'Access denied', eventType: 'access_denied', icon: <ShieldAlert size={19} />, tone: 'warn' },
+  { label: 'Sign-ins refused', eventType: 'auth_login_rejected', icon: <UserX size={19} />, tone: 'danger' },
+];
 
 const EMPTY_FILTERS: AuditQuery = { eventType: '', q: '', since: '', until: '' };
 
@@ -109,6 +130,21 @@ export default function AuditLogPage() {
   const [page, setPage] = useState<AuditLogPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [counts, setCounts] = useState<(number | null)[]>(() => SUMMARY.map(() => null));
+
+  // Each number is the total the server reports for that kind of event.
+  const loadCounts = useCallback(async () => {
+    const results = await Promise.allSettled(
+      SUMMARY.map(({ eventType }) =>
+        fetchAuditLog({ ...EMPTY_FILTERS, eventType: eventType as AuditEventType | '', limit: 1, offset: 0 }),
+      ),
+    );
+    setCounts(results.map((result) => (result.status === 'fulfilled' ? result.value.total : null)));
+  }, []);
+
+  useEffect(() => {
+    void loadCounts();
+  }, [loadCounts]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -125,6 +161,9 @@ export default function AuditLogPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const refreshAll = useCallback(() => Promise.all([load(), loadCounts()]), [load, loadCounts]);
+  const [refreshing, refresh] = useRefresh(refreshAll);
 
   // Debounce free-text search
   useEffect(() => {
@@ -162,6 +201,7 @@ export default function AuditLogPage() {
               variant="outline"
               size="icon"
               className="size-8 rounded-lg"
+              data-sidebar-toggle
               aria-label="Toggle sidebar"
               onClick={() => outlet?.toggleSidebar()}
             >
@@ -180,30 +220,41 @@ export default function AuditLogPage() {
           </>
         }
         right={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="rounded-lg"
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
-            <span>Refresh</span>
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-lg"
+              onClick={refresh}
+              disabled={loading || refreshing}
+            >
+              <RefreshCw className={loading || refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
+              <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+            </Button>
+            <ThemeToggle />
+          </>
         }
       />
 
-      <div className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
-        <p className="text-sm text-muted-foreground fade-up">
-          Rejected uploads, blocked downloads, sign-ins, and denied actions. Entries are kept for 90 days.
-        </p>
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 pb-24 sm:px-8">
+        <AdminStats
+          label="Summary"
+          stats={SUMMARY.map(({ label, eventType, icon, tone }, index) => ({
+            label,
+            icon,
+            tone: counts[index] ? tone : 'normal',
+            value: counts[index]?.toLocaleString() ?? '–',
+            active: filters.eventType === eventType,
+            onClick: () => setFilter({ eventType: eventType as AuditEventType | '' }),
+          }))}
+        />
 
         <section
-          className="panel card-in space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+          className="admin-panel"
           aria-label="Audit log"
         >
-          <div className="flex flex-wrap items-center gap-2.5 border-b border-border pb-3.5">
+          <div className="admin-panel__tools">
             <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -250,7 +301,7 @@ export default function AuditLogPage() {
                   aria-label="From date"
                   value={filters.since}
                   onChange={(e) => setFilter({ since: e.target.value })}
-                  className="h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
+                  className="admin-date h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
                 />
               </label>
               <label className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -260,7 +311,7 @@ export default function AuditLogPage() {
                   aria-label="To date"
                   value={filters.until}
                   onChange={(e) => setFilter({ until: e.target.value })}
-                  className="h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
+                  className="admin-date h-9 w-[142px] tabular-nums dark:[color-scheme:dark]"
                 />
               </label>
               {hasActiveFilters && (
@@ -280,7 +331,7 @@ export default function AuditLogPage() {
 
           {error && (
             <div
-              className="flex items-center gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
+              className="m-4 mb-0 flex items-center gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
               role="alert"
             >
               <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
@@ -288,8 +339,8 @@ export default function AuditLogPage() {
             </div>
           )}
 
-          {loading && !page ? (
-            <div className="space-y-2.5" aria-busy="true">
+          {refreshing || (loading && !page) ? (
+            <div className="space-y-2.5 p-4" aria-busy="true">
               {Array.from({ length: 6 }, (_, i) => (
                 <ContentSkeleton key={i} className="h-11 w-full rounded-md" />
               ))}
@@ -303,14 +354,14 @@ export default function AuditLogPage() {
               <p>Nothing matches these filters. Rejected uploads and denied actions appear here.</p>
             </div>
           ) : (
-            <div className="-mx-1 overflow-x-auto px-1">
-              <Table>
+            <div className={`admin-panel__body${loading ? ' is-loading' : ''}`}>
+              <Table className="admin-table admin-table--audit">
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col" className="w-[155px]">
                       When
                     </TableHead>
-                    <TableHead scope="col" className="w-[150px]">
+                    <TableHead scope="col" className="w-[170px]">
                       Event
                     </TableHead>
                     <TableHead scope="col" className="w-[180px]">
@@ -339,10 +390,7 @@ export default function AuditLogPage() {
                       <TableCell className="whitespace-nowrap">
                         <span
                           title={entry.event_type}
-                          className={
-                            EVENT_BADGE_CLASSES[entry.event_type] ??
-                            'inline-flex items-center rounded-md border border-border bg-[var(--bg-subtle)] px-2 py-0.5 text-xs font-medium text-foreground'
-                          }
+                          className={`admin-status admin-status--${EVENT_TONES[entry.event_type] ?? 'normal'}`}
                         >
                           {formatEventLabel(entry.event_type)}
                         </span>
@@ -387,9 +435,9 @@ export default function AuditLogPage() {
             </div>
           )}
 
-          <footer className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
+          <footer className="admin-panel__foot">
             <span className="tabular-nums">
-              {from}–{to} of {total}
+              {from}–{to} of {total} · kept for 90 days
             </span>
             <div className="flex items-center gap-1.5">
               <Button

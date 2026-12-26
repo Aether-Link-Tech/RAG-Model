@@ -8,7 +8,6 @@ import {
   FileUp,
   Folder,
   Globe,
-  Info,
   Lock,
   RotateCcw,
   X,
@@ -17,6 +16,7 @@ import Alert from './Alert';
 import { Button } from './ui/button';
 import FileIcon from './FileIcon';
 import RejectionDialog from './RejectionDialog';
+import UploadProgress from './UploadProgress';
 import { StatusBadge } from './Badges';
 import { useUploadManager } from './UploadManager';
 import { ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, UPLOAD_BATCH_MAX_FILES } from '../services/config';
@@ -24,7 +24,7 @@ import { isFinished, type BatchResult, type UploadItem } from '../hooks/useUploa
 import { extensionOf, formatBytes } from '../utils/format';
 import { stageText } from '../utils/uploadStage';
 import { cn } from '@/lib/utils';
-import type { Collection, Document, UploadCheckResponse } from '../types';
+import type { Collection, Document } from '../types';
 
 interface Props {
   onUploaded: (doc: Document) => void; // a file was stored
@@ -33,7 +33,6 @@ interface Props {
   embedded?: boolean; // when inside Modal, omit outer card frame & duplicate title
   collections?: Collection[];
   defaultCollectionId?: string | null;
-  quota?: UploadCheckResponse | null;
 }
 
 export default function UploadPanel({
@@ -43,7 +42,6 @@ export default function UploadPanel({
   embedded = false,
   collections = [],
   defaultCollectionId = null,
-  quota = null,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
@@ -80,11 +78,6 @@ export default function UploadPanel({
   const finished = queue.items.filter(isFinished).length;
   const detailsItem = queue.items.find((item) => item.id === details && item.rejection) ?? null;
 
-  const storagePct =
-    quota && quota.storage_limit > 0
-      ? Math.min(100, Math.round((quota.storage_used / quota.storage_limit) * 100))
-      : 0;
-
   function onDragEnter(event: DragEvent) {
     event.preventDefault();
     dragDepth.current += 1;
@@ -119,69 +112,61 @@ export default function UploadPanel({
   return (
     <section
       className={cn(
-        'flex flex-col gap-4 text-foreground',
-        !embedded && 'rounded-2xl border border-border/60 bg-transparent p-5',
+        'flex flex-col gap-3 text-foreground',
+        !embedded && 'rounded-2xl border border-border/60 bg-card p-4',
       )}
       aria-label="Upload documents"
     >
-      {!embedded ? (
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-muted text-foreground">
-              <CloudUpload className="size-4" aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold tracking-tight text-foreground">Upload</h2>
-              <p className="text-[11px] text-muted-foreground tabular-nums">
-                PDF, DOCX, TXT, PNG, JPG · up to {formatBytes(MAX_UPLOAD_BYTES)} each
-              </p>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground tabular-nums">
-          PDF, DOCX, TXT, PNG, JPG · up to {formatBytes(MAX_UPLOAD_BYTES)} each
-        </p>
-      )}
-
-      {quota && quota.storage_limit > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-border bg-muted/40 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium text-muted-foreground">Storage used</span>
-            <span className="font-mono tabular-nums text-foreground">
-              {formatBytes(quota.storage_used)} / {formatBytes(quota.storage_limit)}
-            </span>
-          </div>
-          <div
-            className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-label="Storage quota used"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={storagePct}
+      <div className="flex items-center gap-2">
+        {!embedded && <h2 className="text-sm font-semibold tracking-tight text-foreground">Upload</h2>}
+        <div
+          className="ml-auto grid grid-cols-2 gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5"
+          role="radiogroup"
+          aria-label="Visibility"
+          title="Applies to every file in this upload. Public documents can be searched by all signed-in users."
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visibility === 'private'}
+            className={cn(
+              'inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium',
+              'transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.97]',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+              visibility === 'private'
+                ? 'bg-brand text-brand-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+            onClick={() => setVisibility('private')}
+            disabled={queue.busy}
           >
-            <div
-              className={cn(
-                'h-full w-full origin-left rounded-full transition-transform duration-300 ease-[var(--ease-out)]',
-                storagePct >= 90 ? 'bg-destructive' : storagePct >= 75 ? 'bg-[var(--warn)]' : 'bg-brand',
-              )}
-              style={{ transform: `scaleX(${storagePct / 100})` }}
-            />
-          </div>
-          {quota.uploads_left !== null && (
-            <p className="text-[11px] text-muted-foreground tabular-nums">
-              {quota.uploads_left} upload{quota.uploads_left === 1 ? '' : 's'} remaining in current window
-            </p>
-          )}
+            <Lock className="size-3.5" aria-hidden="true" /> Private
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={visibility === 'public'}
+            className={cn(
+              'inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium',
+              'transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.97]',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+              visibility === 'public'
+                ? 'bg-brand text-brand-foreground shadow-xs'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+            onClick={() => setVisibility('public')}
+            disabled={queue.busy}
+          >
+            <Globe className="size-3.5" aria-hidden="true" /> Public
+          </button>
         </div>
-      )}
+      </div>
 
       <div
         className={cn(
-          'group flex cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed px-5 text-center',
+          'upload-drop group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed px-3.5 py-3.5 text-left',
           'transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          queue.items.length ? 'py-5' : 'py-8',
           dragging
             ? 'border-brand bg-brand-subtle ring-2 ring-ring/30'
             : 'border-border-strong bg-muted/40 hover:border-brand/60 hover:bg-muted/70',
@@ -204,7 +189,7 @@ export default function UploadPanel({
       >
         <span
           className={cn(
-            'grid size-11 place-items-center rounded-xl border transition-[transform,border-color,background-color,color] duration-150 ease-[var(--ease-out)]',
+            'grid size-10 shrink-0 place-items-center rounded-lg border transition-[transform,border-color,background-color,color] duration-150 ease-[var(--ease-out)]',
             '[@media(hover:hover)]:group-hover:-translate-y-0.5',
             dragging
               ? 'scale-105 border-brand bg-brand text-brand-foreground shadow-sm'
@@ -219,14 +204,15 @@ export default function UploadPanel({
               ? 'Release to add files'
               : queue.items.length
                 ? 'Add more files'
-                : 'Drag & drop files here'}
+                : (
+                    <>
+                      <span className="max-sm:hidden">Drop files or browse</span>
+                      <span className="sm:hidden">Upload files</span>
+                    </>
+                  )}
           </strong>
           <span className="block text-xs text-muted-foreground">
-            or{' '}
-            <span className="font-medium text-info underline decoration-brand-border underline-offset-2">
-              browse your computer
-            </span>{' '}
-            · up to {UPLOAD_BATCH_MAX_FILES} at a time
+            PDF, DOCX, TXT, PNG, JPG · up to {formatBytes(MAX_UPLOAD_BYTES)} each, {UPLOAD_BATCH_MAX_FILES} at a time
           </span>
         </div>
       </div>
@@ -273,7 +259,7 @@ export default function UploadPanel({
               )}
             </div>
           </div>
-          <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-0.5" aria-label="Files to upload">
+          <ul className="flex max-h-60 flex-col gap-2 overflow-y-auto pr-0.5" aria-label="Files to upload">
             {queue.items.map((item) => (
               <UploadRow
                 key={item.id}
@@ -288,73 +274,13 @@ export default function UploadPanel({
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Visibility</span>
-          <span
-            className="group relative inline-flex cursor-help items-center gap-1 rounded text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            tabIndex={0}
-            aria-label="Visibility help: applies to every file in this upload"
-          >
-            <Info className="size-3.5" aria-hidden="true" />
-            <span
-              role="tooltip"
-              className="pointer-events-none invisible absolute bottom-full right-0 z-20 mb-2 w-60 origin-bottom-right scale-95 rounded-xl border border-border bg-popover px-3 py-2 text-xs font-normal leading-snug text-popover-foreground opacity-0 shadow-[var(--shadow-float)] transition-[opacity,transform] duration-150 ease-[var(--ease-out)] group-hover:visible group-hover:scale-100 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:scale-100 group-focus-visible:opacity-100"
-            >
-              Applies to every file in this upload. Public documents can be searched by all signed-in users.
-            </span>
-          </span>
-        </div>
+      {visibility === 'public' && (
+        <p className="rounded-lg border border-brand-border bg-brand-subtle px-3 py-2 text-[11px] leading-snug text-info">
+          Shared with all signed-in users once indexed. Public visibility cannot be reverted to private.
+        </p>
+      )}
 
-        <div
-          className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/60 p-1"
-          role="radiogroup"
-          aria-label="Visibility"
-        >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={visibility === 'private'}
-            className={cn(
-              'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium',
-              'transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.97]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
-              visibility === 'private'
-                ? 'bg-brand text-brand-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
-            onClick={() => setVisibility('private')}
-            disabled={queue.busy}
-          >
-            <Lock className="size-3.5" aria-hidden="true" /> Private
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={visibility === 'public'}
-            className={cn(
-              'inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium',
-              'transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.97]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
-              visibility === 'public'
-                ? 'bg-brand text-brand-foreground shadow-xs'
-                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
-            onClick={() => setVisibility('public')}
-            disabled={queue.busy}
-          >
-            <Globe className="size-3.5" aria-hidden="true" /> Public
-          </button>
-        </div>
-
-        {visibility === 'public' && (
-          <p className="rounded-lg border border-brand-border bg-brand-subtle px-3 py-2 text-[11px] leading-snug text-info">
-            Shared with all signed-in users once indexed. Public visibility cannot be reverted to private.
-          </p>
-        )}
-      </div>
-
-      {visibility === 'private' && collections.length > 0 && (
+      {visibility === 'private' && collections.length > 0 && queue.items.length > 0 && (
         <label className="flex flex-col gap-1.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Folder className="size-3.5" aria-hidden="true" />
@@ -377,16 +303,18 @@ export default function UploadPanel({
         </label>
       )}
 
-      <Button
-        type="button"
-        variant="brand"
-        className="h-10 w-full rounded-xl font-semibold disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-        disabled={!ready || queue.busy}
-        onClick={() => void upload()}
-      >
-        <CloudUpload className="size-4" aria-hidden="true" />
-        {queue.busy ? 'Uploading…' : ready > 1 ? `Upload ${ready} documents` : 'Upload document'}
-      </Button>
+      {(ready > 0 || queue.busy) && (
+        <Button
+          type="button"
+          variant="brand"
+          className="h-10 w-full rounded-xl font-semibold disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+          disabled={!ready || queue.busy}
+          onClick={() => void upload()}
+        >
+          <CloudUpload className="size-4" aria-hidden="true" />
+          {queue.busy ? 'Uploading…' : ready > 1 ? `Upload ${ready} documents` : 'Upload document'}
+        </Button>
+      )}
 
       <RejectionDialog
         rejection={detailsItem?.rejection ? { ...detailsItem.rejection, filename: detailsItem.name } : null}
@@ -435,21 +363,7 @@ function UploadRow({ item, busy, onRemove, onRetry, onDetails }: RowProps) {
         <span className="block text-[11px] tabular-nums text-muted-foreground" data-testid="upload-row-stage">
           {formatBytes(item.size)} · {extensionOf(name).slice(1).toUpperCase()} · {stageText(item)}
         </span>
-        {item.status === 'uploading' && (
-          <div
-            className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-label={`Uploading ${name}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={item.progress}
-          >
-            <div
-              className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-200 ease-[var(--ease-out)]"
-              style={{ transform: `scaleX(${Math.max(0, Math.min(100, item.progress)) / 100})` }}
-            />
-          </div>
-        )}
+        <UploadProgress item={item} />
         {item.status === 'rejected' && item.rejection && (
           <span className="block text-[11px] leading-snug text-destructive" data-testid="upload-row-error">
             <strong className="font-semibold">{item.rejection.title}:</strong> {item.rejection.reason}

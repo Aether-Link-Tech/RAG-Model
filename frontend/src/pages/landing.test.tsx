@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -42,7 +42,7 @@ describe('landing page', () => {
   it('renders the redesigned hero and public guest question box', async () => {
     renderAt('/');
 
-    expect(screen.getByRole('heading', { name: /ask your documents/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /turn your documents into answers you can trust/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /ask the published documents/i })).toBeInTheDocument();
     expect(await screen.findByText('library.txt')).toBeInTheDocument();
     expect(await screen.findByTestId('free-questions')).toHaveTextContent('5 of 5 free questions left today');
@@ -53,7 +53,7 @@ describe('landing page', () => {
     signInLinks.forEach((link) => expect(link).toHaveAttribute('href', '/login'));
     expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument();
 
-    expect(screen.getByRole('link', { name: /explore architecture/i })).toHaveAttribute('href', '#capabilities');
+    expect(screen.queryByText(/architecture/i)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /try guest q&a/i })).toHaveAttribute('href', '#guest-qa');
   });
 
@@ -161,25 +161,48 @@ describe('landing page', () => {
     expect(within(stackRegion).queryByText(/react bits/i)).not.toBeInTheDocument();
   });
 
+  it('starts a question when a published document is clicked', async () => {
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'library.txt' }));
+    expect(screen.getByLabelText(/ask a question/i)).toHaveValue('What is library.txt about?');
+  });
+
   it('displays all 6 pipeline steps, all 6 team members, and functional footer links', () => {
     renderAt('/');
 
     expect(screen.getByRole('heading', { name: /how it works/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /01 — upload/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /02 — parse/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /03 — index/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /04 — retrieve/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /05 — answer/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: /06 — verify/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^1\. upload$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^2\. read$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^3\. index$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^4\. search$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^5\. answer$/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^6\. check$/i })).toBeInTheDocument();
 
     ['Muhammad Ayyan', 'Muhammad Usman', 'Musaab Mohamed', 'Ahmed Sultan', 'Faisal Saleh', 'Muhammad Umair'].forEach(
       (name) => expect(screen.getByText(name)).toBeInTheDocument(),
     );
+    const umair = screen.getByRole('link', { name: /muhammad umair/i });
+    expect(umair).toHaveAttribute('href', 'https://github.com/softwareengineerr0');
+    expect(screen.queryByText(/backend|frontend/i)).not.toBeInTheDocument();
+
+    const order = screen.getAllByRole('link').map((link) => link.getAttribute('href') ?? '');
+    const people = ['Muhammad-Ayyan-aieng', 'softwareengineerr0', 'ahmed-alarousi-se', 'ranausman020000-code', 'musabjamal17-creator', 'faisalShangab'];
+    expect(order.filter((href) => people.some((login) => href.endsWith(`/${login}`)))).toEqual(
+      people.map((login) => `https://github.com/${login}`),
+    );
+    for (const link of screen.getAllByRole('link', { name: 'Final International University' })) {
+      expect(link).toHaveAttribute('href', 'https://www.final.edu.tr');
+    }
+
+    // Without the GitHub picture the card shows initials.
+    const picture = umair.querySelector('img');
+    expect(picture).toHaveAttribute('src', expect.stringContaining('github.com/softwareengineerr0.png'));
+    fireEvent.error(picture!);
+    expect(within(umair).getByText('MU')).toBeInTheDocument();
 
     const footerNav = screen.getByRole('navigation', { name: /footer/i });
-    expect(within(footerNav).getByRole('link', { name: 'Architecture' })).toHaveAttribute('href', '#capabilities');
-    expect(within(footerNav).getByRole('link', { name: 'Technology Stack' })).toHaveAttribute('href', '#stack');
-    expect(within(footerNav).getByRole('link', { name: 'How It Works' })).toHaveAttribute('href', '#how');
+    expect(within(footerNav).getByRole('link', { name: 'Technologies' })).toHaveAttribute('href', '#stack');
+    expect(within(footerNav).getByRole('link', { name: 'How it works' })).toHaveAttribute('href', '#how');
     expect(within(footerNav).getByRole('link', { name: 'Team' })).toHaveAttribute('href', '#team');
   });
 
@@ -209,17 +232,14 @@ describe('landing page', () => {
     const askBox = document.querySelector('.landing-qa');
     expect(askBox).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /dark appearance/i }));
+    await userEvent.click(screen.getByRole('switch', { name: /dark mode/i }));
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(localStorage.getItem('aether.theme')).toBe('dark');
     expect(askBox).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('radio', { name: /light appearance/i }));
+    await userEvent.click(screen.getByRole('switch', { name: /light mode/i }));
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(localStorage.getItem('aether.theme')).toBe('light');
     expect(askBox).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole('radio', { name: /system appearance/i }));
-    expect(localStorage.getItem('aether.theme')).toBe('system');
   });
 });

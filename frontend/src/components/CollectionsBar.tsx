@@ -116,8 +116,8 @@ export default function CollectionsBar({
           'transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-out)] active:scale-[0.97]',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background',
           isActive
-            ? 'border-brand bg-brand text-brand-foreground shadow-xs'
-            : 'border-border bg-card text-foreground hover:border-border-strong hover:bg-accent',
+            ? 'border-transparent bg-brand-subtle text-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
         )}
         aria-pressed={isActive}
         onClick={() => onSelect(id)}
@@ -129,9 +129,7 @@ export default function CollectionsBar({
           <small
             className={cn(
               'rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none tabular-nums',
-              isActive
-                ? 'bg-white/20 text-brand-foreground'
-                : 'bg-muted text-muted-foreground',
+              isActive ? 'bg-brand text-brand-foreground' : 'bg-muted text-muted-foreground',
             )}
           >
             {count}
@@ -143,13 +141,13 @@ export default function CollectionsBar({
 
   return (
     <div
-      className="flex flex-col gap-2 border-b border-border pb-3.5"
+      className="docs-tabs"
       role="region"
       aria-label="Collections"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {chip('all', 'All documents', Layers, totalCount)}
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="docs-tabs__list">
+          {chip('all', 'All', Layers, totalCount)}
           {chip('none', 'Uncategorized', Inbox, uncategorizedCount)}
           {collections.map((c) => chip(c.id, c.name, active === c.id ? FolderOpen : Folder, c.document_count))}
 
@@ -203,9 +201,11 @@ export default function CollectionsBar({
               type="button"
               className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-border-strong bg-transparent px-3 py-1.5 text-xs font-medium text-muted-foreground transition-[transform,background-color,color,border-color] duration-150 ease-[var(--ease-out)] hover:border-brand/60 hover:bg-accent hover:text-foreground active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => open('create')}
+              aria-label="New collection"
+              title="New collection"
             >
               <Plus className="size-3.5" aria-hidden="true" />
-              <span>New collection</span>
+              {collections.length === 0 && <span>New collection</span>}
             </button>
           )}
         </div>

@@ -9,6 +9,7 @@ import AuditLogPage from './pages/audit-log';
 import UserHealthPage from './pages/user-health';
 import ChromaDbAdminPage from './pages/chromadb-admin';
 import ChatPage from './pages/chat';
+import AllChatsPage from './pages/all-chats';
 import LandingPage from './pages/landing';
 import { GuestOnly, RequireAdmin, RequireAuth } from './routes/guards';
 import { ToastProvider, useToast } from './components/Toast';
@@ -60,6 +61,7 @@ export function AppRoutes() {
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/documents/:documentId/view" element={<DocumentViewerPage />} />
           <Route path="/chat" element={<ChatPage />} />
+          <Route path="/chats" element={<AllChatsPage />} />
           <Route
             path="/admin/audit"
             element={

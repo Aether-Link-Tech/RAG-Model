@@ -1,4 +1,4 @@
-import logo from '../assets/images/aether-link-logo.jpg';
+import AetherMark from './AetherMark';
 
 interface LogoProps {
   showText?: boolean;
@@ -8,9 +8,7 @@ interface LogoProps {
 export default function Logo({ showText = true, showSubtitle = true }: LogoProps) {
   return (
     <div className="brand">
-      <span className="brand__mark">
-        <img src={logo} alt="Aether Link logo" />
-      </span>
+      <AetherMark size={36} title="Aether Link logo" />
       {showText && (
         <span>
           <strong>Aether Link</strong>

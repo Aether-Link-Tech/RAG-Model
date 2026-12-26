@@ -48,6 +48,12 @@ function renderAt(path: string) {
   );
 }
 
+// Row actions are in the "..." menu at the end of the row.
+async function choose(user: ReturnType<typeof userEvent.setup>, email: string, name: RegExp) {
+  await user.click(await screen.findByRole('button', { name: `Actions for ${email}` }));
+  await user.click(await screen.findByRole('menuitem', { name }));
+}
+
 const emails = () => screen.getAllByTestId('health-row').map((r) => within(r).getByText(/@example\.com/).textContent);
 
 beforeEach(() => {
@@ -59,7 +65,7 @@ describe('access', () => {
   it('redirects non-admins and hides the nav link', async () => {
     session.start('tok', member, 3600);
     renderAt('/admin/users');
-    expect(await screen.findByRole('heading', { name: /ask your knowledge base/i })).toBeInTheDocument();
+    expect(await screen.findByText(/ask your knowledge base|start asking questions/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /user health/i })).not.toBeInTheDocument();
     expect(admin.fetchUserHealth).not.toHaveBeenCalled();
   });
@@ -164,7 +170,7 @@ describe('admin actions (AL-274)', () => {
     vi.mocked(admin.wipeUser).mockResolvedValue(wipe({ documents_deleted: 5, conversations_deleted: 1, private_storage_deleted: true }));
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    await choose(user, 'alice@example.com', /wipe data/i);
     const dialog = screen.getByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: /wipe permanently/i });
     expect(confirm).toBeDisabled();
@@ -193,7 +199,7 @@ describe('admin actions (AL-274)', () => {
     vi.mocked(admin.wipeUser).mockResolvedValue(wipe({ already_clean: true }));
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    await choose(user, 'alice@example.com', /wipe data/i);
     const dialog = screen.getByRole('dialog');
     await user.type(within(dialog).getByLabelText(/confirmation text/i), 'alice@example.com');
     await user.click(within(dialog).getByRole('button', { name: /wipe permanently/i }));
@@ -205,7 +211,7 @@ describe('admin actions (AL-274)', () => {
     const user = userEvent.setup();
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    await choose(user, 'alice@example.com', /wipe data/i);
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel$/i }));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -217,7 +223,7 @@ describe('admin actions (AL-274)', () => {
     vi.mocked(admin.wipeUser).mockRejectedValue(new Error('Wipe is already running for this user.'));
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i }));
+    await choose(user, 'alice@example.com', /wipe data/i);
     const dialog = screen.getByRole('dialog');
     await user.type(within(dialog).getByLabelText(/confirmation text/i), 'alice@example.com');
     await user.click(within(dialog).getByRole('button', { name: /wipe permanently/i }));
@@ -232,8 +238,10 @@ describe('admin actions (AL-274)', () => {
     vi.mocked(admin.unquarantineUser).mockResolvedValue();
     renderAt('/admin/users');
 
-    expect(within(await rowFor('alice@example.com')).queryByRole('button', { name: /un-quarantine/i })).not.toBeInTheDocument();
-    await user.click(within(await rowFor('bob@example.com')).getByRole('button', { name: /un-quarantine/i }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for alice@example.com' }));
+    expect(screen.queryByRole('menuitem', { name: /un-quarantine/i })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await choose(user, 'bob@example.com', /un-quarantine/i);
     expect(admin.unquarantineUser).not.toHaveBeenCalled();
 
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^un-quarantine$/i }));
@@ -249,8 +257,14 @@ describe('admin actions (AL-274)', () => {
     });
     renderAt('/admin/users');
 
-    expect(within(await rowFor('admin@example.com')).queryByRole('button', { name: /wipe data/i })).not.toBeInTheDocument();
-    expect(within(await rowFor('alice@example.com')).getByRole('button', { name: /wipe data/i })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Actions for alice@example.com' }));
+    expect(screen.getByRole('menuitem', { name: /wipe data/i })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    const own = screen.queryByRole('button', { name: 'Actions for admin@example.com' });
+    if (own) await user.click(own);
+    expect(screen.queryByRole('menuitem', { name: /wipe data/i })).not.toBeInTheDocument();
   });
 });
 
@@ -274,7 +288,7 @@ describe('storage limit (AL-351)', () => {
     });
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /storage limit/i }));
+    await choose(user, 'alice@example.com', /storage limit/i);
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
     const input = within(dialog).getByLabelText(/limit in mb/i);
@@ -295,7 +309,7 @@ describe('storage limit (AL-351)', () => {
     });
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('bob@example.com')).getByRole('button', { name: /storage limit/i }));
+    await choose(user, 'bob@example.com', /storage limit/i);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByLabelText(/limit in mb/i)).toHaveValue(500);
     await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
@@ -309,7 +323,7 @@ describe('storage limit (AL-351)', () => {
     const user = userEvent.setup();
     renderAt('/admin/users');
 
-    await user.click(within(await rowFor('alice@example.com')).getByRole('button', { name: /storage limit/i }));
+    await choose(user, 'alice@example.com', /storage limit/i);
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('checkbox', { name: /use the default limit/i }));
     const input = within(dialog).getByLabelText(/limit in mb/i);

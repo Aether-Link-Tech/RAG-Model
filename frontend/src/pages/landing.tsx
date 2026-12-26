@@ -1,15 +1,11 @@
-// Public landing page (/): overview, theme-aware DotGrid, architecture, LogoLoop stack, connected pipeline, and team.
+// Public home page (/): hero, guest questions, how it works, technologies, team and footer.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowDown,
   ArrowRight,
-  BookOpenText,
-  Cpu,
   FileSearch,
   FileText,
   Fingerprint,
-  Layers,
   LockKeyhole,
   Menu,
   MessageSquareText,
@@ -17,9 +13,9 @@ import {
   Send,
   ShieldCheck,
   TriangleAlert,
-  Users,
   X,
 } from 'lucide-react';
+import AetherMark from '../components/AetherMark';
 import DotGrid from '../components/DotGrid';
 import Logo from '../components/Logo';
 import LogoLoop from '../components/LogoLoop';
@@ -27,7 +23,7 @@ import Magnet from '../components/Magnet';
 import PillNav, { type PillNavItem } from '../components/PillNav';
 import { HighlightedExcerpt } from '../components/SourcesPanel';
 import { AETHER_TECH_LOGOS } from '../components/TechLogos';
-import ThemeSwitch from '../components/ThemeSwitch';
+import ThemeToggle from '../components/ThemeToggle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useSession } from '../hooks/useSession';
 import { useTheme } from '../hooks/useTheme';
@@ -42,93 +38,31 @@ import {
   type PublicSource,
 } from '../services/publicService';
 
-const FEATURES = [
-  {
-    icon: LockKeyhole,
-    title: 'Private by design',
-    text: 'Each account queries an isolated knowledge base enforced by PostgreSQL row-level security.',
-  },
-  {
-    icon: Cpu,
-    title: 'Runs locally',
-    text: 'Embeddings, OCR, and language generation run on local infrastructure so documents stay on your server.',
-  },
-  {
-    icon: BookOpenText,
-    title: 'Verified citations',
-    text: 'Every answer links claims to numbered excerpts verified directly against the source passages.',
-  },
-  {
-    icon: ScanText,
-    title: 'Reads scanned text',
-    text: 'OCR extracts text embedded inside PDF and Word images and indexes it alongside surrounding prose.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Validated uploads',
-    text: 'Uploads pass MIME verification, virus scanning, and isolated sandboxed parsing before indexing.',
-  },
-  {
-    icon: Layers,
-    title: 'Document comparison',
-    text: 'Statements across multiple files are grouped to surface agreements, differences, and contradictions.',
-  },
-];
-
-const PIPELINE = [
-  {
-    icon: FileText,
-    step: '01',
-    title: 'Upload',
-    text: 'Documents are validated, virus-scanned, and deduplicated.',
-  },
-  {
-    icon: ScanText,
-    step: '02',
-    title: 'Parse',
-    text: 'Text is extracted safely in a sandbox, with OCR for scanned images.',
-  },
-  {
-    icon: Fingerprint,
-    step: '03',
-    title: 'Index',
-    text: 'Content is split into chunks and indexed with local embeddings.',
-  },
-  {
-    icon: FileSearch,
-    step: '04',
-    title: 'Retrieve',
-    text: 'Hybrid semantic and keyword search runs under row-level security.',
-  },
-  {
-    icon: MessageSquareText,
-    step: '05',
-    title: 'Answer',
-    text: 'The local LLM generates a grounded answer strictly from retrieved passages.',
-  },
-  {
-    icon: ShieldCheck,
-    step: '06',
-    title: 'Verify',
-    text: 'Each claim is checked against the cited sources for clear verification.',
-  },
+const STEPS = [
+  { icon: FileText, title: 'Upload', text: 'Add a PDF, Word, text or image file. It is scanned for viruses first.' },
+  { icon: ScanText, title: 'Read', text: 'The text is taken out safely, even from scanned pages and pictures.' },
+  { icon: Fingerprint, title: 'Index', text: 'The text is split into small parts, so the right one is quick to find.' },
+  { icon: FileSearch, title: 'Search', text: 'Your question is matched by meaning and by exact words.' },
+  { icon: MessageSquareText, title: 'Answer', text: 'The local AI writes an answer using only the parts it found.' },
+  { icon: ShieldCheck, title: 'Check', text: 'Every statement is compared with its source and gets a page link.' },
 ];
 
 const TEAM = [
-  { name: 'Muhammad Ayyan', role: 'Team lead · AI pipeline' },
-  { name: 'Muhammad Usman', role: 'Search & retrieval' },
-  { name: 'Musaab Mohamed', role: 'Backend · processing' },
-  { name: 'Ahmed Sultan', role: 'Backend · security' },
-  { name: 'Faisal Saleh', role: 'Frontend' },
-  { name: 'Muhammad Umair', role: 'Frontend' },
+  { name: 'Muhammad Ayyan', github: 'Muhammad-Ayyan-aieng' },
+  { name: 'Muhammad Umair', github: 'softwareengineerr0' },
+  { name: 'Ahmed Sultan', github: 'ahmed-alarousi-se' },
+  { name: 'Muhammad Usman', github: 'ranausman020000-code' },
+  { name: 'Musaab Mohamed', github: 'musabjamal17-creator' },
+  { name: 'Faisal Saleh', github: 'faisalShangab' },
 ];
 
+const PROJECT_GITHUB = 'https://github.com/Aether-Nova-Dev';
+const UNIVERSITY_SITE = 'https://www.final.edu.tr';
+
 const LANDING_NAV: PillNavItem[] = [
-  { id: 'overview', label: 'Overview', href: '#overview' },
   { id: 'guest-qa', label: 'Ask', href: '#guest-qa' },
-  { id: 'capabilities', label: 'Architecture', href: '#capabilities' },
-  { id: 'stack', label: 'Stack', href: '#stack' },
-  { id: 'how', label: 'How It Works', href: '#how' },
+  { id: 'how', label: 'How it works', href: '#how' },
+  { id: 'stack', label: 'Technologies', href: '#stack' },
   { id: 'team', label: 'Team', href: '#team' },
 ];
 
@@ -138,6 +72,72 @@ const initials = (name: string) =>
     .map((p) => p[0])
     .slice(0, 2)
     .join('');
+
+function GitHubMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="currentColor" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  );
+}
+
+/** One teammate: GitHub picture (or initials if it cannot load) and a link to the profile. */
+function TeamCard({ name, github }: { name: string; github: string }) {
+  const [pictureFailed, setPictureFailed] = useState(false);
+  return (
+    <a className="team-card glass" href={`https://github.com/${github}`} target="_blank" rel="noopener noreferrer">
+      <span className="team-card__picture" aria-hidden="true">
+        {pictureFailed ? (
+          initials(name)
+        ) : (
+          <img
+            src={`https://github.com/${github}.png?size=160`}
+            alt=""
+            width={72}
+            height={72}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setPictureFailed(true)}
+          />
+        )}
+      </span>
+      <span className="team-card__text">
+        <strong>{name}</strong>
+        <small>
+          <GitHubMark size={14} /> {github}
+        </small>
+      </span>
+    </a>
+  );
+}
+
+/** A sample answer, so visitors see what they get before they ask. */
+function HeroExample() {
+  return (
+    <figure className="hero-example glass" aria-label="Example of an answer with its source">
+      <figcaption>Example</figcaption>
+      <p className="hero-example__question">How many days of paid leave do I get?</p>
+      <div className="hero-example__answer">
+        <AetherMark size={30} title="" />
+        <p>
+          Full-time staff get <strong>20 days</strong> of paid leave each year.
+          <span className="hero-example__cite">1</span>
+        </p>
+      </div>
+      <div className="hero-example__source">
+        <span className="hero-example__icon" aria-hidden="true">
+          <FileText size={18} />
+        </span>
+        <span>
+          <strong>Staff handbook.pdf</strong>
+          <small>
+            Page 12 · “<mark>20 days of paid leave</mark> each year”
+          </small>
+        </span>
+      </div>
+    </figure>
+  );
+}
 
 function AnswerText({ text, onCite }: { text: string; onCite: (marker: number) => void }) {
   const parts: ReactNode[] = [];
@@ -205,6 +205,7 @@ function GuestAskBox() {
   const [result, setResult] = useState<PublicAnswer | null>(null);
   const [activeSource, setActiveSource] = useState<number | null>(null);
   const sourcesRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     listShowcase()
@@ -259,22 +260,34 @@ function GuestAskBox() {
   const usedUp = quota !== null && quota.free_questions_left <= 0;
 
   return (
-    <div className="landing-qa">
+    <div className="landing-qa glass">
       <div className="landing-qa__documents">
-        <span className="landing-qa__label">Ask about published documents</span>
+        <span className="landing-qa__label">
+          {documents?.length ? 'Published documents. Pick one to start a question.' : 'Published documents'}
+        </span>
         {documents === null && !documentsError && <span>Loading documents…</span>}
         {documentsError && <p className="landing-qa__error" role="alert">{documentsError}</p>}
         {noDocuments && <span>No public documents are available yet.</span>}
         {documents?.map((name) => (
-          <span key={name} className="landing-qa__document">
-            <FileText size={14} aria-hidden="true" /> {name}
-          </span>
+          <button
+            key={name}
+            type="button"
+            className="landing-qa__document"
+            disabled={usedUp}
+            onClick={() => {
+              setQuestion(`What is ${name} about?`);
+              inputRef.current?.focus();
+            }}
+          >
+            <FileText size={14} aria-hidden="true" /> <span>{name}</span>
+          </button>
         ))}
       </div>
 
       <form className="landing-qa__form" onSubmit={submit}>
-        <MessageSquareText size={19} aria-hidden="true" />
+        <MessageSquareText size={20} aria-hidden="true" />
         <input
+          ref={inputRef}
           aria-label="Ask a question"
           placeholder={
             noDocuments
@@ -293,7 +306,7 @@ function GuestAskBox() {
           className="button button--primary"
           disabled={!question.trim() || loading || documents === null || noDocuments || Boolean(documentsError) || usedUp}
         >
-          {loading ? 'Thinking…' : 'Ask'} <Send size={15} aria-hidden="true" />
+          <span>{loading ? 'Thinking…' : 'Ask'}</span> <Send size={16} aria-hidden="true" />
         </button>
       </form>
 
@@ -359,17 +372,49 @@ function GuestAskBox() {
   );
 }
 
+/** The buttons lean a few pixels towards the mouse, only when it is close. */
+function HeroMagnet({ children }: { children: ReactNode }) {
+  return (
+    <Magnet padding={26} magnetStrength={9} maxOffset={5} spring={{ stiffness: 150, damping: 22 }}>
+      {children}
+    </Magnet>
+  );
+}
+
 export default function LandingPage() {
   const { isAuthenticated } = useSession();
   const { resolved: theme } = useTheme();
   const isCompactNav = useMediaQuery('(max-width: 960px)');
-  const [activeSection, setActiveSection] = useState('overview');
+  const [activeSection, setActiveSection] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  // While a clicked link scrolls the page, the pill goes straight to it and skips the sections between.
+  const goingTo = useRef(0);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    const onScrollEnd = () => {
+      goingTo.current = 0;
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scrollend', onScrollEnd);
+    };
+  }, []);
+
+  function goTo(id: string) {
+    goingTo.current = Date.now() + 1500;
+    setActiveSection(id);
+    setMobileMenuOpen(false);
+  }
 
   const dotTheme =
     theme === 'dark'
-      ? { baseColor: '#273549', activeColor: '#60a5fa', opacity: 0.52, glow: 0.24 }
-      : { baseColor: '#cbd5e1', activeColor: '#1d4ed8', opacity: 0.45, glow: 0.18 };
+      ? { baseColor: '#33333a', activeColor: '#f4f4f5', opacity: 0.6, glow: 0.2 }
+      : { baseColor: '#cfcfd6', activeColor: '#18181b', opacity: 0.5, glow: 0.14 };
 
   useEffect(() => {
     if (!isCompactNav) {
@@ -379,7 +424,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
-    const ids = LANDING_NAV.map((item) => item.id);
+    const ids = ['overview', ...LANDING_NAV.map((item) => item.id)];
     const elements = ids
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => el !== null);
@@ -390,7 +435,7 @@ export default function LandingPage() {
         const visible = entries
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (visible[0]?.target.id) {
+        if (visible[0]?.target.id && Date.now() > goingTo.current) {
           setActiveSection(visible[0].target.id);
         }
       },
@@ -427,11 +472,11 @@ export default function LandingPage() {
       </div>
 
       <header className="landing-header">
-        <div className="landing-pill-bar">
+        <div className={`landing-pill-bar glass${scrolled || mobileMenuOpen ? ' is-scrolled' : ''}`}>
           <a
             href="#overview"
             className="landing-pill-brand"
-            onClick={() => setActiveSection('overview')}
+            onClick={() => goTo('overview')}
             aria-label="Aether Link overview"
           >
             <Logo showSubtitle={false} />
@@ -441,16 +486,13 @@ export default function LandingPage() {
             <PillNav
               items={LANDING_NAV}
               activeId={activeSection}
-              onSelect={(id) => {
-                setActiveSection(id);
-                setMobileMenuOpen(false);
-              }}
+              onSelect={goTo}
               ariaLabel="Landing"
             />
           </div>
 
           <div className="landing-pill-actions">
-            <ThemeSwitch variant={isCompactNav ? 'menu' : 'segmented'} />
+            <ThemeToggle />
 
             {isAuthenticated ? (
               <Link to="/documents" className="button button--primary button--pill button--sm">
@@ -475,245 +517,199 @@ export default function LandingPage() {
         </div>
 
         {mobileMenuOpen && (
-          <nav className="landing-pill-drawer" aria-label="Mobile navigation">
+          <nav className="landing-pill-drawer glass" aria-label="Mobile navigation">
             {LANDING_NAV.map((item) => (
               <a
                 key={item.id}
                 href={item.href}
                 className={activeSection === item.id ? 'is-active' : ''}
-                onClick={() => {
-                  setActiveSection(item.id);
-                  setMobileMenuOpen(false);
-                }}
+                onClick={() => goTo(item.id)}
               >
                 {item.label}
               </a>
             ))}
-            <div className="landing-pill-drawer__divider" />
-            <div className="landing-pill-drawer__footer">
-              <ThemeSwitch variant="labeled" />
-              {!isAuthenticated && (
-                <div className="landing-pill-drawer__auth">
-                  <Link
-                    to="/login"
-                    className="button button--primary button--sm"
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Continue with Google
-                  </Link>
-                </div>
-              )}
-            </div>
           </nav>
         )}
       </header>
 
       <main className="landing-main">
         <section id="overview" className="landing-hero">
-          <div className="landing-hero__core">
-            <span className="eyebrow">
-              <ShieldCheck size={14} aria-hidden="true" /> Local RAG document intelligence
-            </span>
+          <div className="landing-hero__text">
             <h1>
-              <span>Ask your documents.</span>
-              <span>Get answers you can verify.</span>
+              <span className="landing-hero__line">Turn your documents</span>{' '}
+              <span className="landing-hero__line">
+                into answers you can{' '}
+                <span className="landing-hero__trust">
+                  trust.
+                  <svg viewBox="0 0 200 18" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M4 12 C 46 3, 104 2, 196 8" pathLength={1} />
+                  </svg>
+                </span>
+              </span>
             </h1>
             <p>
-              Private retrieval, OCR, and language generation running on your own infrastructure.
-              Upload files, query in plain language, and trace every claim to its exact cited source passage.
+              Drop in a contract, a handbook or a stack of scanned notes, then ask anything. Aether Link finds the right
+              passage, writes a clear answer and shows you the exact page it came from.
             </p>
             <div className="landing-hero__cta">
               {isAuthenticated ? (
                 <>
-                  <Magnet padding={100} magnetStrength={2}>
+                  <HeroMagnet>
                     <Link to="/documents" className="button button--primary button--pill button--lg">
                       Open documents <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
                     </Link>
-                  </Magnet>
-                  <Magnet padding={100} magnetStrength={2}>
-                    <Link to="/chat" className="button button--ghost button--pill button--lg">
+                  </HeroMagnet>
+                  <HeroMagnet>
+                    <Link to="/chat" className="button hero-glass-button button--pill button--lg">
                       Open Q&amp;A workspace
                     </Link>
-                  </Magnet>
+                  </HeroMagnet>
                 </>
               ) : (
                 <>
-                  <a href="#guest-qa" className="button button--ghost button--pill button--lg">
-                    Try guest Q&amp;A
-                  </a>
-                  <Magnet padding={100} magnetStrength={2}>
+                  <HeroMagnet>
                     <Link to="/login" className="button button--primary button--pill button--lg">
                       Continue with Google <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
                     </Link>
-                  </Magnet>
+                  </HeroMagnet>
+                  <HeroMagnet>
+                    <a href="#guest-qa" className="button hero-glass-button button--pill button--lg">
+                      Try guest Q&amp;A
+                    </a>
+                  </HeroMagnet>
                 </>
               )}
             </div>
+            <p className="landing-hero__private">
+              <LockKeyhole size={15} aria-hidden="true" /> Private by design. The AI runs on our own server.
+            </p>
           </div>
-
-          <div className="landing-hero__footer">
-            <dl className="landing-hero__pillars" aria-label="Core architecture principles">
-              <div className="landing-hero__pillar">
-                <dt>Inference</dt>
-                <dd>Local LLM &amp; embeddings via Ollama</dd>
-              </div>
-              <div className="landing-hero__pillar">
-                <dt>Isolation</dt>
-                <dd>PostgreSQL row-level security</dd>
-              </div>
-              <div className="landing-hero__pillar">
-                <dt>Verification</dt>
-                <dd>Claim-level source citations</dd>
-              </div>
-            </dl>
-            <a
-              href="#capabilities"
-              className="landing-hero__scroll"
-              onClick={() => setActiveSection('capabilities')}
-            >
-              Explore architecture <ArrowDown size={14} aria-hidden="true" />
-            </a>
-          </div>
+          <HeroExample />
         </section>
 
-        <section id="guest-qa" className="landing-band landing-band--surface" aria-labelledby="guest-qa-heading">
-          <div className="landing-section">
-            <div className="landing-section__head">
-              <span className="eyebrow">Guest questions</span>
-              <h2 id="guest-qa-heading">Ask the published documents</h2>
-              <p>
-                No account needed. Get a few free questions each day, with cited excerpts from documents selected for public access.
-              </p>
-            </div>
-            <GuestAskBox />
+        <section id="guest-qa" className="landing-section" aria-labelledby="guest-qa-heading">
+          <div className="landing-section__head">
+            <h2 id="guest-qa-heading">Ask the published documents</h2>
+            <p>Try it now without an account. You get a few free questions each day.</p>
           </div>
+          <GuestAskBox />
         </section>
 
-        <section id="capabilities" className="landing-band">
-          <div className="landing-section landing-capabilities">
-            <div className="landing-capabilities__intro">
-              <span className="eyebrow">Architecture</span>
-              <h2>Built for private, verifiable retrieval</h2>
-              <p>
-                Every file stays on local infrastructure from upload through sandboxed parsing, OCR, hybrid indexing, row-level isolation, and claim verification.
-              </p>
-            </div>
-            <ul className="capability-list">
-              {FEATURES.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="capability-row">
-                  <span className="capability-row__icon" aria-hidden="true">
-                    <Icon size={18} />
-                  </span>
-                  <div className="capability-row__body">
-                    <h3>{title}</h3>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
+        <section id="how" className="landing-section" aria-labelledby="how-heading">
+          <div className="landing-section__head">
+            <h2 id="how-heading">How it works</h2>
+            <p>What happens between adding a file and getting an answer you can check.</p>
           </div>
+          <ol className="home-steps">
+            {STEPS.map(({ icon: Icon, title, text }, index) => (
+              <li key={title} className="home-step glass">
+                <span className="home-step__icon" aria-hidden="true">
+                  <Icon size={20} />
+                </span>
+                <h3>
+                  <span className="home-step__number">{index + 1}.</span> {title}
+                </h3>
+                <p>{text}</p>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section id="stack" className="landing-stack" aria-labelledby="stack-heading">
-          <div className="landing-section__head landing-stack__head">
-            <span className="eyebrow">Technology Stack</span>
-            <h2 id="stack-heading">Built with modern open-source technologies</h2>
+          <div className="landing-section__head">
+            <h2 id="stack-heading">Technologies we use</h2>
+            <p>The tools behind Aether Link. Click one to visit its site.</p>
           </div>
-          <div className="landing-stack__loop">
-            <LogoLoop
-              logos={AETHER_TECH_LOGOS}
-              speed={44}
-              direction="left"
-              logoHeight={24}
-              gap={44}
-              pauseOnHover
-              fadeOut={false}
-              scaleOnHover={false}
-              labels="inline"
-              draggable={false}
-              intro={false}
-              ariaLabel="Technologies powering Aether Link"
-            />
-          </div>
+          <LogoLoop
+            className="home-logos"
+            logos={AETHER_TECH_LOGOS}
+            speed={38}
+            direction="left"
+            logoHeight={26}
+            gap={16}
+            pauseOnHover
+            fadeOut={false}
+            scaleOnHover={false}
+            labels="inline"
+            draggable={false}
+            intro={false}
+            ariaLabel="Technologies powering Aether Link"
+          />
         </section>
 
-        <section id="how" className="landing-band landing-band--pipeline">
-          <div className="landing-section">
-            <div className="landing-section__head landing-section__head--left">
-              <span className="eyebrow">Pipeline</span>
-              <h2>How it works</h2>
-              <p>Six transparent stages from file ingestion to verified citations on local infrastructure.</p>
-            </div>
-            <ol className="pipeline-rail">
-              {PIPELINE.map(({ icon: Icon, step, title, text }) => (
-                <li key={title} className="pipeline-step">
-                  <div className="pipeline-step__marker" aria-hidden="true">
-                    <span className="pipeline-step__badge">
-                      <Icon size={15} />
-                    </span>
-                    <span className="pipeline-step__num tabular-nums">{step}</span>
-                  </div>
-                  <div className="pipeline-step__body">
-                    <h3>
-                      <span className="pipeline-step__code tabular-nums">{step} —</span> {title}
-                    </h3>
-                    <p>{text}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
+        <section id="team" className="landing-section" aria-labelledby="team-heading">
+          <div className="landing-section__head">
+            <h2 id="team-heading">Meet the team</h2>
+            <p>
+              A Software Engineering project at{' '}
+              <a className="home-link" href={UNIVERSITY_SITE} target="_blank" rel="noopener noreferrer">
+                Final International University
+              </a>
+              . Say hello on GitHub.
+            </p>
           </div>
-        </section>
-
-        <section id="team" className="landing-band landing-band--surface">
-          <div className="landing-section">
-            <div className="landing-section__head landing-section__head--left">
-              <span className="eyebrow">Contributors</span>
-              <h2>
-                <Users size={20} aria-hidden="true" /> Team Aether-Link
-              </h2>
-              <p>Final International University · Software Engineering project</p>
-            </div>
-            <ul className="team-directory">
-              {TEAM.map((m) => (
-                <li key={m.name} className="team-entry">
-                  <span className="team-entry__avatar" aria-hidden="true">
-                    {initials(m.name)}
-                  </span>
-                  <div>
-                    <strong>{m.name}</strong>
-                    <small>{m.role}</small>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <ul className="team-grid">
+            {TEAM.map((member) => (
+              <li key={member.github}>
+                <TeamCard {...member} />
+              </li>
+            ))}
+          </ul>
         </section>
       </main>
 
       <footer className="landing-footer">
-        <div className="landing-footer__inner">
-          <div className="landing-footer__brand">
-            <Logo showSubtitle={false} />
-            <p className="landing-footer__meta">
-              Local inference · Row-level isolation · © {new Date().getFullYear()} Aether Link Tech
-            </p>
+        <div className="landing-footer__panel glass">
+          <div className="landing-footer__start">
+            <h2>Your documents have the answers.</h2>
+            {isAuthenticated ? (
+              <Link to="/chat" className="button button--primary button--pill">
+                Go to your chats <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
+              </Link>
+            ) : (
+              <Link to="/login" className="button button--primary button--pill">
+                Continue with Google <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
-          <nav className="landing-footer__nav" aria-label="Footer">
-            <a href="#capabilities">Architecture</a>
-            <a href="#stack">Technology Stack</a>
-            <a href="#how">How It Works</a>
-            <a href="#team">Team</a>
-            {isAuthenticated ? (
-              <>
-                <Link to="/documents">Documents</Link>
-                <Link to="/chat">Q&amp;A Chat</Link>
-              </>
-            ) : (
-              <Link to="/login">Sign in</Link>
-            )}
-          </nav>
+          <div className="landing-footer__main">
+            <div className="landing-footer__brand">
+              <Logo showSubtitle={false} />
+              <p>Ask questions about your own files and see where every answer comes from.</p>
+              <a className="landing-footer__github" href={PROJECT_GITHUB} target="_blank" rel="noopener noreferrer">
+                <GitHubMark size={18} /> Aether Link on GitHub
+              </a>
+            </div>
+            <nav className="landing-footer__nav" aria-label="Footer">
+              <div>
+                <h3>Explore</h3>
+                <a href="#guest-qa">Ask a question</a>
+                <a href="#how">How it works</a>
+                <a href="#stack">Technologies</a>
+                <a href="#team">Team</a>
+              </div>
+              <div>
+                <h3>Your workspace</h3>
+                {isAuthenticated ? (
+                  <>
+                    <Link to="/chat">Chat</Link>
+                    <Link to="/documents">Documents</Link>
+                    <Link to="/chats">All chats</Link>
+                  </>
+                ) : (
+                  <Link to="/login">Sign in</Link>
+                )}
+              </div>
+            </nav>
+          </div>
+
+          <div className="landing-footer__end">
+            <span>© {new Date().getFullYear()} Aether Link</span>
+            <a className="home-link" href={UNIVERSITY_SITE} target="_blank" rel="noopener noreferrer">
+              Final International University
+            </a>
+          </div>
         </div>
       </footer>
     </div>

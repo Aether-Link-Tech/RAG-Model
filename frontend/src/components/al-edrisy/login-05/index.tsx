@@ -1,13 +1,19 @@
 // Full-viewport 50/50 split login built on @al-edrisy/login-05 + @al-edrisy/animated-beam-02.
 // Adapted for Aether Link's Google-only Firebase auth using unified Obsidian-Zinc & Indigo tokens.
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'motion/react';
-import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
-import logo from '@/assets/images/aether-link-logo.jpg';
+import { ArrowLeft, Loader2, ShieldCheck, Snowflake } from 'lucide-react';
+import AetherMark from '@/components/AetherMark';
 import Alert from '@/components/Alert';
-import ThemeSwitch from '@/components/ThemeSwitch';
+import DotGrid from '@/components/DotGrid';
+import ThemeToggle from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
+import { Snowfall } from '@/components/ui/snowfall';
+import { useTheme } from '@/hooks/useTheme';
 import { cn } from '@/lib/utils';
+import { greetingFor } from '@/utils/greeting';
+import { readSnowSetting, saveSnowSetting } from '@/utils/snowSetting';
 import { AetherPipelineHub } from './AetherPipelineHub';
 
 export interface LoginForm05Props {
@@ -33,8 +39,8 @@ function GoogleMark() {
   return (
     <svg
       viewBox="0 0 24 24"
-      width="14"
-      height="14"
+      width="18"
+      height="18"
       aria-hidden="true"
       focusable="false"
     >
@@ -59,130 +65,131 @@ function GoogleMark() {
 }
 
 export function LoginForm05({
-  title = 'Welcome back',
-  subtitle = 'Please sign in with your Google account to access private and shared documents.',
+  title,
+  subtitle = 'Sign in to add your files, ask questions and check every answer at its source.',
   onGoogleSignIn,
   loading = false,
   error = '',
   disabled = false,
-  statusNote = 'Google is the sole sign-in provider for Aether Link.',
+  statusNote = 'You sign in on Google’s own page. We never see your password.',
   className,
 }: LoginForm05Props) {
   const prefersReducedMotion = useReducedMotion();
+  // The same greeting by time of day as on a new chat, without a name.
+  const [greeting] = useState(() => greetingFor('', new Date(), 0));
+  const [snowOn, setSnowOn] = useState(readSnowSetting);
+  const dark = useTheme().resolved === 'dark';
+
+  // The same setting as the snow button inside the app.
+  function toggleSnow() {
+    setSnowOn(!snowOn);
+    saveSnowSetting(!snowOn);
+  }
 
   return (
-    <div
-      className={cn(
-        'grid min-h-screen w-full grid-cols-1 gap-3 bg-canvas p-3 sm:gap-4 sm:p-4 lg:grid-cols-2',
-        className,
-      )}
-    >
-      {/* Left 50% Sign-In Pane */}
-      <section
-        aria-label="Sign in"
-        className="flex flex-col justify-between px-4 py-4 sm:px-8 sm:py-6 lg:px-12"
-      >
-        {/* Quiet top utility bar */}
-        <header className="flex w-full items-center justify-between gap-3">
+    <div className={cn('login-page', className)}>
+      <section aria-label="Sign in" className="login-card login-card--form">
+        {snowOn && (
+          <Snowfall
+            pileSelector=".login-google"
+            softSelector="[data-snow-soft]"
+            backClassName="login-snow"
+            className="login-snow login-snow--front"
+          />
+        )}
+
+        <header className="login-bar">
           <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground">
             <Link to="/" aria-label="Back to home">
               <ArrowLeft className="size-4" aria-hidden="true" />
-              <span className="max-[420px]:hidden">Home</span>
+              <span>Home</span>
             </Link>
           </Button>
-          <ThemeSwitch variant="menu" />
+          <div className="login-bar__end">
+            <button
+              type="button"
+              className={cn('ws-icon-btn ws-snow-toggle', snowOn && 'is-on')}
+              aria-pressed={snowOn}
+              aria-label={snowOn ? 'Turn snow off' : 'Turn snow on'}
+              title={snowOn ? 'Turn snow off' : 'Turn snow on'}
+              onClick={toggleSnow}
+            >
+              <Snowflake size={16} aria-hidden="true" />
+            </button>
+            <ThemeToggle />
+          </div>
         </header>
 
-        {/* Centered auth stack */}
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 12, scale: 0.985 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-          className="mx-auto my-auto flex w-full max-w-[380px] flex-col items-center py-12 text-center lg:py-8"
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          className="login-form"
         >
-          {/* Tactile glossy app icon badge */}
-          <div className="grid size-[52px] place-items-center rounded-2xl border border-[var(--tile-dark-border)] bg-[var(--tile-dark)] p-2 shadow-[var(--shadow-tile)]">
-            <img
-              src={logo}
-              alt="Aether Link"
-              className="size-full rounded-[10px] object-cover"
-            />
+          <AetherMark size={60} title="Aether Link" />
+          <div data-snow-soft>
+            <h1>{title ?? greeting}</h1>
+            <p className="login-form__lead">{subtitle}</p>
           </div>
 
-          <h1 className="mt-6 text-[1.7rem] font-bold leading-tight tracking-[-0.03em] text-foreground">
-            {title}
-          </h1>
-
-          <p className="mt-2 max-w-[330px] text-sm leading-relaxed text-muted-foreground">
-            {subtitle}
-          </p>
-
           {error ? (
-            <div className="mt-6 w-full text-left">
+            <div className="login-form__error">
               <Alert message={error} />
             </div>
           ) : null}
 
-          {/* Tactile Google Sign-In button matching reference composition */}
           <button
             type="button"
+            className="login-google"
             onClick={() => void onGoogleSignIn?.()}
             disabled={disabled}
             aria-disabled={disabled}
             aria-busy={loading}
             aria-describedby="google-auth-status"
-            className={cn(
-              'group relative mt-7 inline-flex h-12 w-full cursor-pointer items-center justify-center rounded-xl border border-border bg-card px-3.5 text-sm font-semibold text-foreground shadow-2xs',
-              'transition-[background-color,border-color,box-shadow,transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]',
-              '[@media(hover:hover)_and_(pointer:fine)]:hover:border-border-strong [@media(hover:hover)_and_(pointer:fine)]:hover:bg-accent/60 active:scale-[0.985]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-              'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-55',
-              'motion-reduce:transition-none motion-reduce:active:scale-100',
-            )}
           >
-            <span className="absolute start-2.5 inline-flex size-7 items-center justify-center rounded-lg bg-[var(--tile-dark)] text-white shadow-2xs">
-              {loading ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <GoogleMark />
-              )}
+            <span className="login-google__mark">
+              {loading ? <Loader2 className="size-[18px] animate-spin" aria-hidden="true" /> : <GoogleMark />}
             </span>
             <span>{loading ? 'Signing in…' : 'Continue with Google'}</span>
           </button>
 
-          <div className="mt-7 h-px w-full bg-border" aria-hidden="true" />
-
-          <p
-            id="google-auth-status"
-            className="mt-5 inline-flex items-center justify-center gap-2 text-xs leading-relaxed text-muted-foreground"
-          >
-            <ShieldCheck className="size-3.5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+          <p id="google-auth-status" className="login-form__note">
+            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
             <span>{statusNote}</span>
           </p>
         </motion.div>
 
-        {/* Quiet footer */}
-        <footer className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-muted-foreground">
-          <span>© {new Date().getFullYear()} Aether Link Tech</span>
-          <span aria-hidden="true" className="opacity-50">·</span>
-          <span>Local inference &amp; row-level isolation</span>
-        </footer>
+        <footer className="login-foot">© {new Date().getFullYear()} Aether Link</footer>
       </section>
 
-      {/* Right 50% Inset Dotted Stage with AnimatedBeam02 Constellation */}
-      <aside
-        aria-label="Aether Link architecture overview"
-        className="auth-dot-stage relative flex min-h-[460px] flex-col items-center justify-between gap-8 overflow-hidden rounded-[24px] border border-border bg-[var(--bg-stage)] px-6 py-10 text-center sm:px-10 sm:py-12 lg:min-h-[calc(100vh-2rem)]"
-      >
-        <div className="relative z-10 max-w-md space-y-2">
-          <h2 className="text-2xl font-bold tracking-[-0.03em] text-foreground sm:text-[1.75rem]">
-            Ingest, Retrieve &amp; Cite.
-          </h2>
-          <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
-            Connect private files, adaptive OCR, and hybrid vector search into verifiable answers.
-          </p>
+      {/* The pipeline animation, on the dots of the home page. */}
+      <aside aria-label="How Aether Link works" className="login-card login-card--stage">
+        <div className="login-dots" aria-hidden="true">
+          <DotGrid
+            baseColor={dark ? '#273549' : '#cbd5e1'}
+            activeColor={dark ? '#60a5fa' : '#1d4ed8'}
+            shape="circle"
+            dotSize={4}
+            gap={24}
+            proximity={130}
+            strength={0.45}
+            bounce={0.45}
+            tension={0.35}
+            returnDuration={0.9}
+            shockRadius={240}
+            shockStrength={2.2}
+            swell={0.45}
+            stretch={0.25}
+            glow={dark ? 0.24 : 0.18}
+            fade={0.35}
+            opacity={dark ? 0.6 : 0.5}
+            intro
+          />
         </div>
-
+        <div className="login-stage__head">
+          <h2>From file to checked answer</h2>
+          <p>Your files are read, searched and answered on our own server, with a source for every claim.</p>
+        </div>
         <AetherPipelineHub />
       </aside>
     </div>

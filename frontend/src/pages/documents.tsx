@@ -1,15 +1,14 @@
 // Documents workspace (/documents): Obsidian & Cobalt design system alignment.
 // List + detail (FR-009), upload (FR-008/077), collections (FR-012), rename/replace (FR-010),
 // delete & bulk actions (FR-011), rejection UX (FR-068).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowUpDown,
-  CloudUpload,
-  Eye,
   FileStack,
-  MessageSquarePlus,
+  LayoutGrid,
+  List,
   PanelLeft,
   RefreshCw,
   SlidersHorizontal,
@@ -17,7 +16,8 @@ import {
 } from 'lucide-react';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import UploadPanel from '../components/UploadPanel';
-import DocumentDrawer from '../components/DocumentDrawer';
+import DocumentCard from '../components/DocumentCard';
+import DocumentDrawer, { type DrawerAction } from '../components/DocumentDrawer';
 import CollectionsBar, { type CollectionFilter } from '../components/CollectionsBar';
 import {
   GlassEmptyState,
@@ -37,25 +37,37 @@ import {
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import ContentSkeleton from '../components/al-edrisy/content-skeleton';
-import FileTree, { type FileTreeItem } from '../components/al-edrisy/file-tree';
 import { useToast } from '../components/Toast';
+import { useRefresh } from '../hooks/useRefresh';
 import { useSession } from '../hooks/useSession';
 import {
   deleteDocument,
-  isViewableDocument,
+  downloadDocument,
   listDocuments,
   retryDocument,
-  uploadCheck,
 } from '../services/documentService';
 import { listCollections, moveDocument } from '../services/collectionService';
 import { getErrorMessage } from '../services/api';
-import { extensionOf, fileKind, formatBytes } from '../utils/format';
+import { fileKind } from '../utils/format';
 import { cn } from '@/lib/utils';
-import type { Collection, Document, UploadCheckResponse } from '../types';
+import type { Collection, Document } from '../types';
+import ThemeToggle from '../components/ThemeToggle';
 
 type Filter = 'all' | 'mine' | 'shared' | 'failed';
 type KindFilter = 'all' | 'pdf' | 'docx' | 'txt' | 'img';
 type SortBy = 'newest' | 'oldest' | 'name' | 'size' | 'status';
+
+type View = 'grid' | 'list';
+
+const VIEW_KEY = 'aether.docsView';
+
+function savedView(): View {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'grid';
+  } catch {
+    return 'grid';
+  }
+}
 
 const STATUS_RANK: Record<Document['status'], number> = {
   failed: 0,
@@ -70,11 +82,10 @@ const STATUS_RANK: Record<Document['status'], number> = {
 export default function DocumentsPage() {
   const outlet = useOutletContext<WorkspaceContextValue | null>();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToast();
   const { user } = useSession();
 
-  const uploadSectionRef = useRef<HTMLDivElement>(null);
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [collectionsError, setCollectionsError] = useState('');
@@ -84,16 +95,16 @@ export default function DocumentsPage() {
   const [sortBy, setSortBy] = useState<SortBy>('newest');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
-  const [refreshing, setRefreshing] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [collection, setCollection] = useState<CollectionFilter>('all');
-  const [localQuota, setLocalQuota] = useState<UploadCheckResponse | null>(null);
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Document | null>(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [bulkMoving, setBulkMoving] = useState(false);
-  const [showFilters, setShowFilters] = useState(true);
+  const [showFilters, setShowFilters] = useState(false);
+  const [view, setView] = useState<View>(savedView);
 
   const loadCollections = useCallback(async () => {
     try {
@@ -104,17 +115,17 @@ export default function DocumentsPage() {
     }
   }, []);
 
-  const load = useCallback(async (quiet = false) => {
-    if (!quiet) setRefreshing(true);
+  const load = useCallback(async () => {
     try {
       setDocs(await listDocuments());
       setLoadError('');
     } catch (error) {
       setLoadError(getErrorMessage(error, 'Could not load your documents.'));
-    } finally {
-      setRefreshing(false);
     }
   }, []);
+
+  const refreshAll = useCallback(() => Promise.all([load(), loadCollections()]), [load, loadCollections]);
+  const [refreshing, refresh] = useRefresh(refreshAll);
 
   useEffect(() => {
     const col = searchParams.get('collection');
@@ -123,22 +134,23 @@ export default function DocumentsPage() {
     else setCollection('all');
   }, [searchParams]);
 
+  // A link to one document (/documents?doc=...), for example from the upload list, opens its details.
+  const linkedDoc = searchParams.get('doc');
+  useEffect(() => {
+    if (linkedDoc) setSelectedId(linkedDoc);
+  }, [linkedDoc]);
+
   useEffect(() => {
     void load();
     void loadCollections();
-    if (!outlet?.quota && typeof uploadCheck === 'function') {
-      void uploadCheck([]).then(setLocalQuota).catch(() => {});
-    }
-  }, [load, loadCollections, outlet?.quota]);
-
-  const activeQuota = outlet?.quota ?? localQuota;
+  }, [load, loadCollections]);
 
   // Keep polling while anything is still being processed.
   const busyCount =
     docs?.filter((d) => ['pending', 'queued', 'scanning', 'processing'].includes(d.status)).length ?? 0;
   useEffect(() => {
     if (!busyCount) return;
-    const timer = setInterval(() => void load(true), 3000);
+    const timer = setInterval(() => void load(), 3000);
     return () => clearInterval(timer);
   }, [busyCount, load]);
 
@@ -146,19 +158,12 @@ export default function DocumentsPage() {
     const list = docs ?? [];
     const privateCount = list.filter((d) => d.visibility === 'private').length;
     const publicCount = list.filter((d) => d.visibility === 'public').length;
-    const mineCount = list.filter((d) => d.is_owner).length;
     const failed = list.filter((d) => d.status === 'failed' || d.status === 'rejected').length;
-    const totalBytes = list.reduce((sum, d) => sum + d.file_size, 0);
-    const visibilityTotal = privateCount + publicCount;
     return {
       total: list.length,
-      mineCount,
       privateCount,
       publicCount,
-      privatePct: visibilityTotal > 0 ? Math.round((privateCount / visibilityTotal) * 100) : 0,
-      publicPct: visibilityTotal > 0 ? Math.round((publicCount / visibilityTotal) * 100) : 0,
       failed,
-      totalBytes,
     };
   }, [docs]);
 
@@ -182,28 +187,6 @@ export default function DocumentsPage() {
       return changed ? next : prev;
     });
   }, [docs]);
-
-  const collectionById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of collections) map.set(c.id, c.name);
-    return map;
-  }, [collections]);
-
-  const selectedTreeId = selectedId
-    ? `doc:${selectedId}`
-    : filter === 'shared'
-      ? 'col:shared'
-      : collection === 'none'
-        ? 'col:none'
-        : collection !== 'all'
-          ? `col:${collection}`
-          : undefined;
-
-  function handleTreeSelect(id: string) {
-    if (id.startsWith('doc:')) {
-      setSelectedId(id.slice(4));
-    }
-  }
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -244,6 +227,7 @@ export default function DocumentsPage() {
 
   const hasActiveFilters =
     query.trim() !== '' || filter !== 'all' || collection !== 'all' || kindFilter !== 'all';
+  const activeFilterCount = Number(filter !== 'all') + Number(kindFilter !== 'all');
   const collectionSharedConflict = collection !== 'all' && filter === 'shared';
   const selected = docs?.find((d) => d.id === selectedId) ?? null;
   const canDelete = useCallback(
@@ -386,12 +370,42 @@ export default function DocumentsPage() {
     try {
       const updated = await retryDocument(doc.id);
       upsert(updated);
-      await load(true);
+      await load();
       toast.success('Retry queued', `${doc.filename} is being processed again.`);
     } catch (error) {
       toast.error('Could not retry document', getErrorMessage(error, 'Please try again.'));
     } finally {
       setRetryingId(null);
+    }
+  }
+
+  async function download(doc: Document) {
+    try {
+      await downloadDocument(doc);
+    } catch (error) {
+      toast.error('Download failed', getErrorMessage(error));
+    }
+  }
+
+  async function moveOne(doc: Document, collectionId: string | null) {
+    if ((doc.collection_id ?? null) === collectionId) return;
+    try {
+      const updated = await moveDocument(doc.id, collectionId);
+      setDocs((list) => (list ?? []).map((d) => (d.id === updated.id ? updated : d)));
+      toast.success('Moved', `${doc.filename} → ${collections.find((c) => c.id === collectionId)?.name ?? 'Uncategorized'}`);
+      void loadCollections();
+      void outlet?.refreshSidebar();
+    } catch (error) {
+      toast.error('Could not move document', getErrorMessage(error));
+    }
+  }
+
+  function changeView(next: View) {
+    setView(next);
+    try {
+      window.localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // Storage can be blocked; the choice then lasts for this visit.
     }
   }
 
@@ -413,7 +427,8 @@ export default function DocumentsPage() {
                 variant="outline"
                 size="icon"
                 className="size-8 rounded-lg"
-                aria-label="Toggle sidebar"
+                data-sidebar-toggle
+              aria-label="Toggle sidebar"
                 onClick={() => outlet?.toggleSidebar()}
               >
                 <PanelLeft className="size-4" aria-hidden="true" />
@@ -435,21 +450,9 @@ export default function DocumentsPage() {
             <>
               <Button
                 type="button"
-                variant="brand-subtle"
-                size="sm"
-                className="rounded-lg xl:hidden"
-                onClick={() =>
-                  uploadSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                }
-              >
-                <CloudUpload className="size-3.5" aria-hidden="true" />
-                <span>Upload</span>
-              </Button>
-              <Button
-                type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void load()}
+                onClick={refresh}
                 disabled={refreshing}
                 className="rounded-lg"
               >
@@ -457,269 +460,92 @@ export default function DocumentsPage() {
                   className={cn('size-3.5', refreshing && 'animate-spin')}
                   aria-hidden="true"
                 />
-                <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+                <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
               </Button>
+            <ThemeToggle />
             </>
           }
         />
 
-      <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-5 pb-12 sm:px-6 lg:px-8">
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 pb-12 sm:px-6 lg:px-8">
 
-        {/* Workspace overview strip */}
-        <section className="space-y-3" aria-label="Document summary">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <section className="docs-bar" aria-label="Find documents">
+          <CollectionsBar
+            collections={collections}
+            active={collection}
+            totalCount={docs?.length}
+            uncategorizedCount={(docs ?? []).filter((d) => d.is_owner && !d.collection_id).length}
+            onSelect={setCollection}
+            onChanged={() => {
+              void loadCollections();
+              void load();
+              void outlet?.refreshSidebar();
+            }}
+          />
+          <div className="docs-bar__tools">
+            <GlassSearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Search files"
+              ariaLabel="Search documents"
+              className="docs-bar__search"
+            />
             <button
               type="button"
-              onClick={() => setFilter('all')}
-              aria-pressed={filter === 'all'}
-              className={cn(
-                'rounded-xl border px-4 py-3.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.98]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                filter === 'all'
-                  ? 'border-brand bg-brand-subtle/60'
-                  : 'border-border/60 bg-transparent hover:border-border-strong hover:bg-accent/40',
-              )}
+              className={`docs-icon-btn${showFilters || activeFilterCount ? ' is-on' : ''}`}
+              aria-expanded={showFilters}
+              aria-label="Filters"
+              title="Filters"
+              onClick={() => setShowFilters((v) => !v)}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">Indexed library</span>
-                {docs && (
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {formatBytes(stats.totalBytes)}
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                <strong
-                  className="text-2xl font-bold tracking-tight tabular-nums text-foreground"
-                  data-testid="stat-Documents"
-                >
-                  {docs ? stats.total : '–'}
-                </strong>
-                <span className="text-xs text-muted-foreground">
-                  {stats.total === 1 ? 'document' : 'documents'}
-                </span>
-              </div>
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              {activeFilterCount > 0 && <span className="docs-icon-btn__count">{activeFilterCount}</span>}
             </button>
-
-            <button
-              type="button"
-              onClick={() => setFilter((cur) => (cur === 'mine' ? 'all' : 'mine'))}
-              aria-pressed={filter === 'mine'}
-              className={cn(
-                'rounded-xl border px-4 py-3.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.98]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                filter === 'mine'
-                  ? 'border-brand bg-brand-subtle/60'
-                  : 'border-border/60 bg-transparent hover:border-border-strong hover:bg-accent/40',
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <span className="size-2 rounded-full bg-brand" aria-hidden="true" />
-                  Private
-                </span>
-                {docs && stats.total > 0 && (
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {stats.privatePct}%
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                <strong
-                  className="text-2xl font-bold tracking-tight tabular-nums text-foreground"
-                  data-testid="stat-Private"
+            <div className="docs-view" role="group" aria-label="View">
+              {(['grid', 'list'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`docs-icon-btn${view === mode ? ' is-on' : ''}`}
+                  aria-pressed={view === mode}
+                  aria-label={mode === 'grid' ? 'Cards' : 'List'}
+                  title={mode === 'grid' ? 'Cards' : 'List'}
+                  onClick={() => changeView(mode)}
                 >
-                  {docs ? stats.privateCount : '–'}
-                </strong>
-                <span className="text-xs text-muted-foreground">visible only to you</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilter((cur) => (cur === 'shared' ? 'all' : 'shared'))}
-              aria-pressed={filter === 'shared'}
-              className={cn(
-                'rounded-xl border px-4 py-3.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.98]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                filter === 'shared'
-                  ? 'border-brand bg-brand-subtle/60'
-                  : 'border-border/60 bg-transparent hover:border-border-strong hover:bg-accent/40',
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <span className="size-2 rounded-full bg-[var(--success)]" aria-hidden="true" />
-                  Public
-                </span>
-                {docs && stats.total > 0 && (
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {stats.publicPct}%
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                <strong
-                  className="text-2xl font-bold tracking-tight tabular-nums text-foreground"
-                  data-testid="stat-Public"
-                >
-                  {docs ? stats.publicCount : '–'}
-                </strong>
-                <span className="text-xs text-muted-foreground">shared knowledge</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilter((cur) => (cur === 'failed' ? 'all' : stats.failed > 0 ? 'failed' : 'all'))}
-              aria-pressed={filter === 'failed'}
-              className={cn(
-                'rounded-xl border px-4 py-3.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.98]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                stats.failed > 0
-                  ? 'border-[var(--danger-border)] bg-[var(--danger-bg)]/70 hover:brightness-95'
-                  : filter === 'failed'
-                    ? 'border-brand bg-brand-subtle/60'
-                    : 'border-border/60 bg-transparent hover:border-border-strong hover:bg-accent/40',
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1.5 text-xs font-medium',
-                    stats.failed > 0 ? 'text-[var(--danger)]' : 'text-muted-foreground',
+                  {mode === 'grid' ? (
+                    <LayoutGrid size={16} aria-hidden="true" />
+                  ) : (
+                    <List size={16} aria-hidden="true" />
                   )}
-                >
-                  <span
-                    className={cn(
-                      'size-2 rounded-full',
-                      stats.failed > 0 ? 'bg-destructive' : 'bg-muted-foreground/50',
-                    )}
-                    aria-hidden="true"
-                  />
-                  Needs attention
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-2">
-                <strong
-                  className={cn(
-                    'text-2xl font-bold tracking-tight tabular-nums',
-                    stats.failed > 0 ? 'text-[var(--danger)]' : 'text-foreground',
-                  )}
-                  data-testid="stat-Needs attention"
-                >
-                  {docs ? stats.failed : '–'}
-                </strong>
-                <span className="text-xs text-muted-foreground">
-                  {stats.failed > 0 ? 'click to review' : 'all files healthy'}
-                </span>
-              </div>
-            </button>
-          </div>
-
-          {/* Subtle Cobalt / Success visibility ratio meter */}
-          {docs && stats.total > 0 && (
-            <div
-              className="flex h-1 w-full overflow-hidden rounded-full bg-muted"
-              role="img"
-              aria-label={`${stats.privateCount} private and ${stats.publicCount} public documents`}
-            >
-              {stats.privateCount > 0 && (
-                <div
-                  className="h-full bg-brand transition-[width] duration-300 ease-[var(--ease-out)]"
-                  style={{ width: `${stats.privatePct}%` }}
-                />
-              )}
-              {stats.publicCount > 0 && (
-                <div
-                  className="h-full bg-[var(--success)] transition-[width] duration-300 ease-[var(--ease-out)]"
-                  style={{ width: `${stats.publicPct}%` }}
-                />
-              )}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </section>
 
-        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="flex min-w-0 flex-col gap-4" aria-label="Document library">
-            <h2 className="sr-only">Document library</h2>
-
-            {collectionsError && (
-              <GlassErrorBanner
-                message={collectionsError}
-                onRetry={() => void loadCollections()}
-                retryLabel="Retry collections"
-              />
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-muted-foreground" aria-live="polite">
-                {selectableVisible.length > 0 && (
-                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                    <Checkbox
-                      checked={allVisibleSelected ? true : someVisibleSelected ? 'indeterminate' : false}
-                      onCheckedChange={(val) => toggleSelectAll(val === true)}
-                      aria-label="Select all visible documents"
-                    />
-                  </label>
-                )}
-                <span className="tabular-nums">
-                  {docs
-                    ? `Showing ${visible.length} of ${docs.length} document${docs.length === 1 ? '' : 's'}`
-                    : 'Loading documents…'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {hasActiveFilters && (
-                  <Button
+        <div className={`docs-filters${showFilters ? ' is-open' : ''}`} inert={!showFilters}>
+          <div>
+            <div className="docs-filters__row">
+              <div className="docs-filters__group" role="group" aria-label="Document filter">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['mine', 'My files'],
+                    ['shared', 'Public'],
+                    ['failed', 'Needs attention'],
+                  ] as [Filter, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={resetAllFilters}
-                    className="h-8 rounded-lg px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                    className={`docs-filters__chip${filter === id ? ' is-on' : ''}`}
+                    aria-pressed={filter === id}
+                    onClick={() => setFilter(id)}
                   >
-                    Clear filters
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant={showFilters ? 'brand-subtle' : 'outline'}
-                  size="sm"
-                  aria-expanded={showFilters}
-                  onClick={() => setShowFilters((v) => !v)}
-                  className="h-8 gap-1.5 rounded-lg px-3 text-xs"
-                >
-                  <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-                  <span>{showFilters ? 'Hide filters' : 'Filters'}</span>
-                </Button>
+                    {label}
+                  </button>
+                ))}
               </div>
-            </div>
-
-            {showFilters && (
-              <div className="space-y-3 rounded-xl border border-border/60 bg-transparent p-3.5">
-                <CollectionsBar
-                  collections={collections}
-                  active={collection}
-                  totalCount={docs?.length}
-                  uncategorizedCount={(docs ?? []).filter((d) => d.is_owner && !d.collection_id).length}
-                  onSelect={setCollection}
-                  onChanged={() => {
-                    void loadCollections();
-                    void load(true);
-                    void outlet?.refreshSidebar();
-                  }}
-                />
-
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-                  <GlassSearchInput
-                    value={query}
-                    onChange={setQuery}
-                    placeholder="Search by file name"
-                    ariaLabel="Search documents"
-                    className="min-w-0 flex-1"
-                  />
-
                   <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
                     <label className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
                       <span className="sr-only">Filter by file type</span>
@@ -754,98 +580,137 @@ export default function DocumentsPage() {
                       </select>
                     </label>
                   </div>
-                </div>
-              </div>
-            )}
+            </div>
+          </div>
+        </div>
 
-            {/* Contextual bulk selection bar */}
-            {checkedDocs.length > 0 && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-subtle px-4 py-2.5 text-xs"
-                role="region"
-                aria-label="Bulk actions"
-              >
-                <span className="font-semibold tabular-nums text-foreground">
-                  {checkedDocs.length} document{checkedDocs.length === 1 ? '' : 's'} selected
+        {/* The numbers and messages take the full width, so the cards and the upload box start on one line. */}
+        <div className="flex flex-col gap-4">
+          {collectionsError && (
+            <GlassErrorBanner
+              message={collectionsError}
+              onRetry={() => void loadCollections()}
+              retryLabel="Retry collections"
+            />
+          )}
+
+          <div className="docs-summary" aria-live="polite">
+            {docs ? (
+              <>
+                <span>
+                  <b data-testid="stat-Documents">{stats.total}</b> {stats.total === 1 ? 'document' : 'documents'}
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canBulkMove && collections.length > 0 && (
-                    <select
-                      aria-label="Move selected documents to collection"
-                      defaultValue=""
-                      disabled={bulkMoving || deleting}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (!val) return;
-                        void handleBulkMove(val === '__none__' ? null : val);
-                        e.target.value = '';
-                      }}
-                      className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
-                    >
-                      <option value="" disabled>
-                        {bulkMoving ? 'Moving…' : 'Move to collection…'}
+                <span>
+                  <b data-testid="stat-Private">{stats.privateCount}</b> private
+                </span>
+                <span>
+                  <b data-testid="stat-Public">{stats.publicCount}</b> public
+                </span>
+                {stats.failed > 0 && (
+                  <button type="button" onClick={() => setFilter(filter === 'failed' ? 'all' : 'failed')}>
+                    <b data-testid="stat-Needs attention">{stats.failed}</b> to check
+                  </button>
+                )}
+                {hasActiveFilters && (
+                  <span className="docs-summary__end">
+                    Showing {visible.length}
+                    <button type="button" onClick={resetAllFilters}>
+                      Clear filters
+                    </button>
+                  </span>
+                )}
+              </>
+            ) : (
+              <span>Loading documents…</span>
+            )}
+          </div>
+
+          {checkedDocs.length > 0 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-subtle px-4 py-2.5 text-xs"
+              role="region"
+              aria-label="Bulk actions"
+            >
+              <label className="inline-flex cursor-pointer items-center gap-2.5 font-semibold tabular-nums text-foreground">
+                <Checkbox
+                  checked={allVisibleSelected ? true : someVisibleSelected ? 'indeterminate' : false}
+                  onCheckedChange={(val) => toggleSelectAll(val === true)}
+                  aria-label="Select all visible documents"
+                />
+                {checkedDocs.length} document{checkedDocs.length === 1 ? '' : 's'} selected
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {canBulkMove && collections.length > 0 && (
+                  <select
+                    aria-label="Move selected documents to collection"
+                    defaultValue=""
+                    disabled={bulkMoving || deleting}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      void handleBulkMove(val === '__none__' ? null : val);
+                      e.target.value = '';
+                    }}
+                    className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
+                  >
+                    <option value="" disabled>
+                      {bulkMoving ? 'Moving…' : 'Move to collection…'}
+                    </option>
+                    <option value="__none__">Uncategorized</option>
+                    {collections.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
                       </option>
-                      <option value="__none__">Uncategorized</option>
-                      {collections.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={deleting || bulkMoving}
-                    onClick={() => setBulkDeleteConfirm(true)}
-                    className="h-8 rounded-lg"
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                    Delete selected
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={deleting || bulkMoving}
-                    onClick={() => setCheckedIds(new Set())}
-                    className="h-8 rounded-lg"
-                  >
-                    Clear
-                  </Button>
-                </div>
+                    ))}
+                  </select>
+                )}
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deleting || bulkMoving}
+                  onClick={() => setBulkDeleteConfirm(true)}
+                  className="h-8 rounded-lg"
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  Delete selected
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={deleting || bulkMoving}
+                  onClick={() => setCheckedIds(new Set())}
+                  className="h-8 rounded-lg"
+                >
+                  Clear
+                </Button>
               </div>
-            )}
+            </div>
+          )}
 
-            {loadError && (
-              <GlassErrorBanner
-                message={loadError}
-                onRetry={() => void load()}
-                retryLabel="Try again"
-              />
-            )}
+          {loadError && (
+            <GlassErrorBanner message={loadError} onRetry={refresh} retryLabel="Try again" />
+          )}
+        </div>
 
-            {!docs && !loadError && (
-              <ul
-                className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-                aria-busy="true"
-                aria-label="Loading documents"
-              >
-                {[0, 1, 2, 3].map((i) => (
-                  <li key={i} className="flex items-center gap-3 px-4 py-3.5">
-                    <ContentSkeleton className="size-9 shrink-0 rounded-lg" />
-                    <div className="flex-1 space-y-2">
-                      <ContentSkeleton className="h-4 w-2/5" />
-                      <ContentSkeleton className="h-3 w-1/4" />
-                    </div>
-                    <ContentSkeleton className="h-6 w-20 rounded-md" />
+        <div className="docs-layout">
+          <section className="min-w-0" aria-label="Document library">
+            <h2 className="sr-only">Document library</h2>
+
+            {(refreshing || (!docs && !loadError)) && (
+              <ul className={`docs-grid docs-grid--${view}`} aria-busy="true" aria-label="Loading documents">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <li key={i} className="doc-card doc-card--loading">
+                    <ContentSkeleton className="size-11 shrink-0 rounded-xl" />
+                    <ContentSkeleton className="h-4 w-3/5" />
+                    <ContentSkeleton className="h-3 w-2/5" />
                   </li>
                 ))}
               </ul>
             )}
 
-            {docs && visible.length === 0 && (
+            {!refreshing && docs && visible.length === 0 && (
               <GlassEmptyState
                 icon={<FileStack className="size-5" aria-hidden="true" />}
                 title={
@@ -872,170 +737,38 @@ export default function DocumentsPage() {
               />
             )}
 
-            {docs && visible.length > 0 && (
-              <FileTree
-                items={(() => {
-                  const byCollection = new Map<string, Document[]>();
-                  const uncategorized: Document[] = [];
-                  const shared: Document[] = [];
-
-                  for (const d of visible) {
-                    if (!d.is_owner) {
-                      shared.push(d);
-                    } else if (d.collection_id && collectionById.has(d.collection_id)) {
-                      const list = byCollection.get(d.collection_id) ?? [];
-                      list.push(d);
-                      byCollection.set(d.collection_id, list);
-                    } else {
-                      uncategorized.push(d);
-                    }
-                  }
-
-                  const toFileNode = (doc: Document): FileTreeItem => {
-                    const ext = extensionOf(doc.filename).slice(1).toUpperCase() || 'FILE';
-                    const isChecked = checkedIds.has(doc.id);
-                    const canViewRow = doc.is_owner && isViewableDocument(doc);
-                    const deletable = canDelete(doc);
-
-                    return {
-                      id: `doc:${doc.id}`,
-                      name: doc.filename,
-                      testId: 'doc-row',
-                      type: 'file',
-                      leading: deletable ? (
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={(val) => toggleRowCheck(doc.id, val === true)}
-                          aria-label={`Select ${doc.filename}`}
-                        />
-                      ) : undefined,
-                      badge: (
-                        <span className="flex items-center gap-1.5 text-[11px] tabular-nums">
-                          <span>{ext}</span>
-                          <span>·</span>
-                          <span>{formatBytes(doc.file_size)}</span>
-                        </span>
-                      ),
-                      actions: (
-                        <div className="flex items-center gap-0.5">
-                          {doc.status === 'failed' && doc.is_owner && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              aria-label={`Retry processing ${doc.filename}`}
-                              disabled={retryingId !== null}
-                              onClick={() => void retry(doc)}
-                              className="h-6 rounded-md px-2 text-[11px]"
-                            >
-                              <RefreshCw
-                                className={cn('size-3', retryingId === doc.id && 'animate-spin')}
-                                aria-hidden="true"
-                              />
-                              {retryingId === doc.id ? 'Retrying' : 'Retry'}
-                            </Button>
-                          )}
-                          {canViewRow && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`View ${doc.filename}`}
-                              title="View document"
-                              onClick={() =>
-                                navigate(`/documents/${doc.id}/view`, {
-                                  state: { returnTo: '/documents' },
-                                })
-                              }
-                              className="size-7 rounded-full text-muted-foreground hover:text-foreground"
-                            >
-                              <Eye className="size-3.5" aria-hidden="true" />
-                            </Button>
-                          )}
-                          {doc.status === 'indexed' && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Ask about ${doc.filename} in chat`}
-                              title="Ask in chat"
-                              onClick={() =>
-                                navigate('/chat', { state: { askDoc: doc.filename } })
-                              }
-                              className="size-7 rounded-full text-muted-foreground hover:text-info"
-                            >
-                              <MessageSquarePlus className="size-3.5" aria-hidden="true" />
-                            </Button>
-                          )}
-                          {deletable && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Delete ${doc.filename}`}
-                              title={`Delete ${doc.filename}`}
-                              onClick={() => setDeleteTarget(doc)}
-                              className="size-7 rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 className="size-3.5" aria-hidden="true" />
-                            </Button>
-                          )}
-                        </div>
-                      ),
-                    };
-                  };
-
-                  const nodes: FileTreeItem[] = [];
-                  for (const c of collections) {
-                    const items = byCollection.get(c.id) ?? [];
-                    if (items.length === 0 && collection !== c.id) continue;
-                    nodes.push({
-                      id: `col:${c.id}`,
-                      name: c.name,
-                      type: 'folder',
-                      badge: String(items.length),
-                      children: items.map(toFileNode),
-                    });
-                  }
-                  if (uncategorized.length > 0) {
-                    nodes.push({
-                      id: 'col:none',
-                      name: 'Uncategorized',
-                      type: 'folder',
-                      badge: String(uncategorized.length),
-                      children: uncategorized.map(toFileNode),
-                    });
-                  }
-                  if (shared.length > 0) {
-                    nodes.push({
-                      id: 'col:shared',
-                      name: 'Shared with everyone',
-                      type: 'folder',
-                      badge: String(shared.length),
-                      children: shared.map(toFileNode),
-                    });
-                  }
-                  return nodes;
-                })()}
-                defaultExpanded={[
-                  'col:none',
-                  'col:shared',
-                  ...collections.map((c) => `col:${c.id}`),
-                ]}
-                selected={selectedTreeId}
-                onSelectedChange={handleTreeSelect}
-                showLines
-              />
+            {!refreshing && docs && visible.length > 0 && (
+              <ul className={`docs-grid docs-grid--${view}`} aria-label="Documents">
+                {visible.map((doc) => (
+                  <DocumentCard
+                    key={doc.id}
+                    doc={doc}
+                    collections={collections}
+                    canDelete={canDelete(doc)}
+                    checked={checkedIds.has(doc.id)}
+                    selecting={checkedDocs.length > 0}
+                    retrying={retryingId === doc.id}
+                    onCheck={(checked) => toggleRowCheck(doc.id, checked)}
+                    onOpen={(action) => {
+                      setDrawerAction(action ?? null);
+                      setSelectedId(doc.id);
+                    }}
+                    onView={() => navigate(`/documents/${doc.id}/view`, { state: { returnTo: '/documents' } })}
+                    onAsk={() => navigate('/chat', { state: { askDoc: doc.filename } })}
+                    onDownload={() => void download(doc)}
+                    onMove={(collectionId) => void moveOne(doc, collectionId)}
+                    onRetry={() => void retry(doc)}
+                    onDelete={() => setDeleteTarget(doc)}
+                  />
+                ))}
+              </ul>
             )}
           </section>
 
-          <div ref={uploadSectionRef} className="xl:sticky xl:top-20">
+          <div className="docs-upload">
             <UploadPanel
               collections={collections}
-              defaultCollectionId={
-                collection !== 'all' && collection !== 'none' ? collection : null
-              }
-              quota={activeQuota}
+              defaultCollectionId={collection !== 'all' && collection !== 'none' ? collection : null}
               onUploaded={(doc) => {
                 upsert(doc);
                 setFilter('all');
@@ -1051,7 +784,20 @@ export default function DocumentsPage() {
           doc={selected}
           canDelete={selected ? canDelete(selected) : false}
           collections={collections}
-          onClose={() => setSelectedId(null)}
+          action={drawerAction}
+          onClose={() => {
+            setSelectedId(null);
+            setDrawerAction(null);
+            if (linkedDoc) {
+              setSearchParams(
+                (params) => {
+                  params.delete('doc');
+                  return params;
+                },
+                { replace: true },
+              );
+            }
+          }}
           onMoved={(doc) => {
             upsert(doc);
             void loadCollections();

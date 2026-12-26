@@ -1,0 +1,191 @@
+/* New chat welcome and the storage card in the sidebar. */
+
+.chat-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 720px;
+  margin: clamp(32px, 13vh, 130px) auto 24px;
+  text-align: center;
+  animation: welcome-in 0.45s ease-out;
+}
+
+.chat-welcome__greeting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 0;
+  font-size: clamp(24px, 3.6vw, 36px);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--ws-text);
+  overflow-wrap: anywhere;
+}
+
+.chat-welcome__lead {
+  margin: 14px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ws-text-secondary);
+}
+
+.chat-welcome__facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 20px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ws-text-secondary);
+}
+
+.chat-welcome__facts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-welcome__facts svg {
+  color: var(--accent-text);
+}
+
+.chat-welcome__starters {
+  justify-content: center;
+  margin-top: 26px;
+}
+
+@media (max-width: 640px) {
+  .chat-welcome__greeting {
+    flex-direction: column;
+  }
+}
+
+@keyframes welcome-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.storage-card {
+  --storage-color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--ws-border);
+  border-radius: 14px;
+  background: var(--ws-surface);
+}
+
+.storage-card--warn {
+  --storage-color: var(--ws-amber);
+}
+
+.storage-card--danger {
+  --storage-color: var(--ws-red);
+}
+
+.storage-card__drum {
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.storage-card__glass {
+  fill: var(--ws-surface-2);
+}
+
+.storage-card__level {
+  transition: transform 0.6s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.storage-card__fill {
+  fill: var(--storage-color);
+}
+
+.storage-card__surface {
+  fill: color-mix(in srgb, var(--storage-color) 65%, white);
+}
+
+.storage-card__ring,
+.storage-card__edge {
+  fill: none;
+  stroke: var(--ws-text-secondary);
+  stroke-width: 1.5;
+}
+
+.storage-card__ring {
+  opacity: 0.35;
+}
+
+.storage-card__text {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storage-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ws-text);
+}
+
+.storage-card__pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text-secondary);
+}
+
+.storage-card--warn .storage-card__pct,
+.storage-card--danger .storage-card__pct {
+  color: var(--storage-color);
+}
+
+.storage-card__numbers {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.storage-card__numbers > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.storage-card__numbers dt {
+  color: var(--ws-text-secondary);
+}
+
+.storage-card__numbers dd {
+  margin: 0;
+  font-weight: 500;
+  color: var(--ws-text);
+}
+
+.storage-card__uploads {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ws-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-welcome {
+    animation: none;
+  }
+
+  .storage-card__level {
+    transition: none;
+  }
+}

@@ -2,15 +2,18 @@
 // user works elsewhere: upload %, then the processing stage, then ready or the reason it
 // failed. Hidden while an upload panel shows the same list (Documents, the chat upload window).
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronUp, CloudUpload, X } from 'lucide-react';
 import FileIcon from './FileIcon';
 import { Button } from './ui/button';
+import UploadProgress from './UploadProgress';
 import { StatusBadge } from './Badges';
 import { useUploadManager } from './UploadManager';
 import { isFollowed, isSending, type UploadItem } from '../hooks/useUploadQueue';
 import { problemText, stageText } from '../utils/uploadStage';
+import { documentPath } from '../utils/documentPath';
 import { cn } from '@/lib/utils';
+import type { Document } from '../types';
 
 const files = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
 
@@ -27,6 +30,7 @@ function summary(items: UploadItem[]): string {
 export default function UploadTray() {
   const manager = useUploadManager();
   const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(true);
 
   // Files of started uploads; files only chosen (or refused before sending) stay in the panel.
@@ -37,7 +41,7 @@ export default function UploadTray() {
 
   return (
     <aside
-      className="fixed right-4 bottom-4 z-70 flex max-h-[min(420px,calc(100vh-32px))] w-[min(350px,calc(100%-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-card/95 text-card-foreground shadow-[var(--shadow-float)] backdrop-blur-md"
+      className="upload-tray-float fixed right-4 bottom-4 z-70 flex max-h-[min(420px,calc(100vh-32px))] w-[min(350px,calc(100%-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-card/95 text-card-foreground shadow-[var(--shadow-float)] backdrop-blur-md"
       aria-label="Uploads"
     >
       <div className="flex items-center gap-2.5 px-3.5 py-2.5">
@@ -76,7 +80,11 @@ export default function UploadTray() {
       {open && (
         <ul className="divide-y divide-border overflow-y-auto border-t border-border" aria-label="Uploaded files">
           {items.map((item) => (
-            <TrayRow key={item.id} item={item} />
+            <TrayRow
+              key={item.id}
+              item={item}
+              onOpen={(doc) => navigate(documentPath(doc), { state: { returnTo: `${location.pathname}${location.search}` } })}
+            />
           ))}
         </ul>
       )}
@@ -95,39 +103,33 @@ export default function UploadTray() {
   );
 }
 
-function TrayRow({ item }: { item: UploadItem }) {
+function TrayRow({ item, onOpen }: { item: UploadItem; onOpen: (doc: Document) => void }) {
   const problem = problemText(item);
+  const doc = item.status === 'rejected' ? null : item.doc;
   return (
     <li
       className={cn(
-        'flex items-start gap-2.5 px-3.5 py-2.5',
+        'relative flex items-start gap-2.5 px-3.5 py-2.5',
         (item.status === 'rejected' || item.status === 'failed') && 'bg-[var(--danger-bg)]/35',
       )}
       data-testid="tray-row"
     >
       <FileIcon filename={item.name} />
       <div className="min-w-0 flex-1 space-y-0.5">
-        <strong className="block truncate text-xs font-semibold text-foreground" title={item.name}>
-          {item.name}
-        </strong>
+        {doc ? (
+          // The button's area covers the whole row (see .upload-open in chat-answers.css).
+          <button type="button" className="upload-open" title={`Open ${item.name}`} onClick={() => onOpen(doc)}>
+            {item.name}
+          </button>
+        ) : (
+          <strong className="block truncate text-xs font-semibold text-foreground" title={item.name}>
+            {item.name}
+          </strong>
+        )}
         <span className="block text-[11px] tabular-nums text-muted-foreground" data-testid="tray-row-stage">
           {stageText(item)}
         </span>
-        {item.status === 'uploading' && (
-          <div
-            className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-label={`Uploading ${item.name}`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={item.progress}
-          >
-            <div
-              className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-200 ease-[var(--ease-out)]"
-              style={{ transform: `scaleX(${Math.max(0, Math.min(100, item.progress)) / 100})` }}
-            />
-          </div>
-        )}
+        <UploadProgress item={item} />
         {problem && (
           <span className="block text-[11px] leading-snug text-destructive" data-testid="tray-row-error">
             {problem}

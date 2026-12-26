@@ -1,67 +1,113 @@
-/* Live voice overlay (AL-428), after the Dawn AI orb screen.
-   Glass look: a 30% tint and a light blur keep the app about 70% visible behind the orb;
-   text and buttons sit on small frosted panels so they stay readable on any page. */
+/* Live voice screen (AL-428), after the Dawn AI orb. It opens in the page area in place of the
+   chat: the chat fades out, the orb sits in the middle and everything moves with transforms and
+   opacity only, so it stays smooth. */
+
+.ws-main > .ws-main__page,
+.ws-main > .snow-front {
+  transition: opacity 0.28s ease, visibility 0s;
+}
+
+.ws-main[data-live='on'] > .ws-main__page,
+.ws-main[data-live='on'] > .snow-front {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.28s ease, visibility 0s linear 0.28s;
+}
 
 .lv-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px 20px;
-  --lv-glass: rgb(10 14 32 / 0.5);
-  --lv-glass-border: rgb(255 255 255 / 0.16);
-  background: radial-gradient(ellipse at center, rgb(10 14 32 / 0.22) 0%, rgb(3 4 10 / 0.34) 75%);
-  -webkit-backdrop-filter: blur(3px) saturate(115%);
-  backdrop-filter: blur(3px) saturate(115%);
-  color: #e2e8f0;
+  z-index: 40;
+  overflow: hidden;
+  --lv-glass: rgb(255 255 255 / 0.07);
+  --lv-glass-border: rgb(255 255 255 / 0.14);
+  --lv-text: #f1f5f9;
+  --lv-soft: #a5b0c5;
+  background: radial-gradient(circle at 50% 46%, rgb(64 84 255 / 0.17) 0%, transparent 58%);
+  color: var(--lv-text);
   user-select: none;
-  animation: lv-fade-in 0.35s ease both;
+  animation: lv-fade-in 0.3s ease both;
+}
+
+:root[data-theme='light'] .lv-overlay {
+  --lv-glass: rgb(255 255 255 / 0.86);
+  --lv-glass-border: var(--ws-border-strong);
+  --lv-text: var(--ws-text);
+  --lv-soft: var(--ws-text-secondary);
+}
+
+/* Outside the app shell (no page area): cover the window. */
+body > .lv-overlay {
+  position: fixed;
+  z-index: 1000;
+  background-color: var(--ws-canvas);
+}
+
+.lv-overlay--leaving {
+  pointer-events: none;
+  animation: lv-leave 0.24s ease both;
 }
 
 @keyframes lv-fade-in {
   from { opacity: 0; }
-  to { opacity: 1; }
+}
+
+@keyframes lv-leave {
+  to { opacity: 0; }
 }
 
 .lv-stage {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  animation: lv-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
+  position: absolute;
+  inset: 0;
 }
 
-@keyframes lv-rise {
-  from { opacity: 0; transform: translateY(60px) scale(0.9); }
-  to { opacity: 1; transform: none; }
-}
-
+/* The orb is in the exact middle. When a reply comes in, it glides up to make room. */
 .lv-orb-wrap {
-  position: relative;
-  flex: none;
-  width: min(110vh, 96vw);
-  height: min(52vh, 70vw);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(110vh, 100%);
+  height: min(54vh, 92vw);
   display: grid;
   place-items: center;
-  transition: height 0.45s cubic-bezier(0.2, 0.9, 0.25, 1);
+  transform: translate(-50%, -54%);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
-/* A reply is on screen: the orb steps back so the text has room (the orb resizes itself per frame). */
+.lv-overlay[data-talking='true'] .lv-orb-wrap {
+  transform: translate(-50%, -76%) scale(0.84);
+}
+
+/* A reply is on screen: the orb steps back further, so the text has room. */
 .lv-overlay[data-has-reply] .lv-orb-wrap {
-  height: min(32vh, 52vw);
+  transform: translate(-50%, -92%) scale(0.62);
 }
 
 .lv-orb {
   width: 100%;
   height: 100%;
-  cursor: pointer;
+}
+
+.lv-text {
+  position: absolute;
+  top: calc(50% + min(23vh, 38vw));
+  right: 16px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.lv-overlay[data-talking='true'] .lv-text {
+  transform: translateY(max(-17vh, -34vw));
+}
+
+.lv-overlay[data-has-reply] .lv-text {
+  transform: translateY(max(-27vh, -46vw));
 }
 
 /* No WebGL: a simple glowing sphere that pulses with the level. */
@@ -78,143 +124,120 @@
 }
 
 .lv-label {
-  font: 600 13px/1 'Segoe UI', system-ui, sans-serif;
-  letter-spacing: 0.35em;
-  text-transform: uppercase;
-  color: #7dd3fc;
-  text-shadow: 0 0 12px rgb(0 243 255 / 0.6), 0 1px 3px rgb(0 0 0 / 0.9);
-  transition: color 0.3s, text-shadow 0.3s;
-  min-height: 1em;
-  padding: 7px 14px 7px calc(14px + 0.35em);
-  border-radius: 999px;
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  min-height: 1.3em;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
 }
 
-.lv-label--thinking,
-.lv-label--transcribing {
-  color: #c4b5fd;
-  text-shadow: 0 0 12px rgb(168 85 247 / 0.7);
-}
-
-.lv-label--speaking {
-  color: #f9a8d4;
-  text-shadow: 0 0 12px rgb(242 91 208 / 0.7);
+/* Every new state fades in. */
+.lv-label > span {
+  display: block;
+  animation: lv-word 0.35s ease both;
 }
 
 .lv-label--error {
-  color: #fca5a5;
-  text-shadow: none;
+  color: var(--ws-red);
 }
 
 .lv-you {
-  min-height: 1.4em;
-  max-width: min(760px, 88vw);
+  min-height: 1.5em;
+  max-width: min(680px, 100%);
   margin: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   text-align: center;
   font-size: 16px;
-  color: #e2e8f0;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.8);
+  line-height: 1.5;
+  color: var(--lv-soft);
 }
 
-.lv-you {
-  flex: none;
-}
-
-/* The reply: a frosted panel that may shrink to the space left, with its own scroll. It grows to
-   about 40% of the screen; beyond that the text scrolls and follows the voice. Fades at the top and
-   bottom show there is more text above or below. */
+/* The reply sits on glass and scrolls in its own panel, which follows the voice. Fades at the top
+   and bottom show that there is more text. */
 .lv-reply-panel {
-  position: relative;
-  flex: 0 1 auto;
-  min-height: 3.2em;
-  max-height: 40vh;
-  width: min(760px, 88vw);
   display: flex;
-  border-radius: 16px;
-  border: 1px solid var(--lv-glass-border);
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  backdrop-filter: blur(14px) saturate(120%);
+  width: min(720px, 100%);
+  max-height: max(110px, calc(52vh - 240px));
   overflow: hidden;
+  border: 1px solid var(--lv-glass-border);
+  border-radius: 18px;
+  background: var(--lv-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: lv-word 0.35s ease both;
 }
 
 .lv-reply {
   position: relative; /* offsetTop of the spoken sentence is measured from here */
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  margin: 0;
-  padding: 10px 20px;
+  padding: 14px 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
   text-align: center;
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: #e0f2fe;
-  text-shadow: 0 2px 12px rgb(0 0 0 / 0.8);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.55;
   white-space: pre-wrap;
   user-select: text;
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+  scrollbar-color: color-mix(in srgb, var(--lv-text) 28%, transparent) transparent;
   --lv-fade-top: #000;
   --lv-fade-bottom: #000;
   -webkit-mask-image: linear-gradient(to bottom, var(--lv-fade-top) 0, #000 32px, #000 calc(100% - 32px), var(--lv-fade-bottom) 100%);
   mask-image: linear-gradient(to bottom, var(--lv-fade-top) 0, #000 32px, #000 calc(100% - 32px), var(--lv-fade-bottom) 100%);
 }
 
-.lv-reply-panel[data-above] .lv-reply { --lv-fade-top: transparent; }
-.lv-reply-panel[data-below] .lv-reply { --lv-fade-bottom: transparent; }
+.lv-reply-panel[data-above] .lv-reply {
+  --lv-fade-top: transparent;
+}
+
+.lv-reply-panel[data-below] .lv-reply {
+  --lv-fade-bottom: transparent;
+}
 
 /* Long answers read better left-aligned and a little smaller. */
 .lv-reply[data-long] {
   text-align: left;
-  font-size: 17px;
-  font-weight: 500;
+  font-size: 16.5px;
 }
 
-/* What has been said fades back, the sentence being spoken stands out, the rest waits. */
-.lv-reply__done { color: rgb(224 242 254 / 0.5); }
+/* What has been said steps back, the sentence being spoken stands out, the rest waits. */
+.lv-reply__done {
+  color: color-mix(in srgb, var(--lv-text) 58%, transparent);
+}
+
 .lv-reply__now {
-  color: #ffffff;
-  text-shadow: 0 0 14px rgb(125 211 252 / 0.55), 0 2px 10px rgb(0 0 0 / 0.85);
-}
-.lv-reply__next { color: rgb(224 242 254 / 0.78); }
-
-/* Frosted panel behind the transcript, only when there is text */
-.lv-you:not(:empty),
-.lv-error:not(:empty) {
-  padding: 10px 18px;
-  border-radius: 16px;
-  border: 1px solid var(--lv-glass-border);
-  background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  backdrop-filter: blur(14px) saturate(120%);
+  color: var(--lv-text);
+  font-weight: 600;
 }
 
-.lv-reply::-webkit-scrollbar {
-  width: 6px;
+.lv-reply__next {
+  color: color-mix(in srgb, var(--lv-text) 78%, transparent);
 }
 
-.lv-reply::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.25);
+.lv-word {
+  animation: lv-word 0.45s ease both;
 }
 
-.lv-error {
-  max-width: min(560px, 88vw);
-  margin: 0;
-  text-align: center;
-  font-size: 15px;
-  color: #fecaca;
+@keyframes lv-word {
+  from { opacity: 0; }
 }
 
 .lv-controls {
-  flex: none;
+  position: absolute;
+  right: 0;
+  bottom: 52px;
+  left: 0;
   display: flex;
-  gap: 14px;
-  margin-top: 12px;
+  justify-content: center;
+  gap: 16px;
+  width: fit-content;
+  margin: 0 auto;
 }
 
 .lv-btn {
@@ -223,9 +246,7 @@
   border-radius: 999px;
   border: 1px solid var(--lv-glass-border);
   background: var(--lv-glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: #f1f5f9;
+  color: var(--lv-text);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -233,7 +254,7 @@
 }
 
 .lv-btn:hover:not(:disabled) {
-  background: rgb(30 41 59 / 0.7);
+  background: color-mix(in srgb, var(--lv-text) 14%, transparent);
 }
 
 .lv-btn:active:not(:disabled) {
@@ -267,12 +288,14 @@
 }
 
 .lv-hint {
-  margin-top: 12px;
+  position: absolute;
+  right: 0;
+  bottom: 20px;
+  left: 0;
+  text-align: center;
   font-size: 12px;
-  color: #e2e8f0;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgb(10 14 32 / 0.4);
+  color: var(--lv-soft);
+  pointer-events: none;
 }
 
 /* "Live" button in the chat composer */
@@ -316,11 +339,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lv-overlay,
-  .lv-stage {
+  .lv-label > span,
+  .lv-reply-panel,
+  .lv-word {
     animation: none;
   }
 
-  .lv-orb-wrap {
+  .lv-orb-wrap,
+  .lv-text {
     transition: none;
   }
 }
@@ -350,9 +376,7 @@
   padding: 14px 16px;
   border-radius: 14px;
   border: 1px solid rgb(255 255 255 / 0.12);
-  background: rgb(15 23 42 / 0.72);
-  -webkit-backdrop-filter: blur(16px) saturate(120%);
-  backdrop-filter: blur(16px) saturate(120%);
+  background: rgb(17 22 40 / 0.96);
   text-align: left;
   user-select: text;
 }
@@ -416,11 +440,4 @@
 .lv-notice__btn:focus-visible {
   outline: 2px solid #7dd3fc;
   outline-offset: 2px;
-}
-
-/* People who ask their system for more contrast or less transparency get the solid dark screen. */
-@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
-  .lv-overlay {
-    background: rgb(3 4 10 / 0.92);
-  }
 }

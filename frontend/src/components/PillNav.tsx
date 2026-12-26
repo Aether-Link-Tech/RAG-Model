@@ -31,9 +31,10 @@ export default function PillNav({
 }: PillNavProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
-  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({
+  const [indicator, setIndicator] = useState<{ left: number; width: number; shown: boolean; ready: boolean }>({
     left: 0,
     width: 0,
+    shown: false,
     ready: false,
   });
 
@@ -41,7 +42,8 @@ export default function PillNav({
     const activeEl = itemRefs.current[activeId];
     const container = listRef.current;
     if (!activeEl || !container) {
-      setIndicator((prev) => (prev.width === 0 ? prev : { ...prev, width: 0 }));
+      // Nothing is active: keep the place, so the pill fades out there and in at the next item.
+      setIndicator((prev) => (prev.shown ? { ...prev, shown: false } : prev));
       return;
     }
     const left = activeEl.offsetLeft;
@@ -49,7 +51,9 @@ export default function PillNav({
     setIndicator((prev) => ({
       left,
       width,
-      ready: prev.ready || width > 0,
+      shown: width > 0,
+      // Slide only from one item to another, not from an empty place.
+      ready: prev.shown,
     }));
   }, [activeId]);
 
@@ -87,7 +91,7 @@ export default function PillNav({
       {indicator.width > 0 && (
         <span
           aria-hidden="true"
-          className={`pill-nav__indicator${indicator.ready ? ' is-ready' : ''}`}
+          className={`pill-nav__indicator${indicator.ready ? ' is-ready' : ''}${indicator.shown ? '' : ' is-hidden'}`}
           style={{
             width: `${indicator.width}px`,
             transform: `translateX(${indicator.left}px)`,

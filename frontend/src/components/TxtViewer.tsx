@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { locatePassage } from '../utils/passage';
 import { Lens } from './al-edrisy/lens';
 
 interface TxtViewerProps {
   data: ArrayBuffer;
   filename: string;
+  /** Highlight this cited passage and scroll to it. */
+  passage?: { text: string; highlight?: string | null } | null;
+  onPassageResult?: (found: boolean) => void;
 }
 
 const MIN_SCALE = 0.75;
 const MAX_SCALE = 2.0;
 const SCALE_STEP = 0.15;
 
-export default function TxtViewer({ data, filename }: TxtViewerProps) {
+export default function TxtViewer({ data, filename, passage = null, onPassageResult }: TxtViewerProps) {
   const [scale, setScale] = useState(1);
   const [lensEnabled, setLensEnabled] = useState(false);
   const [query, setQuery] = useState('');
@@ -47,7 +51,60 @@ export default function TxtViewer({ data, filename }: TxtViewerProps) {
     activeEl?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   }, [activeMatch, matches]);
 
+  // Where the cited passage is in the file (light) and its key sentence (strong).
+  const passageRanges = useMemo(() => {
+    if (!passage) return null;
+    const soft = locatePassage(text, passage.text);
+    const strong = passage.highlight ? locatePassage(text, passage.highlight) : null;
+    return soft || strong ? { soft, strong } : null;
+  }, [text, passage]);
+
+  useEffect(() => {
+    if (!passage) return;
+    onPassageResult?.(Boolean(passageRanges));
+    if (passageRanges) {
+      contentRef.current
+        ?.querySelector<HTMLElement>('[data-source-mark="true"]')
+        ?.scrollIntoView?.({ block: 'center' });
+    }
+    // Report once per file and passage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passageRanges]);
+
   const renderedText = useMemo<ReactNode>(() => {
+    if (!matches.length && passageRanges) {
+      const cuts = new Set<number>([0, text.length]);
+      [passageRanges.soft, passageRanges.strong].forEach((r) => {
+        if (r) {
+          cuts.add(r.start);
+          cuts.add(r.end);
+        }
+      });
+      const points = [...cuts].sort((a, b) => a - b);
+      const nodes: ReactNode[] = [];
+      let marked = false;
+      for (let i = 0; i < points.length - 1; i += 1) {
+        const a = points[i];
+        const b = points[i + 1];
+        if (b <= a) continue;
+        const { soft, strong } = passageRanges;
+        const inStrong = strong && a >= strong.start && b <= strong.end;
+        const inSoft = soft && a >= soft.start && b <= soft.end;
+        if (inStrong || inSoft) {
+          nodes.push(
+            <mark
+              key={a}
+              className={`source-mark${inStrong ? ' source-mark--key' : ''}`}
+              data-source-mark={marked ? undefined : 'true'}
+            >
+              {text.slice(a, b)}
+            </mark>,
+          );
+          marked = true;
+        } else nodes.push(text.slice(a, b));
+      }
+      return nodes;
+    }
     if (!matches.length) return text;
     const nodes: ReactNode[] = [];
     let cursor = 0;
@@ -71,7 +128,7 @@ export default function TxtViewer({ data, filename }: TxtViewerProps) {
       nodes.push(text.slice(cursor));
     }
     return nodes;
-  }, [text, matches, activeMatch]);
+  }, [text, matches, activeMatch, passageRanges]);
 
   function stepMatch(delta: number) {
     if (!matches.length) return;

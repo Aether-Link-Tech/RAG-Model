@@ -164,7 +164,7 @@ export default function UploadPanel({
 
       <div
         className={cn(
-          'group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed px-3.5 py-3.5 text-left',
+          'upload-drop group flex cursor-pointer items-center gap-3 rounded-xl border border-dashed px-3.5 py-3.5 text-left',
           'transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           dragging
@@ -204,7 +204,12 @@ export default function UploadPanel({
               ? 'Release to add files'
               : queue.items.length
                 ? 'Add more files'
-                : 'Drop files or browse'}
+                : (
+                    <>
+                      <span className="max-sm:hidden">Drop files or browse</span>
+                      <span className="sm:hidden">Upload files</span>
+                    </>
+                  )}
           </strong>
           <span className="block text-xs text-muted-foreground">
             PDF, DOCX, TXT, PNG, JPG · up to {formatBytes(MAX_UPLOAD_BYTES)} each, {UPLOAD_BATCH_MAX_FILES} at a time

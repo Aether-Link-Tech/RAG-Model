@@ -460,7 +460,7 @@ export default function DocumentsPage() {
                   className={cn('size-3.5', refreshing && 'animate-spin')}
                   aria-hidden="true"
                 />
-                <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+                <span className="max-sm:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
               </Button>
             <ThemeToggle />
             </>

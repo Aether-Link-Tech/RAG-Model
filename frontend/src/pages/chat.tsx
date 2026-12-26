@@ -10,6 +10,7 @@ import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'rea
 import {
   ArrowRight,
   BookOpen,
+  MessageSquarePlus,
   Check,
   Copy,
   FileText,
@@ -459,7 +460,7 @@ export default function ChatPage() {
           {latestSources.length > 0 && (
             <button
               type="button"
-              className="ws-pill-btn"
+              className="ws-pill-btn ws-topbar__sources"
               aria-pressed={Boolean(preview)}
               onClick={() => (preview ? closePreview() : openPreview(latestSources))}
             >
@@ -468,6 +469,17 @@ export default function ChatPage() {
             </button>
           )}
           <ThemeToggle />
+          {conversationId && (
+            <button
+              type="button"
+              className="ws-icon-btn ws-topbar__new"
+              aria-label="New chat"
+              title="New chat"
+              onClick={() => navigate(`/chat?new=${Date.now()}`)}
+            >
+              <MessageSquarePlus size={17} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -660,7 +672,7 @@ export default function ChatPage() {
               >
                 <Plus size={16} />
               </button>
-              <span>
+              <span className="ws-composer__scope">
                 {includePrivate && includePublic
                   ? 'Private + Public'
                   : includePrivate

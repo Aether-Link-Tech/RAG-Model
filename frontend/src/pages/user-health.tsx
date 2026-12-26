@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  FileText,
   HardDrive,
   Info,
   PanelLeft,
@@ -19,11 +20,14 @@ import {
   ShieldOff,
   Trash2,
   TriangleAlert,
+  Users,
   X,
 } from 'lucide-react';
 import type { WorkspaceContextValue } from '../layouts/AppLayout';
 import { GlassToolbar } from '../components/glass';
+import AdminStats from '../components/AdminStats';
 import ConfirmActionDialog from '../components/ConfirmActionDialog';
+import RowMenu from '../components/RowMenu';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -96,7 +100,7 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
   { key: 'user', label: 'User' },
   { key: 'status', label: 'Status' },
   { key: 'documents', label: 'Documents', numeric: true },
-  { key: 'storage', label: 'Storage', numeric: true },
+  { key: 'storage', label: 'Storage' },
   { key: 'activity', label: 'Last activity' },
 ];
 
@@ -127,6 +131,31 @@ function compareRows(a: UserHealth, b: UserHealth, key: SortKey, dir: SortDir): 
     return dir === 'asc' ? order : -order;
   }
   return a.email.localeCompare(b.email);
+}
+
+/** How much a user stores, with a bar against their limit. */
+function StorageCell({ user }: { user: UserHealth }) {
+  if (user.storage_bytes === null) return <span className="text-muted-foreground">—</span>;
+  const limit = user.storage_limit_bytes ?? 0;
+  const share = limit > 0 ? Math.min(1, user.storage_bytes / limit) : 0;
+  const tone = share >= 0.9 ? ' admin-storage__bar--danger' : share >= 0.75 ? ' admin-storage__bar--warn' : '';
+  return (
+    <div className="admin-storage">
+      {limit > 0 && (
+        <div className={`admin-storage__bar${tone}`} aria-hidden="true">
+          <span style={{ transform: `scaleX(${share})` }} />
+        </div>
+      )}
+      <b>{formatMegabytes(user.storage_bytes)}</b>
+      {user.storage_limit_bytes !== null && (
+        <span data-testid="storage-limit">
+          {' '}
+          of {limit > 0 ? formatBytes(limit) : 'unlimited'}
+          {user.storage_limit_is_default === false ? ' · custom' : ''}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export default function UserHealthPage() {
@@ -316,83 +345,43 @@ export default function UserHealthPage() {
               disabled={loading}
             >
               <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
-              <span>Refresh</span>
+              <span className="max-sm:sr-only">Refresh</span>
             </Button>
             <ThemeToggle />
           </>
         }
       />
 
-      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 sm:px-8">
-        <p className="text-sm text-muted-foreground fade-up">
-          Account status, documents, and storage for every user. Quarantined accounts are highlighted.
-        </p>
+      <div data-snow-soft className="mx-auto w-full max-w-6xl space-y-5 px-5 py-5 pb-24 sm:px-8">
 
-        <section className="rounded-xl border border-border bg-card" aria-label="Summary">
-          <div className="grid grid-cols-2 divide-y divide-border md:grid-cols-4 md:divide-x md:divide-y-0">
-            <div className="flex flex-col justify-center gap-1 px-5 py-3.5">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Users
-              </span>
-              <strong
-                className="text-xl font-semibold tracking-tight text-foreground tabular-nums"
-                data-testid="stat-Users"
-              >
-                {report ? users.length.toLocaleString() : '–'}
-              </strong>
-            </div>
-
-            <div className="flex flex-col justify-center gap-1 border-l border-border px-5 py-3.5 md:border-l-0">
-              <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                <span
-                  className={`size-2 rounded-full ${
-                    hasQuarantined ? 'bg-[var(--danger-solid)]' : 'bg-muted-foreground/35'
-                  }`}
-                  aria-hidden="true"
-                />
-                Quarantined
-              </span>
-              <strong
-                className={`text-xl font-semibold tracking-tight tabular-nums ${
-                  hasQuarantined ? 'text-[var(--danger)]' : 'text-foreground'
-                }`}
-                data-testid="stat-Quarantined"
-              >
-                {report ? (metrics ? totals.quarantined.toLocaleString() : '–') : '–'}
-              </strong>
-            </div>
-
-            <div className="flex flex-col justify-center gap-1 px-5 py-3.5">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Documents
-              </span>
-              <strong
-                className="text-xl font-semibold tracking-tight text-foreground tabular-nums"
-                data-testid="stat-Documents"
-              >
-                {report ? (metrics ? totals.documents.toLocaleString() : '–') : '–'}
-              </strong>
-            </div>
-
-            <div className="flex flex-col justify-center gap-1 border-l border-border px-5 py-3.5 md:border-l-0">
-              <span className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                Storage used
-              </span>
-              <strong
-                className="text-xl font-semibold tracking-tight text-foreground tabular-nums"
-                data-testid="stat-Storage used"
-              >
-                {report ? (metrics ? formatMegabytes(totals.storage) : '–') : '–'}
-              </strong>
-            </div>
-          </div>
-        </section>
+        <AdminStats
+          label="Summary"
+          stats={[
+            { label: 'Users', value: report ? users.length.toLocaleString() : '–', icon: <Users size={19} /> },
+            {
+              label: 'Quarantined',
+              value: report && metrics ? totals.quarantined.toLocaleString() : '–',
+              icon: <ShieldAlert size={19} />,
+              tone: hasQuarantined ? 'danger' : 'normal',
+            },
+            {
+              label: 'Documents',
+              value: report && metrics ? totals.documents.toLocaleString() : '–',
+              icon: <FileText size={19} />,
+            },
+            {
+              label: 'Storage used',
+              value: report && metrics ? formatMegabytes(totals.storage) : '–',
+              icon: <HardDrive size={19} />,
+            },
+          ]}
+        />
 
         <section
-          className="panel card-in space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+          className="admin-panel"
           aria-label="User health"
         >
-          <div className="flex flex-wrap items-center gap-2.5 border-b border-border pb-3.5">
+          <div className="admin-panel__tools">
             <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -473,6 +462,7 @@ export default function UserHealthPage() {
             </div>
           </div>
 
+          <div className="admin-panel__notes">
           {!metrics && (
             <div
               className="flex items-start gap-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
@@ -542,9 +532,10 @@ export default function UserHealthPage() {
               <span>{error}</span>
             </div>
           )}
+          </div>
 
           {loading && !report ? (
-            <div className="space-y-2.5" aria-busy="true">
+            <div className="space-y-2.5 p-4" aria-busy="true">
               {Array.from({ length: 6 }, (_, i) => (
                 <ContentSkeleton key={i} className="h-11 w-full rounded-md" />
               ))}
@@ -558,8 +549,8 @@ export default function UserHealthPage() {
               <p>{filtered ? 'Try another search or clear the filters.' : 'Accounts appear here once people sign up.'}</p>
             </div>
           ) : report ? (
-            <div className="-mx-1 overflow-x-auto px-1">
-              <Table>
+            <div className="admin-panel__body">
+              <Table className="admin-table admin-table--users">
                 <TableHeader>
                   <TableRow>
                     {COLUMNS.map(({ key, label, numeric }) => {
@@ -579,13 +570,13 @@ export default function UserHealthPage() {
                                 : key === 'documents'
                                   ? 'w-[115px]'
                                   : key === 'storage'
-                                    ? 'w-[115px]'
+                                    ? 'w-[190px]'
                                     : 'w-[155px]'
                           }
                         >
                           <button
                             type="button"
-                            onClick={() => toggleSort(key, numeric)}
+                            onClick={() => toggleSort(key, numeric || key === 'storage')}
                             className={`inline-flex items-center gap-1 rounded px-1 py-0.5 whitespace-nowrap transition-colors hover:text-foreground ${
                               active ? 'font-semibold text-[var(--accent-text)]' : 'text-muted-foreground'
                             }`}
@@ -595,8 +586,8 @@ export default function UserHealthPage() {
                         </TableHead>
                       );
                     })}
-                    <TableHead scope="col" className="w-[1%] whitespace-nowrap text-end">
-                      Actions
+                    <TableHead scope="col" className="w-[1%]">
+                      <span className="sr-only">Actions</span>
                     </TableHead>
                   </TableRow>
                 </TableHeader>
@@ -633,13 +624,9 @@ export default function UserHealthPage() {
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {user.quarantined ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-medium text-[var(--danger)]">
-                            <ShieldAlert size={12} aria-hidden="true" /> Quarantined
-                          </span>
+                          <span className="admin-status admin-status--danger">Quarantined</span>
                         ) : user.status === 'active' ? (
-                          <span className="inline-flex items-center rounded-md border border-[var(--success-border)] bg-[var(--success-bg)] px-2 py-0.5 text-xs font-medium text-[var(--success)]">
-                            Active
-                          </span>
+                          <span className="admin-status admin-status--success">Active</span>
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
@@ -649,20 +636,8 @@ export default function UserHealthPage() {
                           <span className="text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell numeric className="whitespace-nowrap">
-                        {user.storage_bytes === null ? (
-                          <span className="text-muted-foreground">—</span>
-                        ) : (
-                          <span className="font-mono text-xs tabular-nums text-foreground">
-                            {formatMegabytes(user.storage_bytes)}
-                          </span>
-                        )}
-                        {user.storage_limit_bytes !== null && (
-                          <small className="block text-[11px] text-muted-foreground tabular-nums" data-testid="storage-limit">
-                            of {user.storage_limit_bytes > 0 ? formatBytes(user.storage_limit_bytes) : 'unlimited'}
-                            {user.storage_limit_is_default === false ? ' · custom' : ''}
-                          </small>
-                        )}
+                      <TableCell className="whitespace-nowrap">
+                        <StorageCell user={user} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {user.last_activity ? (
@@ -679,43 +654,39 @@ export default function UserHealthPage() {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-2">
-                          {user.storage_limit_bytes !== null && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-8 px-2.5 text-xs"
-                              onClick={() => openAction('storage-limit', user)}
-                              aria-label={`Change storage limit for ${user.email}`}
-                            >
-                              <HardDrive size={13} aria-hidden="true" /> Storage limit
-                            </Button>
-                          )}
-                          {user.quarantined && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-8 px-2.5 text-xs"
-                              onClick={() => openAction('unquarantine', user)}
-                            >
-                              <ShieldOff size={13} aria-hidden="true" /> Un-quarantine
-                            </Button>
-                          )}
-                          {user.id !== me?.id && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-8 border-[var(--danger-border)] bg-transparent px-2.5 text-xs text-[var(--danger)] shadow-none hover:border-[var(--danger-solid)] hover:bg-[var(--danger-solid)] hover:text-white"
-                              onClick={() => openAction('wipe', user)}
-                              aria-label={`Wipe data for ${user.email}`}
-                            >
-                              <Trash2 size={13} aria-hidden="true" /> Wipe data
-                            </Button>
-                          )}
-                        </div>
+                        <RowMenu
+                          label={`Actions for ${user.email}`}
+                          items={[
+                            ...(user.storage_limit_bytes !== null
+                              ? [
+                                  {
+                                    label: 'Storage limit',
+                                    icon: <HardDrive size={15} aria-hidden="true" />,
+                                    onSelect: () => openAction('storage-limit', user),
+                                  },
+                                ]
+                              : []),
+                            ...(user.quarantined
+                              ? [
+                                  {
+                                    label: 'Un-quarantine',
+                                    icon: <ShieldOff size={15} aria-hidden="true" />,
+                                    onSelect: () => openAction('unquarantine', user),
+                                  },
+                                ]
+                              : []),
+                            ...(user.id !== me?.id
+                              ? [
+                                  {
+                                    label: 'Wipe data',
+                                    icon: <Trash2 size={15} aria-hidden="true" />,
+                                    danger: true,
+                                    onSelect: () => openAction('wipe', user),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -725,7 +696,7 @@ export default function UserHealthPage() {
           ) : null}
 
           {report && total > 0 && (
-            <footer className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
+            <footer className="admin-panel__foot">
               <span className="tabular-nums">
                 {from}–{to} of {total} {total === 1 ? 'user' : 'users'}
               </span>

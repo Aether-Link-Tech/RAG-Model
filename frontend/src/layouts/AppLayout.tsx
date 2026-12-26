@@ -75,8 +75,8 @@ export default function AppLayout() {
   const { user } = useSession();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  // The chat page has its own ways to start a chat, and an open file needs the space.
-  const showNewChat = pathname !== '/chat' && !pathname.endsWith('/view');
+  // On every page except the chat itself, which has its own ways to start a new one.
+  const showNewChat = pathname !== '/chat';
   const [searchParams] = useSearchParams();
   const toast = useToast();
 

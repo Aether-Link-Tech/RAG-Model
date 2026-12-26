@@ -73,6 +73,7 @@ export default function WorkspaceSidebar({
   const location = useLocation();
   const navigate = useNavigate();
   const searchRef = useRef<HTMLInputElement>(null);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [query, setQuery] = useState('');
   const isChatRoute = location.pathname.startsWith('/chat');
   const isDocsRoute = location.pathname.startsWith('/documents');
@@ -192,8 +193,23 @@ export default function WorkspaceSidebar({
 
   return (
     <>
-      {mobileOpen && <div className="ws-backdrop" onClick={onCloseMobile} aria-hidden="true" />}
-      <aside className={`ws-sidebar${mobileOpen ? ' ws-sidebar--open' : ''}`} aria-label="Workspace navigation">
+      <div className={`ws-backdrop${mobileOpen ? ' is-open' : ''}`} onClick={onCloseMobile} aria-hidden="true" />
+      <aside
+        className={`ws-sidebar${mobileOpen ? ' ws-sidebar--open' : ''}`}
+        aria-label="Workspace navigation"
+        onTouchStart={(event) => {
+          const { clientX: x, clientY: y } = event.touches[0];
+          swipeStart.current = { x, y };
+        }}
+        onTouchEnd={(event) => {
+          // On a phone, a swipe to the left closes the sidebar.
+          const start = swipeStart.current;
+          swipeStart.current = null;
+          if (!mobileOpen || !start) return;
+          const { clientX, clientY } = event.changedTouches[0];
+          if (start.x - clientX > 60 && Math.abs(start.y - clientY) < 50) onCloseMobile();
+        }}
+      >
         {/* Header */}
         <div className="ws-sidebar__header">
           <Link to="/chat" className="ws-sidebar__brand" onClick={onCloseMobile}>

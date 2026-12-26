@@ -1,0 +1,305 @@
+/* Phone layout for the workspace pages. Kept last, so it wins over the desktop rules. */
+
+.ws-topbar__new {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* ---- top bars stay on one line ---- */
+  .ws-topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .ws-topbar__left {
+    flex: 1;
+  }
+
+  .ws-topbar__actions {
+    flex-shrink: 0;
+  }
+
+  /* The sources are already listed under every answer. */
+  .ws-topbar__sources {
+    display: none;
+  }
+
+  .ws-topbar__new {
+    display: grid;
+  }
+
+  /* Fingers need bigger targets than a mouse. */
+  .ws-topbar .ws-icon-btn,
+  .doc-card__btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  /* ---- chat ---- */
+  .ws-chat__stream {
+    padding: 20px 14px 40px;
+  }
+
+  .answer {
+    gap: 10px;
+  }
+
+  .ws-composer-wrap {
+    padding: 0 12px max(10px, env(safe-area-inset-bottom));
+  }
+
+  .ws-composer__scope {
+    white-space: nowrap;
+  }
+
+  .ws-composer__count {
+    display: none;
+  }
+
+  /* Below 16px, iPhones zoom the page when a text box is tapped. */
+  .ws-composer__input,
+  .ws-shell input:not([type='checkbox'], [type='radio']),
+  .ws-shell select {
+    font-size: 16px;
+  }
+
+  .ws-disclaimer {
+    font-size: 10.5px;
+  }
+
+  /* ---- documents: one slim row per file ---- */
+  .docs-grid,
+  .docs-grid--list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .docs-grid .doc-card__open {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 52px 12px 12px;
+  }
+
+  .docs-grid .doc-card__icon {
+    width: 42px;
+    height: 42px;
+  }
+
+  .docs-grid .doc-card__badges,
+  .docs-grid .doc-card__error {
+    grid-column: 2;
+    margin: 0;
+  }
+
+  /* The list view is the slimmest one: name and details only. */
+  .docs-grid--list .doc-card__open {
+    padding-block: 9px;
+  }
+
+  .docs-grid--list .doc-card__badges {
+    display: none;
+  }
+
+  .docs-grid .doc-card__tools {
+    top: 50%;
+    right: 6px;
+    flex-direction: row-reverse;
+    transform: translateY(-50%);
+  }
+
+  .docs-grid .is-selecting .doc-card__open {
+    padding-right: 84px;
+  }
+
+  .doc-card__check {
+    display: none;
+  }
+
+  .is-selecting .doc-card__check {
+    display: grid;
+  }
+
+  .docs-grid .doc-card--loading {
+    min-height: 74px;
+  }
+
+  /* The upload box becomes one clear button. */
+  .upload-drop {
+    justify-content: center;
+    padding: 11px 14px;
+    border: 0;
+    background: var(--accent);
+  }
+
+  .upload-drop > span:first-child {
+    width: auto;
+    height: auto;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: #fff;
+  }
+
+  .upload-drop strong {
+    color: #fff;
+  }
+
+  .upload-drop strong + span {
+    font-size: 11px;
+    color: rgb(255 255 255 / 85%);
+  }
+
+  /* ---- admin tables become cards ---- */
+  .admin-stat__text > span {
+    white-space: normal;
+    line-height: 1.25;
+  }
+
+  .admin-panel__tools {
+    padding: 12px;
+  }
+
+  .admin-panel__tools > div {
+    width: 100%;
+    max-width: none;
+  }
+
+  .admin-panel__tools select {
+    width: 100%;
+  }
+
+  .admin-panel__tools > div:has(> div > select) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  div:has(> label > .admin-date) {
+    width: 100%;
+  }
+
+  div:has(> select):has(~ label > .admin-date) {
+    flex: 1 0 100%;
+  }
+
+  div:has(> select):has(~ label > .admin-date) select {
+    width: 100%;
+  }
+
+  label:has(> .admin-date) {
+    flex: 1 1 130px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .admin-date {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 10px;
+  }
+
+  .admin-table,
+  .admin-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-table thead {
+    display: none;
+  }
+
+  /* Users can still be sorted: the headings become a row to swipe. */
+  .admin-table--users thead {
+    display: block;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .admin-table--users thead tr {
+    display: flex;
+    gap: 2px;
+    padding: 4px 8px;
+  }
+
+  .admin-panel__body .admin-table--users thead th {
+    flex-shrink: 0;
+    width: auto;
+    min-width: 0;
+    padding: 8px 6px;
+  }
+
+  .admin-table--users thead th:last-child {
+    display: none;
+  }
+
+  .admin-table tbody tr {
+    display: grid;
+    align-items: center;
+    gap: 9px 12px;
+    padding: 14px 12px;
+  }
+
+  .admin-panel__body .admin-table tbody td {
+    padding: 0;
+  }
+
+  .admin-table tbody td {
+    display: block;
+    max-width: none;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+
+  .admin-table--users tbody tr {
+    grid-template: 'user user menu' 'status docs docs' 'storage time time' / minmax(0, 1fr) auto 40px;
+  }
+
+  .admin-table--users td:nth-child(1) { grid-area: user; }
+  .admin-table--users td:nth-child(2) { grid-area: status; }
+  .admin-table--users td:nth-child(3) { grid-area: docs; text-align: right; }
+  .admin-table--users td:nth-child(3)::after { content: ' documents'; font-family: var(--font-sans, inherit); font-size: 12px; color: var(--ws-text-secondary); }
+  .admin-table--users td:nth-child(4) { grid-area: storage; }
+  .admin-table--users td:nth-child(5) { grid-area: time; text-align: right; }
+  .admin-table--users td:nth-child(6) { grid-area: menu; }
+  .admin-table--users td:nth-child(5) small { display: none; }
+
+  .admin-table--audit tbody tr {
+    grid-template: 'event time' 'file file' 'reason reason' 'user ip' / minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+
+  .admin-table--audit td:nth-child(1) { grid-area: time; text-align: right; }
+  .admin-table--audit td:nth-child(1) small { display: none; }
+  .admin-table--audit td:nth-child(2) { grid-area: event; }
+  .admin-table--audit td:nth-child(3) { grid-area: file; }
+  .admin-table--audit td:nth-child(3):not([title]) { display: none; }
+  .admin-table--audit td:nth-child(4) { grid-area: reason; }
+  .admin-table--audit td:nth-child(5) { grid-area: user; }
+  .admin-table--audit td:nth-child(6) { grid-area: ip; text-align: right; }
+
+  .admin-table--files tbody tr {
+    grid-template: 'check name name' 'owner owner owner' 'time chunks actions' / 20px minmax(0, 1fr) auto;
+  }
+
+  .admin-table--files td:nth-child(1) { grid-area: check; }
+  .admin-table--files td:nth-child(2) { grid-area: name; }
+  .admin-table--files td:nth-child(3) { grid-area: owner; }
+  .admin-table--files td:nth-child(4) { display: none; }
+  .admin-table--files td:nth-child(5) { grid-row: 3; grid-column: 1 / 3; }
+  .admin-table--files td:nth-child(5) small { display: none; }
+  .admin-table--files td:nth-child(6) { grid-area: actions; }
+
+  .admin-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .admin-tabs > button {
+    flex-shrink: 0;
+  }
+}

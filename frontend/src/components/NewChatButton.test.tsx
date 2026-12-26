@@ -12,7 +12,7 @@ vi.mock('../services/collectionService', () => ({ listCollections: async () => [
 vi.mock('../services/documentService', () => ({ uploadCheck: async () => null }));
 
 function renderAt(path: string) {
-  render(
+  return render(
     <ToastProvider>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
@@ -44,9 +44,12 @@ describe('New chat button in the corner', () => {
     expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
   });
 
-  it('stays out of the way in the file viewer', () => {
-    renderAt('/documents/d1/view');
-    expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
+  it('is there on an open file and on admin pages too', () => {
+    for (const path of ['/documents/d1/view', '/admin/users']) {
+      const view = renderAt(path);
+      expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
+      view.unmount();
+    }
   });
 
   it('wears a cap of snow only while snow is on', () => {

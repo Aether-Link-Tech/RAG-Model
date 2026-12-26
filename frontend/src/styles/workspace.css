@@ -54,6 +54,7 @@
 .ws-shell {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   background: var(--ws-canvas);
@@ -865,23 +866,28 @@
 }
 
 /* Mobile drawer */
-.ws-mobile-only {
+.ws-mobile-only,
+.ws-backdrop {
   display: none;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 960px) {
   .ws-sidebar {
     position: fixed;
     left: 0;
     top: 0;
     bottom: 0;
     z-index: 40;
+    max-width: 86vw;
+    visibility: hidden;
     transform: translateX(-100%);
-    transition: transform 0.2s ease;
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.3s;
   }
 
   .ws-sidebar--open {
+    visibility: visible;
     transform: translateX(0);
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
   }
 
   .ws-mobile-only {
@@ -893,8 +899,21 @@
   .ws-backdrop {
     position: fixed;
     inset: 0;
+    display: block;
     background: rgb(0 0 0 / 55%);
+    opacity: 0;
+    pointer-events: none;
     z-index: 35;
+    transition: opacity 0.3s ease;
+  }
+
+  .ws-backdrop.is-open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .ws-shell.is-resizing .ws-sidebar {
+    transition: none;
   }
 }
 

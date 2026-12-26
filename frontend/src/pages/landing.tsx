@@ -13,7 +13,6 @@ import {
   Send,
   ShieldCheck,
   TriangleAlert,
-  Users,
   X,
 } from 'lucide-react';
 import AetherMark from '../components/AetherMark';
@@ -49,13 +48,15 @@ const STEPS = [
 ];
 
 const TEAM = [
-  { name: 'Muhammad Ayyan', role: 'Team lead · AI pipeline' },
-  { name: 'Muhammad Usman', role: 'Search & retrieval' },
-  { name: 'Musaab Mohamed', role: 'Backend · processing' },
-  { name: 'Ahmed Sultan', role: 'Backend · security' },
-  { name: 'Faisal Saleh', role: 'Frontend' },
-  { name: 'Muhammad Umair', role: 'Frontend' },
+  { name: 'Muhammad Ayyan', github: 'Muhammad-Ayyan-aieng' },
+  { name: 'Muhammad Usman', github: 'ranausman020000-code' },
+  { name: 'Musaab Mohamed', github: 'musabjamal17-creator' },
+  { name: 'Ahmed Sultan', github: 'ahmed-alarousi-se' },
+  { name: 'Faisal Saleh', github: 'faisalShangab' },
+  { name: 'Muhammad Umair', github: 'softwareengineerr0' },
 ];
+
+const PROJECT_GITHUB = 'https://github.com/Aether-Nova-Dev';
 
 const LANDING_NAV: PillNavItem[] = [
   { id: 'guest-qa', label: 'Ask', href: '#guest-qa' },
@@ -70,6 +71,44 @@ const initials = (name: string) =>
     .map((p) => p[0])
     .slice(0, 2)
     .join('');
+
+function GitHubMark({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="currentColor" aria-hidden="true">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  );
+}
+
+/** One teammate: GitHub picture (or initials if it cannot load) and a link to the profile. */
+function TeamCard({ name, github }: { name: string; github: string }) {
+  const [pictureFailed, setPictureFailed] = useState(false);
+  return (
+    <a className="team-card glass" href={`https://github.com/${github}`} target="_blank" rel="noopener noreferrer">
+      <span className="team-card__picture" aria-hidden="true">
+        {pictureFailed ? (
+          initials(name)
+        ) : (
+          <img
+            src={`https://github.com/${github}.png?size=160`}
+            alt=""
+            width={72}
+            height={72}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setPictureFailed(true)}
+          />
+        )}
+      </span>
+      <span className="team-card__text">
+        <strong>{name}</strong>
+        <small>
+          <GitHubMark size={14} /> {github}
+        </small>
+      </span>
+    </a>
+  );
+}
 
 /** A sample answer, so visitors see what they get before they ask. */
 function HeroExample() {
@@ -550,7 +589,7 @@ export default function LandingPage() {
         <section id="stack" className="landing-stack" aria-labelledby="stack-heading">
           <div className="landing-section__head">
             <h2 id="stack-heading">Technologies we use</h2>
-            <p>Open tools that run on our own server. Click one to visit its site.</p>
+            <p>The tools behind Aether Link. Click one to visit its site.</p>
           </div>
           <LogoLoop
             className="home-logos"
@@ -569,54 +608,71 @@ export default function LandingPage() {
           />
         </section>
 
-        <section id="team" className="landing-band landing-band--surface">
-          <div className="landing-section">
-            <div className="landing-section__head landing-section__head--left">
-              <span className="eyebrow">Contributors</span>
-              <h2>
-                <Users size={20} aria-hidden="true" /> Team Aether-Link
-              </h2>
-              <p>Final International University · Software Engineering project</p>
-            </div>
-            <ul className="team-directory">
-              {TEAM.map((m) => (
-                <li key={m.name} className="team-entry">
-                  <span className="team-entry__avatar" aria-hidden="true">
-                    {initials(m.name)}
-                  </span>
-                  <div>
-                    <strong>{m.name}</strong>
-                    <small>{m.role}</small>
-                  </div>
-                </li>
-              ))}
-            </ul>
+        <section id="team" className="landing-section" aria-labelledby="team-heading">
+          <div className="landing-section__head">
+            <h2 id="team-heading">Meet the team</h2>
+            <p>A Software Engineering project at Final International University. Say hello on GitHub.</p>
           </div>
+          <ul className="team-grid">
+            {TEAM.map((member) => (
+              <li key={member.github}>
+                <TeamCard {...member} />
+              </li>
+            ))}
+          </ul>
         </section>
       </main>
 
       <footer className="landing-footer">
-        <div className="landing-footer__inner">
-          <div className="landing-footer__brand">
-            <Logo showSubtitle={false} />
-            <p className="landing-footer__meta">
-              Local inference · Row-level isolation · © {new Date().getFullYear()} Aether Link Tech
-            </p>
+        <div className="landing-footer__panel glass">
+          <div className="landing-footer__start">
+            <h2>Your documents have the answers.</h2>
+            {isAuthenticated ? (
+              <Link to="/chat" className="button button--primary button--pill">
+                Go to your chats <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
+              </Link>
+            ) : (
+              <Link to="/login" className="button button--primary button--pill">
+                Continue with Google <ArrowRight size={16} className="button__arrow" aria-hidden="true" />
+              </Link>
+            )}
           </div>
 
-          <nav className="landing-footer__nav" aria-label="Footer">
-            <a href="#stack">Technologies</a>
-            <a href="#how">How it works</a>
-            <a href="#team">Team</a>
-            {isAuthenticated ? (
-              <>
-                <Link to="/documents">Documents</Link>
-                <Link to="/chat">Q&amp;A Chat</Link>
-              </>
-            ) : (
-              <Link to="/login">Sign in</Link>
-            )}
-          </nav>
+          <div className="landing-footer__main">
+            <div className="landing-footer__brand">
+              <Logo showSubtitle={false} />
+              <p>Ask questions about your own files and see where every answer comes from.</p>
+              <a className="landing-footer__github" href={PROJECT_GITHUB} target="_blank" rel="noopener noreferrer">
+                <GitHubMark size={18} /> Aether Link on GitHub
+              </a>
+            </div>
+            <nav className="landing-footer__nav" aria-label="Footer">
+              <div>
+                <h3>Explore</h3>
+                <a href="#guest-qa">Ask a question</a>
+                <a href="#how">How it works</a>
+                <a href="#stack">Technologies</a>
+                <a href="#team">Team</a>
+              </div>
+              <div>
+                <h3>Your workspace</h3>
+                {isAuthenticated ? (
+                  <>
+                    <Link to="/chat">Chat</Link>
+                    <Link to="/documents">Documents</Link>
+                    <Link to="/chats">All chats</Link>
+                  </>
+                ) : (
+                  <Link to="/login">Sign in</Link>
+                )}
+              </div>
+            </nav>
+          </div>
+
+          <div className="landing-footer__end">
+            <span>© {new Date().getFullYear()} Aether Link</span>
+            <span>Final International University</span>
+          </div>
         </div>
       </footer>
     </div>

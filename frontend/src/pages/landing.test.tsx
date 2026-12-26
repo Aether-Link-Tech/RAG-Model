@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../App';
@@ -181,6 +181,15 @@ describe('landing page', () => {
     ['Muhammad Ayyan', 'Muhammad Usman', 'Musaab Mohamed', 'Ahmed Sultan', 'Faisal Saleh', 'Muhammad Umair'].forEach(
       (name) => expect(screen.getByText(name)).toBeInTheDocument(),
     );
+    const umair = screen.getByRole('link', { name: /muhammad umair/i });
+    expect(umair).toHaveAttribute('href', 'https://github.com/softwareengineerr0');
+    expect(screen.queryByText(/backend|frontend/i)).not.toBeInTheDocument();
+
+    // Without the GitHub picture the card shows initials.
+    const picture = umair.querySelector('img');
+    expect(picture).toHaveAttribute('src', expect.stringContaining('github.com/softwareengineerr0.png'));
+    fireEvent.error(picture!);
+    expect(within(umair).getByText('MU')).toBeInTheDocument();
 
     const footerNav = screen.getByRole('navigation', { name: /footer/i });
     expect(within(footerNav).getByRole('link', { name: 'Technologies' })).toHaveAttribute('href', '#stack');
